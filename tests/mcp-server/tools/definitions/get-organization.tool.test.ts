@@ -1283,7 +1283,9 @@ it('takes a name of more words than a search does, and refuses one whose words a
     Array.from({ length: count }, (_, index) => `w${index}`.padEnd(length, 'x')).join(' ');
   const { data } = await server.answer(getOrganization, { organization: words(40, 5) });
   expect(data.outcome).toBe('not_found');
-  const failure = await server.failure(getOrganization, { organization: words(33, 20) });
+  // Under 500 characters as typed, and over 500 with every ß as ss.
+  const written = Array.from({ length: 33 }, () => 'ß'.repeat(14)).join(' ');
+  const failure = await server.failure(getOrganization, { organization: written });
   const hint = 'Send the name alone, 500 characters at most, or the PIC.';
   expect(failure).toMatchObject({
     code: JsonRpcErrorCode.ValidationError,

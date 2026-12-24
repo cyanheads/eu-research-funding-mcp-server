@@ -4,7 +4,7 @@
  * @module services/text/topic-code
  */
 
-import { codeKey, decodePercent } from './normalize.js';
+import { codeKey, decodePercent, withoutTrailing } from './normalize.js';
 
 /** Characters of the codes on the portal. A few end in a hyphen, and a few have no digit. */
 const CODE = /^[A-Z0-9][A-Z0-9.-]*$/;
@@ -22,9 +22,8 @@ const BETWEEN_WORDS = /[\s()[\]{}<>"'`*_|]+/;
 
 /** A code without the punctuation around it, or the file type of an address after it. */
 function bareCode(text: string): string {
-  return codeKey(text)
-    .replace(/^[([{<"'`*_|]+|[\])}>"'`*_|.,:;!?/]+$/g, '')
-    .replace(/\.(?:HTML?|JSON)$/, '');
+  const start = codeKey(text).replace(/^[([{<"'`*_|]+/, '');
+  return withoutTrailing(start, '])}>"\'`*_|.,:;!?/').replace(/\.(?:HTML?|JSON)$/, '');
 }
 
 /** The text as a portal address, with or without its scheme, or null for anything else. */
@@ -70,5 +69,5 @@ export function readTopicCode(input: string): string | null {
  */
 export function readCodeStart(input: string): string {
   const address = portalAddress(input.trim());
-  return (address && codeInAddress(address)) ?? codeKey(input).replace(/[*/\s]+$/, '');
+  return (address && codeInAddress(address)) ?? withoutTrailing(codeKey(input), '*/ ');
 }

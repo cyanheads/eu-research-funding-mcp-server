@@ -21,6 +21,7 @@ import {
 } from '@/services/organizations/types.js';
 import { getServices, startCall } from '@/services/services.js';
 import { centsToEuros } from '@/services/text/amounts.js';
+import { ShortText } from '@/services/text/input-limits.js';
 import { CONTEXT_FIELDS, CONTEXT_TRAILER, type Source } from '../answer-context.js';
 import { moneyNotices } from '../cohort-figures.js';
 import { fundingColumns } from '../funding-table.js';
@@ -489,12 +490,9 @@ export const getOrganization = tool('euresearch_get_organization', {
     "Read one organization's profile across the EU framework programmes, FP1 to Horizon Europe: projects, coordinated projects, and EU contribution by programme and role, latest projects, most frequent partners, and ROR, ISNI, and Wikidata IDs. Takes a legal or short name, PIC, VAT number, or ROR ID. A name that fits several organizations returns candidates to choose from. An institution can have several records, so the profile lists related ones that it does not count. For all projects of an organization use euresearch_search_projects, for its partners on a subject use euresearch_search_organizations with partner_of, and for totals by year, field, or several records together use euresearch_analyze_funding.",
   annotations: { readOnlyHint: true, openWorldHint: true },
   input: z.object({
-    organization: z
-      .string()
-      .min(1)
-      .describe(
-        'PIC (999993080), legal or short name (Institut Pasteur), name with country (INSTITUT PASTEUR [FR]), VAT number, or ROR ID. A PIC, or a select value from another answer, is never ambiguous.',
-      ),
+    organization: ShortText.min(1).describe(
+      'PIC (999993080), legal or short name (Institut Pasteur), name with country (INSTITUT PASTEUR [FR]), VAT number, or ROR ID. A PIC, or a select value from another answer, is never ambiguous.',
+    ),
   }),
   output: z.object({
     outcome: z

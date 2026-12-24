@@ -38,6 +38,13 @@ function respell(text: string, letters: ReadonlyMap<string, string>): string {
 /** Sorts after every text that starts with the one in front of it. */
 export const LAST_CHARACTER = '\u{10FFFF}';
 
+/** The text without any of these characters at its end. */
+export function withoutTrailing(text: string, characters: string): string {
+  let end = text.length;
+  while (end > 0 && characters.includes(text.charAt(end - 1))) end -= 1;
+  return text.slice(0, end);
+}
+
 /** Whether a text holds these words in a row, as whole words that `between` separates. */
 export function holdsWords(text: string, words: string, between = ' '): boolean {
   return `${between}${text}${between}`.includes(`${between}${words}${between}`);
@@ -185,9 +192,9 @@ export function grantNumberForms(value: string): string[] {
   const text = plainCode(value);
   const linked = GRANT_DOI.exec(text)?.[1] ?? PROJECT_URL.exec(text)?.[1];
   // Some numbers have a slash inside, and none ends in one.
-  const given = (linked === undefined ? text : plainCode(decodePercent(linked))).replace(
-    /\/+$/,
-    '',
+  const given = withoutTrailing(
+    linked === undefined ? text : plainCode(decodePercent(linked)),
+    '/',
   );
   if (!GRANT_NUMBER.test(given) || (linked === undefined && !/\d/.test(given))) return [];
   const bare = given.replace(/^0+(?=.)/, '');

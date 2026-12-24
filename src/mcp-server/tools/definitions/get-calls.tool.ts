@@ -9,6 +9,7 @@ import { escapeMarkdownInline, markdownLink } from '@cyanheads/mcp-ts-core/utils
 import type { TopicFunding } from '@/services/cordis/types.js';
 import { startCall } from '@/services/services.js';
 import { centsToEuros } from '@/services/text/amounts.js';
+import { LinkText, MAX_LISTED_VALUES, MAX_NAMED_RECORDS } from '@/services/text/input-limits.js';
 import { readTopicCode } from '@/services/text/topic-code.js';
 import { CONTEXT_FIELDS, CONTEXT_TRAILER } from '../answer-context.js';
 import {
@@ -337,13 +338,15 @@ export const getCalls = tool('euresearch_get_calls', {
   annotations: { readOnlyHint: true, openWorldHint: true },
   input: z.object({
     topics: z
-      .array(z.string())
+      .array(LinkText)
       .min(1)
+      .max(MAX_NAMED_RECORDS)
       .describe(
         'Topic codes in any letter case, such as HORIZON-CL5-2027-02-D2-06, or links to their pages on ec.europa.eu. The first 5 are read and the rest come back in deferred.',
       ),
     include: z
       .array(z.enum(SECTIONS))
+      .max(MAX_LISTED_VALUES)
       .default([])
       .describe(
         'Longer parts to add. conditions: eligibility, page limits, evaluation, and funding rules. support: guides and contacts. updates: dated notices, such as changes and evaluation results.',

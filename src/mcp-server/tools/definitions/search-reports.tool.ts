@@ -19,6 +19,12 @@ import {
 import { resolveProgrammes } from '@/services/reference/aliases.js';
 import { getServices, startCall } from '@/services/services.js';
 import { parseQuery } from '@/services/text/fts-query.js';
+import {
+  LinkText,
+  MAX_LISTED_VALUES,
+  MAX_NAMED_RECORDS,
+  ShortText,
+} from '@/services/text/input-limits.js';
 import { grantNumberForms } from '@/services/text/normalize.js';
 import { CONTEXT_FIELDS, CONTEXT_TRAILER } from '../answer-context.js';
 import { applyCountLimit, applyListLimit, applyOffset, nextOffset } from '../count-limit.js';
@@ -220,7 +226,8 @@ export const searchReports = tool('euresearch_search_reports', {
         'Words to find, such as hydrogen refuelling. All are required; "..." is a phrase, OR separates alternatives, NOT excludes. Needed unless projects is given.',
       ),
     projects: z
-      .array(z.string())
+      .array(LinkText)
+      .max(MAX_NAMED_RECORDS)
       .optional()
       .describe(
         'Grant numbers to search within, such as 815012. The first 50 are used and the rest come back in deferred. Without query, lists everything these projects published.',
@@ -229,15 +236,13 @@ export const searchReports = tool('euresearch_search_reports', {
       'deliverable: H2020 and Horizon Europe, searched by description only, not the text of the file. report: FP6 to Horizon Europe, searched in full. Both when left out.',
     ),
     programmes: z
-      .array(z.string())
+      .array(ShortText)
+      .max(MAX_LISTED_VALUES)
       .optional()
       .describe('FP6, FP7, H2020, or HORIZON. All four when left out.'),
-    deliverable_type: z
-      .string()
-      .optional()
-      .describe(
-        'Exact type of deliverable, which leaves reports out: "Documents, reports", "Demonstrators, pilots, prototypes", "Websites, patent fillings, videos etc.", "Data Management Plan", "Open Research Data Pilot", "Data sets, microdata, etc", "Ethics Requirements", or "Other".',
-      ),
+    deliverable_type: ShortText.optional().describe(
+      'Exact type of deliverable, which leaves reports out: "Documents, reports", "Demonstrators, pilots, prototypes", "Websites, patent fillings, videos etc.", "Data Management Plan", "Open Research Data Pilot", "Data sets, microdata, etc", "Ethics Requirements", or "Other".',
+    ),
     limit: z
       .number()
       .min(1)

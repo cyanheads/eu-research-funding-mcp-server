@@ -21,6 +21,7 @@ import {
   type StaticReferenceTopic,
 } from '@/services/reference/types.js';
 import { getServices, startCall } from '@/services/services.js';
+import { ShortText } from '@/services/text/input-limits.js';
 import { CONTEXT_FIELDS, CONTEXT_TRAILER, type Source } from '../answer-context.js';
 import { applyCountLimit, applyOffset, nextOffset } from '../count-limit.js';
 import {
@@ -144,12 +145,9 @@ export const listReference = tool('euresearch_list_reference', {
       .describe(
         'What to list. coverage: state and dates of the data. programmes, programme_parts, calls_and_topics, funding_schemes, fields_of_science: codes of funded projects, for the filters of the project tools. action_types: types of action of calls. roles, activity_types, countries: values about participants. money_fields: what each amount counts. identifiers: forms of the codes that name projects, organizations, and calls. sources: where the data is from and its licence.',
       ),
-    filter: z
-      .string()
-      .optional()
-      .describe(
-        'Words that all have to be in the code or the label, whole or in part, such as battery or HORIZON.2.5. A country is also found by its ISO code or its name in another EU language.',
-      ),
+    filter: ShortText.optional().describe(
+      'Words that all have to be in the code or the label, whole or in part, such as battery or HORIZON.2.5. A country is also found by its ISO code or its name in another EU language.',
+    ),
     limit: z
       .number()
       .min(1)

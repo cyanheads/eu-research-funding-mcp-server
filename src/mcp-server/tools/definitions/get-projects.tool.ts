@@ -11,6 +11,7 @@ import { cordisProjectUrl } from '@/services/mirror/programmes.js';
 import { PROGRAMME_CODES } from '@/services/mirror/types.js';
 import { startCall } from '@/services/services.js';
 import { brusselsDate } from '@/services/text/dates.js';
+import { LinkText, MAX_LISTED_VALUES, MAX_NAMED_RECORDS } from '@/services/text/input-limits.js';
 import { grantNumberForms } from '@/services/text/normalize.js';
 import { CONTEXT_FIELDS, CONTEXT_TRAILER, type Source } from '../answer-context.js';
 import { applyListLimit } from '../count-limit.js';
@@ -277,13 +278,15 @@ export const getProjects = tool('euresearch_get_projects', {
   annotations: { readOnlyHint: true, openWorldHint: true },
   input: z.object({
     projects: z
-      .array(z.string())
+      .array(LinkText)
       .min(1)
+      .max(MAX_NAMED_RECORDS)
       .describe(
         'Grant numbers such as 101084323, grant DOIs, cordis.europa.eu/project/id links, or whole acronyms such as HYFLEET:CUTE. The first 10 are read and the rest come back in deferred.',
       ),
     include: z
       .array(z.enum(PROJECT_PARTS))
+      .max(MAX_LISTED_VALUES)
       .default([])
       .describe(
         'Parts to add. deliverables: titles, descriptions, and files (H2020, HORIZON). report: the latest report in full, which for some projects is over 200,000 characters (FP6 to HORIZON). outputs: counts, citations, and the 5 most cited (FP7 to HORIZON). links: CORDIS, grant DOI, and call page.',

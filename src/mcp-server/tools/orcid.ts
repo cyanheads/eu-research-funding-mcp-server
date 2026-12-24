@@ -18,12 +18,9 @@ function checkCharacter(digits: string): string {
  * URL, with any dashes or none. Null when it has the wrong length or its check character is wrong.
  */
 export function parseOrcid(text: string): string | null {
-  const id = text
-    .trim()
-    .replace(PREFIX, '')
-    .replace(/[/?#].*$/, '')
-    .replace(/[\s\p{Pd}\u2212]/gu, '')
-    .toUpperCase();
+  // The rest of an address after the iD goes, but not a second line.
+  const [, written = ''] = /^([^/?#]*)(?:[/?#].*)?$/.exec(text.trim().replace(PREFIX, '')) ?? [];
+  const id = written.replace(/[\s\p{Pd}\u2212]/gu, '').toUpperCase();
   if (!/^\d{15}[\dX]$/.test(id) || checkCharacter(id.slice(0, 15)) !== id.at(-1)) return null;
   return id.replace(/.{4}(?=.)/g, '$&-');
 }

@@ -224,7 +224,25 @@ describe('a programme part', () => {
     },
   );
 
-  it.each(['.', '-', 'HORIZON.2.5.1.9', 'HORIZON.2.'.repeat(2)])('is not %j', async (text) => {
+  it.each([
+    'HORIZON.1.1 (European Research Council (ERC))',
+    ' HORIZON.1.1 (any title) ',
+    `HORIZON.1.1${' ('.repeat(50_000)})`,
+  ])('is found by a code with a title behind it', async (text) => {
+    const { lookUp } = await lookupsOver();
+    expect((await lookUp({ programme_part: text })).programme_part).toMatchObject({
+      found: true,
+      values: ['HORIZON.1.1'],
+    });
+  });
+
+  it.each([
+    '.',
+    '-',
+    'HORIZON.2.5.1.9',
+    'HORIZON.2.'.repeat(2),
+    `HORIZON.1.1${' ('.repeat(50_000)}x`,
+  ])('is not %.40j', async (text) => {
     const { lookUp } = await lookupsOver();
     expect((await lookUp({ programme_part: text })).programme_part?.found).toBe(false);
   });

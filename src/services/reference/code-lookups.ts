@@ -24,7 +24,9 @@ function withTitle({ code, title }: { code: string; title: string | null }): str
 
 /** The code in front of a title in parentheses, which is how codes are suggested. */
 function withoutTitle(text: string): string {
-  return /^(.+?) \(.*\)$/s.exec(text.trim())?.[1] ?? text;
+  const suggested = text.trim();
+  const title = suggested.endsWith(')') ? suggested.indexOf(' (', 1) : -1;
+  return title === -1 ? text : suggested.slice(0, title);
 }
 
 // --- Programme parts ---

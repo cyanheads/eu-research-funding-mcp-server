@@ -474,6 +474,18 @@ interface CompiledCohort {
 
 `compileNamedOrganizations(cohort, name)` is `compileCohort` with one more condition on the participation: its organization has every word of the name in one of its records. The words are looked up once, into `named_org`, since the condition stands in every statement of the ranking. `search_organizations` uses it for a name search, so the ranking, its total, and its money coverage are over the same rows.
 
+**Largest inputs.** Every text and every list of an input has a maximum in its schema (`src/services/text/input-limits.ts`), so the framework refuses what is over it before a handler runs. The longest name, title, or heading in the sources has 363 characters.
+
+| Maximum | For |
+|:--|:--|
+| 500 characters | Names, codes, dates, `filter`, `cursor` |
+| 2,000 characters | What can also be a link: topics, projects, calls, `author_orcid` |
+| 50 entries | `organizations`, `with_organizations` |
+| 500 entries | Lists that name projects or topics |
+| 100 entries | Every other list. The portal has 55 programmes |
+
+`query` has no maximum in the schema. Over 500 characters it fails with `query_too_long`, whose recovery says how to shorten it. A test walks the schemas of all tools.
+
 ### 8.2 SQL for each filter
 
 Every value is a bound parameter, and a list of values is one: a JSON array read with `json_each(?)`, written `IN (…)` below. Only the fixed fragments below are ever placed in SQL text.
@@ -527,7 +539,7 @@ A value with one clear meaning is normalized. Anything else fails with candidate
 | Input | Accepted | Otherwise |
 |:--|:--|:--|
 | `programmes` | `FP1`…`FP7`, `H2020`, `HORIZON`, any case; `Horizon Europe`, `Horizon 2020`, `FP9`, `FP8`, `HE`, `7th Framework Programme` | `unknown_code` |
-| `projects` | Grant numbers, normalized as in §10.4. Up to 500, and an empty list is rejected, since it would otherwise count everything; the schema advertises that maximum, because dropping some would change a total | A number not in the local copy is left out and named in the notice, with "Read it with euresearch_get_projects." See §7.1 while programmes are loading |
+| `projects` | Grant numbers, normalized as in §10.4. Up to 500, which is a refusal and not a cut, because dropping some would change a total. An empty list is rejected too, since it would otherwise count everything | A number not in the local copy is left out and named in the notice, with "Read it with euresearch_get_projects." See §7.1 while programmes are loading |
 | `programme_part` | A code, with or without the final dot (`HORIZON.2.5`, `H2020-EU.3.3`); an alias (`ERC`, `MSCA`, `EIC`, `Euratom`) mapped across programmes in a static table; an exact part title; `CODE (Title)`, as suggestions are written; or a level without a row of its own (`HORIZON.2`). Sub-parts are included. `Euratom` reaches back to FP1, and `EIC` is Horizon Europe only, since Horizon 2020 tried it out under parts that also paid for other things | `unknown_code` with the nearest titles |
 | `call` | A topic or call code or its start, any case, also with spaces for hyphens, a `*` or `/` at the end, or as the link of a portal page. If no code starts with it: words from the topic title | An unmatched value gives an empty result, not an error |
 | `funding_scheme` | A full code (`HORIZON-RIA`); a bare code (`RIA`) matching the code itself or its last segment; an alias (`CSA`, `IA`, `STREP`, `IP`, `NoE`, `ERC`, `MSCA`, `EIC`, `SME Instrument`, or its full name); or words that codes have in a row (`MSCA-PF`) | `unknown_code` |

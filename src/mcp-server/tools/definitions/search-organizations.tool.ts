@@ -20,6 +20,7 @@ import { parseOrganizationInput } from '@/services/organizations/organization-in
 import { startCall } from '@/services/services.js';
 import { centsToEuros } from '@/services/text/amounts.js';
 import { toNameFtsQuery } from '@/services/text/fts-query.js';
+import { ShortText } from '@/services/text/input-limits.js';
 import { organizationKeys } from '@/services/text/normalize.js';
 import { CONTEXT_FIELDS, CONTEXT_TRAILER } from '../answer-context.js';
 import {
@@ -236,10 +237,10 @@ export const searchOrganizations = tool('euresearch_search_organizations', {
     'Rank the organizations that take part in a set of EU-funded projects: who works on a subject, who wins a call, who an organization works with (partner_of), or who several named projects have in common (send projects alone). Also finds the PIC of an organization by words of its name. Returns for each its projects, how many it coordinates, and the EU contribution to it alone, counted only within the filters. Takes the same filters as euresearch_search_projects, which lists the projects, and euresearch_analyze_funding, which gives totals, so keep the arguments. Without programmes or projects this covers FP7, H2020, and HORIZON, while those two start at FP1. For one organization across all programmes use euresearch_get_organization.',
   annotations: { readOnlyHint: true, openWorldHint: true },
   input: CohortFiltersSchema.extend({
-    name: blankAsUnset(z.string().optional()).describe(
-      'Words of an organization name, such as "delft university". Keeps organizations with all of them in the legal name or short name, a former short name included, in any order.',
+    name: blankAsUnset(ShortText.optional()).describe(
+      'Words of an organization name, such as "universiteit delft". Many names are in the language of the country. Keeps organizations with all of them in the legal name or short name, a former short name included, in any order.',
     ),
-    partner_of: blankAsUnset(z.string().optional()).describe(
+    partner_of: blankAsUnset(ShortText.optional()).describe(
       'One organization, by PIC, name, VAT number, or ROR ID. Ranks those that share projects with it and leaves it out. country, role, and the other participant filters then describe the partner.',
     ),
     sort: blankAsUnset(z.enum(ORGANIZATION_SORTS).optional()).describe(
@@ -342,7 +343,7 @@ export const searchOrganizations = tool('euresearch_search_organizations', {
     {
       reason: 'query_too_long',
       code: JsonRpcErrorCode.ValidationError,
-      when: 'The query or name is over 500 characters or 32 terms.',
+      when: 'The query is over 500 characters, or the query or name over 32 terms.',
       retryable: false,
       thrownBy: 'service',
       recovery:

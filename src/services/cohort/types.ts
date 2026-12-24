@@ -23,11 +23,15 @@ import type {
   ProgrammeCode,
   ShareSums,
 } from '@/services/mirror/types.js';
+import {
+  LinkText,
+  MAX_LISTED_VALUES,
+  MAX_NAMED_ORGANIZATIONS,
+  MAX_NAMED_RECORDS,
+  ShortText,
+} from '@/services/text/input-limits.js';
 
 // --- Input ---
-
-/** Largest set of projects one filter can name. */
-const MAX_NAMED_PROJECTS = 500;
 
 /**
  * Makes blank text count as an input that was left out, which is how some clients send an unset
@@ -40,7 +44,7 @@ export function blankAsUnset<T extends z.ZodType>(schema: T) {
   );
 }
 
-const text = (description: string) => blankAsUnset(z.string().optional()).describe(description);
+const text = (description: string) => blankAsUnset(ShortText.optional()).describe(description);
 
 /** One of a few values or unset, in any letter case: answers show the status as `SIGNED`. */
 function choice<const Values extends readonly [string, ...string[]]>(values: Values) {
@@ -57,20 +61,22 @@ function choice<const Values extends readonly [string, ...string[]]>(values: Val
  * list means any of its values, and between filters all must hold.
  */
 export const CohortFiltersSchema = z.object({
-  query: text(
+  // Its own limit has an error that says how to shorten it.
+  query: blankAsUnset(z.string().optional()).describe(
     'Words to find in projects. All words are required, "quotes" make a phrase, and OR and NOT in capitals and parentheses work: battery (recycling OR reuse) NOT lithium. English word endings are ignored.',
   ),
   match: blankAsUnset(z.enum(['focus', 'any']).default('focus')).describe(
     'Where the query must match: focus reads acronym, title, keywords, topic, and field of science; any also reads the objective, which adds projects that only mention the words.',
   ),
   projects: z
-    .array(z.string())
+    .array(LinkText)
     .min(1)
-    .max(MAX_NAMED_PROJECTS)
+    .max(MAX_NAMED_RECORDS)
     .optional()
-    .describe('Count only these projects, by grant number.'),
+    .describe('Count only these projects, by grant number. At most 500.'),
   programmes: z
-    .array(z.string())
+    .array(ShortText)
+    .max(MAX_LISTED_VALUES)
     .optional()
     .describe(
       'Framework programmes: FP1 to FP7, H2020, or HORIZON. Names such as "Horizon Europe" also work.',
@@ -78,7 +84,7 @@ export const CohortFiltersSchema = z.object({
   programme_part: text(
     'Part of a programme, with its sub-parts: a code such as HORIZON.2.5, an exact title, or ERC, MSCA, EIC, or Euratom across programmes.',
   ),
-  call: text(
+  call: blankAsUnset(LinkText.optional()).describe(
     'A topic or call code, or the start of one, such as HORIZON-CL5-2024. Text that starts no code is searched as words in topic titles.',
   ),
   funding_scheme: text('Funding scheme: a full code such as HORIZON-RIA, or RIA, IA, or CSA.'),
@@ -105,11 +111,12 @@ export const CohortFiltersSchema = z.object({
     .optional()
     .describe('Largest whole grant of the project, in euros.'),
   organizations: z
-    .array(z.string())
+    .array(ShortText)
     .min(1)
+    .max(MAX_NAMED_ORGANIZATIONS)
     .optional()
     .describe(
-      'Participants, any of them: PIC, legal or short name, VAT number, or ROR ID. Together with country, place, activity_type, role, and sme, it must hold for one and the same participation.',
+      'Participants, any of them, at most 50: PIC, legal or short name, VAT number, or ROR ID. Together with country, place, activity_type, role, and sme, it must hold for one and the same participation.',
     ),
   country: text(
     'Country of the participant: a code such as PT, EL, or GRC, or a name. Greece is EL and the United Kingdom is UK in results.',
@@ -124,15 +131,17 @@ export const CohortFiltersSchema = z.object({
     .optional()
     .describe('Whether the participant is registered as a small or medium-sized enterprise.'),
   with_countries: z
-    .array(z.string())
+    .array(ShortText)
     .min(1)
+    .max(MAX_LISTED_VALUES)
     .optional()
     .describe(
       'Countries that must each have a participant in the project. Does not restrict whose money is counted.',
     ),
   with_organizations: z
-    .array(z.string())
+    .array(ShortText)
     .min(1)
+    .max(MAX_NAMED_ORGANIZATIONS)
     .optional()
     .describe(
       'Organizations that must each take part in the project. Does not restrict whose money is counted.',

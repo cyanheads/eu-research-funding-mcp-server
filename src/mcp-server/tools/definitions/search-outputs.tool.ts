@@ -21,6 +21,12 @@ import { resolveProgrammes } from '@/services/reference/aliases.js';
 import { getServices, startCall } from '@/services/services.js';
 import { parseDateRange } from '@/services/text/dates.js';
 import { parseQuery } from '@/services/text/fts-query.js';
+import {
+  LinkText,
+  MAX_LISTED_VALUES,
+  MAX_NAMED_RECORDS,
+  ShortText,
+} from '@/services/text/input-limits.js';
 import { CONTEXT_FIELDS, CONTEXT_TRAILER, type Source } from '../answer-context.js';
 import { applyCountLimit, applyListLimit } from '../count-limit.js';
 import { countOf } from '../money.js';
@@ -87,21 +93,18 @@ export const searchOutputs = tool('euresearch_search_outputs', {
   annotations: { readOnlyHint: true, openWorldHint: true },
   input: z.object({
     projects: z
-      .array(z.string())
+      .array(LinkText)
+      .max(MAX_NAMED_RECORDS)
       .optional()
       .describe(
         'Grant numbers, such as 955768. An output of any of them counts once. The first 5 are used and the rest come back in deferred.',
       ),
-    organization: z
-      .string()
-      .optional()
-      .describe(
-        "Institution that an author works at, by legal name, PIC, or ROR ID. It need not have taken part in the project: for the outputs of an organization's projects, find those with euresearch_search_projects and send their numbers in projects.",
-      ),
-    author_orcid: z
-      .string()
-      .optional()
-      .describe('ORCID iD of an author, such as 0000-0002-1825-0097, or its URL.'),
+    organization: ShortText.optional().describe(
+      "Institution that an author works at, by legal name, PIC, or ROR ID. It need not have taken part in the project: for the outputs of an organization's projects, find those with euresearch_search_projects and send their numbers in projects.",
+    ),
+    author_orcid: LinkText.optional().describe(
+      'ORCID iD of an author, such as 0000-0002-1825-0097, or its URL.',
+    ),
     query: z
       .string()
       .optional()
@@ -112,21 +115,18 @@ export const searchOutputs = tool('euresearch_search_outputs', {
       'Type of output. All when left out.',
     ),
     programmes: z
-      .array(z.string())
+      .array(ShortText)
+      .max(MAX_LISTED_VALUES)
       .optional()
       .describe(
         'FP7, H2020, or HORIZON: programmes of the linked projects. All three when left out.',
       ),
-    published_from: z
-      .string()
-      .optional()
-      .describe(
-        'Earliest date of publication, as YYYY-MM-DD or YYYY. An output known by year only counts as 1 January.',
-      ),
-    published_to: z
-      .string()
-      .optional()
-      .describe('Latest date of publication, as YYYY-MM-DD or YYYY.'),
+    published_from: ShortText.optional().describe(
+      'Earliest date of publication, as YYYY-MM-DD or YYYY. An output known by year only counts as 1 January.',
+    ),
+    published_to: ShortText.optional().describe(
+      'Latest date of publication, as YYYY-MM-DD or YYYY.',
+    ),
     open_access: z
       .boolean()
       .optional()
@@ -157,12 +157,12 @@ export const searchOutputs = tool('euresearch_search_outputs', {
       .min(1)
       .default(10)
       .describe('Outputs to return. Default 10, at most 100 per call.'),
-    cursor: z
-      .string()
-      .optional()
-      .describe('next_cursor of the page before. Send it with the same filters and sort.'),
+    cursor: ShortText.optional().describe(
+      'next_cursor of the page before. Send it with the same filters and sort.',
+    ),
     include: z
       .array(z.enum(OUTPUT_PARTS))
+      .max(MAX_LISTED_VALUES)
       .optional()
       .describe(
         'Parts to add to each output. abstract: the abstract. authors: every name instead of the first 10. organizations: the institutions of the authors, which can be hundreds for one output of a large collaboration.',

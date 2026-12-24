@@ -44,6 +44,9 @@ describe('parseOrcid', () => {
     ['a name', 'A. Example'],
     ['the address alone', 'https://orcid.org/'],
     ['nothing', ' '],
+    ['an iD with a second line', '0000-0002-1825-0097?\nx'],
+    ['two addresses on two lines', 'orcid.org/0000-0002-1825-0097/\norcid.org/0000-0000-0000-0028'],
+    ['a long text', `${'/'.repeat(100_000)}\nx`],
   ])('refuses %s', (_, written) => {
     expect(parseOrcid(written)).toBeNull();
   });

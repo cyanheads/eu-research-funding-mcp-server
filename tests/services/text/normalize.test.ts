@@ -207,6 +207,11 @@ describe('grantNumberForms', () => {
   ])('gives none for %j', (value) => {
     expect(grantNumberForms(value)).toEqual([]);
   });
+
+  it('reads a text of any length', () => {
+    expect(grantNumberForms(`101000001${'/'.repeat(100_000)}`)).toEqual(['101000001']);
+    expect(grantNumberForms(`${'/'.repeat(100_000)}x`)).toEqual([]);
+  });
 });
 
 describe('parseEuroCents', () => {

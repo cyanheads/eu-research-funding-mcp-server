@@ -20,6 +20,7 @@ import { getServices, startCall } from '@/services/services.js';
 import { assertAmountRange } from '@/services/text/amounts.js';
 import { brusselsDate, parseDateRange } from '@/services/text/dates.js';
 import { parseQuery } from '@/services/text/fts-query.js';
+import { LinkText, MAX_LISTED_VALUES, ShortText } from '@/services/text/input-limits.js';
 import { readCodeStart } from '@/services/text/topic-code.js';
 import { CONTEXT_FIELDS, CONTEXT_TRAILER } from '../answer-context.js';
 import {
@@ -179,29 +180,25 @@ export const searchCalls = tool('euresearch_search_calls', {
       ),
     status: z
       .array(z.enum(CALL_STATUSES))
+      .max(MAX_LISTED_VALUES)
       .default([...STILL_TO_APPLY])
       .describe(
         'open takes proposals now, upcoming is announced and not open yet, closed is over. Add closed to see earlier calls on a subject. Without closed, calls whose every deadline is past are left out too.',
       ),
     programmes: z
-      .array(z.string())
+      .array(ShortText)
+      .max(MAX_LISTED_VALUES)
       .optional()
       .describe(
         'Portal codes or names of EU programmes, such as HORIZON, Erasmus+, or LIFE. counts_by_programme in the answer lists codes.',
       ),
-    action_type: z
-      .string()
-      .optional()
-      .describe(
-        'Type of action or grant agreement: RIA, IA, CSA, COFUND, ERC, MSCA, EIC, lump sum, or a full code such as HORIZON-RIA.',
-      ),
-    deadline_from: z
-      .string()
-      .optional()
-      .describe(
-        'Earliest deadline, as YYYY-MM-DD or YYYY. A call matches when any of its deadlines is in the range; for open and upcoming calls only those still to come count.',
-      ),
-    deadline_to: z.string().optional().describe('Latest deadline, as YYYY-MM-DD or YYYY.'),
+    action_type: ShortText.optional().describe(
+      'Type of action or grant agreement: RIA, IA, CSA, COFUND, ERC, MSCA, EIC, lump sum, or a full code such as HORIZON-RIA.',
+    ),
+    deadline_from: ShortText.optional().describe(
+      'Earliest deadline, as YYYY-MM-DD or YYYY. A call matches when any of its deadlines is in the range; for open and upcoming calls only those still to come count.',
+    ),
+    deadline_to: ShortText.optional().describe('Latest deadline, as YYYY-MM-DD or YYYY.'),
     min_grant_eur: z
       .number()
       .min(0)
@@ -214,12 +211,9 @@ export const searchCalls = tool('euresearch_search_calls', {
       .min(0)
       .optional()
       .describe('Most EU contribution per grant, in euros. Works as min_grant_eur does.'),
-    call: z
-      .string()
-      .optional()
-      .describe(
-        'Start of a topic or call code, such as HORIZON-CL5-2027, or the link to a call on the portal.',
-      ),
+    call: LinkText.optional().describe(
+      'Start of a topic or call code, such as HORIZON-CL5-2027, or the link to a call on the portal.',
+    ),
     sort: blankAsUnset(z.enum(CALL_SORTS).optional()).describe(
       'deadline: soonest first, those without a coming one last. relevance: best match for query first. newest: latest opening day first. Without a value: relevance with query, newest when status is closed alone, else deadline.',
     ),

@@ -46,6 +46,31 @@ function textOf(tools: Tools): string {
   );
 }
 
+interface JsonSchema {
+  enum?: unknown[];
+  items?: JsonSchema;
+  maxItems?: number;
+  maxLength?: number;
+  pattern?: string;
+  properties?: Record<string, JsonSchema>;
+  type?: string;
+}
+
+/** Paths of the texts and lists in a schema that can be of any length. */
+function withoutMaximum(schema: JsonSchema, path: string): string[] {
+  const { enum: values, items, maxItems, maxLength, pattern, properties = {}, type } = schema;
+  const isOpen =
+    (type === 'string' && !values && !pattern && maxLength === undefined) ||
+    (type === 'array' && maxItems === undefined);
+  return [
+    ...(isOpen ? [path] : []),
+    ...(items ? withoutMaximum(items, `${path}[]`) : []),
+    ...Object.entries(properties).flatMap(([name, property]) =>
+      withoutMaximum(property, `${path}.${name}`),
+    ),
+  ];
+}
+
 describe('buildTools', () => {
   it('has the dataframe tools only with staging', () => {
     expect(namesOf(buildTools({ staging: true, drop: true }))).toEqual([...ALWAYS, ...DATAFRAME]);
@@ -66,6 +91,24 @@ describe('buildTools', () => {
   ])('gives definitions that the framework takes without a warning: %o', (settings) => {
     const { errors, warnings } = validateDefinitions({ tools: buildTools(settings) });
     expect({ errors, warnings }).toEqual({ errors: [], warnings: [] });
+  });
+
+  it('has a maximum for every text and every list of an input', () => {
+    const open = buildTools({ staging: true, drop: true }).flatMap(({ input, name }) =>
+      withoutMaximum(
+        z.toJSONSchema(input, { io: 'input' }) as JsonSchema,
+        name.replace('euresearch_', ''),
+      ),
+    );
+    // A query has its own, and an error of its own that says how to shorten it.
+    expect(open).toEqual([
+      'search_calls.query',
+      'search_projects.query',
+      'search_organizations.query',
+      'analyze_funding.query',
+      'search_outputs.query',
+      'search_reports.query',
+    ]);
   });
 
   it('refers only to tools that are there', () => {
