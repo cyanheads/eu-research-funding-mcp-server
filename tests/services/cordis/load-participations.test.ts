@@ -7,6 +7,7 @@
 import { JsonRpcErrorCode } from '@cyanheads/mcp-ts-core/errors';
 import { beforeEach, describe, expect, it } from 'vitest';
 import type { ProgrammeCode } from '@/services/mirror/types.js';
+import { allText } from '../../helpers/captured-text.js';
 import type { SourceParticipant } from '../../helpers/cordis-bundle.js';
 import { type CordisFile, createCordisFile } from '../../helpers/cordis-file.js';
 
@@ -127,6 +128,26 @@ describe('the share of a participant', () => {
   ])('of %s euros is %i cents', (published, cents) => {
     load('H2020', [{ netEcContribution: published }, { netEcContribution: '1' }]);
     expect(amounts()[0]?.[3]).toBe(cents);
+  });
+
+  it('fails to load from a long text without repeating all of it', () => {
+    const published = '9'.repeat(5000);
+    for (const cell of [
+      { endOfParticipation: published },
+      { netEcContribution: `${published}x` },
+    ]) {
+      let failure: unknown;
+      try {
+        load('H2020', [cell]);
+      } catch (error) {
+        failure = error;
+      }
+      expect(failure).toMatchObject({
+        data: { reason: 'unexpected_format' },
+        message: expect.stringMatching(/^Line 2 of organization\.csv: \w+ is .{20,}…$/),
+      });
+      expect(allText(failure).length).toBeLessThan(5000);
+    }
   });
 
   it.each(['-5', '1 000', '1.000,50', 'EUR 5', '1e3'])('fails to load from %j', (published) => {
@@ -454,6 +475,33 @@ describe('an organization', () => {
   ])('with the VAT number %j has the key %j', (vatNumber, key) => {
     load('H2020', [{ ...EXAMPLE, vatNumber }]);
     expect(file.value('SELECT vat_key FROM org')).toBe(key);
+  });
+
+  it.each([
+    ['ATU12345678', 'Example Lab (ATU 1234 5678)'],
+    ['ES A12345678', 'A12345678'],
+    ['DE123456789', 'DE12 345 67 89'],
+  ])('has no short name when its VAT number %s is in it: %s', (vatNumber, shortName) => {
+    load('H2020', [
+      { ...EXAMPLE, vatNumber, shortName, contentUpdateDate: '2021-01-01 00:00:00' },
+      { ...EXAMPLE, vatNumber, shortName, contentUpdateDate: '2020-01-01 00:00:00' },
+    ]);
+    expect(file.rows('SELECT short_name, short_key, short_names FROM org')).toEqual([
+      { short_name: null, short_key: null, short_names: null },
+    ]);
+  });
+
+  it('keeps a short name with other digits than those of its VAT number', () => {
+    load('H2020', [
+      { name: 'A', shortName: 'LAB 12', vatNumber: '12' },
+      { name: 'B', shortName: 'LAB 1234567', vatNumber: 'BE12345678' },
+      { name: 'C', shortName: 'LAB' },
+    ]);
+    expect(file.rows('SELECT short_name FROM org ORDER BY org_id')).toEqual([
+      { short_name: 'LAB 12' },
+      { short_name: 'LAB 1234567' },
+      { short_name: 'LAB' },
+    ]);
   });
 
   it('has no website when an e-mail address or a host that cannot exist stands in its place', () => {

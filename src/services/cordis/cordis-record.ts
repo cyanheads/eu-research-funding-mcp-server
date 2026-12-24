@@ -19,6 +19,7 @@ import {
   publishedAddress,
   publishedPic,
   publishedProse,
+  publishedShortName,
   publishedText,
   publishedWebsite,
   sortedUnique,
@@ -78,6 +79,8 @@ const AssociationSchema = z.object({
     .nullish(),
   shortName: Text,
   title: Text,
+  /** Read only to leave out a short name that repeats it. */
+  vatNumber: Text,
 });
 
 const RecordSchema = z.object({
@@ -155,6 +158,7 @@ function toParticipant({
   legalName,
   relations,
   shortName,
+  vatNumber,
 }: Association): ProjectParticipant {
   const region = (type: string) =>
     relations?.regions?.find((entry) => entry.attributes?.type === type);
@@ -172,7 +176,7 @@ function toParticipant({
     nuts: published(region('relatedNutsCode')?.nutsCode),
     pic: publishedPic(id),
     role: published(attributes?.type) ?? 'participant',
-    short_name: published(shortName),
+    short_name: publishedShortName(unquoted(shortName), vatNumber ?? ''),
     sme: flag(attributes?.sme),
     website: publishedWebsite(unquoted(address?.url)),
   };

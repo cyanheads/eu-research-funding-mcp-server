@@ -210,7 +210,7 @@ class OrganizationWriter {
   /** Takes note of an organization and returns its `org_id`. */
   add(identity: OrganizationIdentity, traits: ParticipantTraits, row: OrganizationRow): number {
     const updated = row.timestamp('contentUpdateDate') ?? '';
-    const shortName = row.text('shortName');
+    const shortName = row.shortName('shortName', 'vatNumber');
     const known = this.#known.get(identity.orgKey) ?? this.#meet(identity.orgKey);
     if (shortName !== null) known.shortKeys.add(this.#keyOf(shortName));
     const isFirst = known.record === null && known.stored === undefined;

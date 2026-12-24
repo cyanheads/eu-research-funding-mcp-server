@@ -12,6 +12,7 @@ import { unexpectedFormat } from './load-errors.js';
 import {
   publishedAddress,
   publishedProse,
+  publishedShortName,
   publishedText,
   publishedWebsite,
 } from './source-text.js';
@@ -32,6 +33,11 @@ export class SourceRow<Column extends string> {
   /** A value of one line. */
   text(column: Column): string | null {
     return publishedText(this.#values[column]);
+  }
+
+  /** Short name of an organization, given the column of its VAT number. */
+  shortName(column: Column, vatColumn: Column): string | null {
+    return publishedShortName(this.#values[column], this.#values[vatColumn]);
   }
 
   /** Address of a document. */

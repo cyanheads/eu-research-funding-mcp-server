@@ -22,6 +22,9 @@ const NAMES_OF_NOBODY = new Set([
   'unknown',
 ]);
 
+/** Digits from which on a VAT number is told apart from any other number in a text. */
+const VAT_DIGITS = 8;
+
 /** Texts that say no value is published, by {@link nameKey}. */
 const NOT_PUBLISHED = new Set(['n a', 'not available']);
 
@@ -73,6 +76,16 @@ export function publishedProse(value: string): string | null {
     .replace(/&(?:amp;)+/g, '&')
     .trim();
   return isPublished(text) ? text : null;
+}
+
+/**
+ * Short name of an organization. Null as from {@link publishedText}, and for one that gives its VAT
+ * number, which can be a person's.
+ */
+export function publishedShortName(value: string, vatNumber: string): string | null {
+  const digits = vatNumber.replace(/\D/g, '');
+  const isVat = digits.length >= VAT_DIGITS && value.replace(/\D/g, '').includes(digits);
+  return isVat ? null : publishedText(value);
 }
 
 /** Whether a key from `organizationKey()` belongs to a name that stands for an unknown participant. */

@@ -218,6 +218,16 @@ describe('personal data in a live record', () => {
     expect(output).not.toMatch(/street|postal|geolocation|vat|contact|department/i);
   });
 
+  it('does not leave in a short name either', () => {
+    const associations = [
+      participant({ shortName: `Example (${PRIVATE.vatNumber})` }),
+      participant({ id: '900000002', shortName: 'EXU 1' }),
+      HORIZON_PART,
+    ];
+    const { participants } = mapped(projectRecord({ relations: { associations } })).project;
+    expect(participants.map(({ short_name }) => short_name)).toEqual([null, 'EXU 1']);
+  });
+
   it.each([
     'jo.sample@example.org',
     'mailto:jo.sample@example.org',
