@@ -1,5 +1,5 @@
 /**
- * @fileoverview Materializes a cohort in a temporary table for as long as it takes to read from it.
+ * @fileoverview Materializes a cohort in temporary tables for as long as it takes to read from it.
  * @module services/cohort/with-cohort
  */
 
@@ -9,11 +9,11 @@ import { emptyCohort, fillCohort } from './cohort-table.js';
 import type { CohortQueries, CompiledCohort } from './types.js';
 
 /**
- * Selects the cohort's projects into the temporary table `coh(project_pk)`, runs `read`, and empties
- * the table again, all in one read transaction. When `read` throws, the transaction is rolled back,
- * which empties the table too.
+ * Selects the cohort's projects into the temporary table `coh(project_pk)`, and the organizations
+ * with its name into `named_org(org_id)`, runs `read`, and empties the tables again, all in one read
+ * transaction. When `read` throws, the transaction is rolled back, which empties them too.
  *
- * `read` has to be synchronous, so two cohorts never share the table, and what it returns must not
+ * `read` has to be synchronous, so two cohorts never share the tables, and what it returns must not
  * hold on to the queries. Returns what `read` returns.
  */
 export function withCohort<T>(

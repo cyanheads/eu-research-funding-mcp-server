@@ -13,6 +13,7 @@ import { type KeyRange, programmeKeyRange } from '@/services/mirror/programmes.j
 import { matchText } from '@/services/mirror/text-match.js';
 import type { ProgrammeCode } from '@/services/mirror/types.js';
 import { LAST_CHARACTER } from '@/services/text/normalize.js';
+import { IS_NAMED } from './cohort-table.js';
 import type {
   CallFilter,
   CompiledCohort,
@@ -174,18 +175,6 @@ function inPlace(place: PlaceFilter): Condition {
     : inList('x.city_key', place.city_keys);
 }
 
-/** Every record of the organizations of which one record has all words of a name. */
-function isNamed({ match }: NameFilter): Condition {
-  return condition(
-    `x.org_id IN (
-       SELECT o.org_id FROM org_fts f JOIN org m ON m.org_id = f.rowid
-         JOIN org o ON o.identity_id = m.identity_id
-       WHERE org_fts MATCH ?
-     )`,
-    match,
-  );
-}
-
 /** Conditions that one participation has to meet together, with the alias `x`. */
 function participationConditions(cohort: ResolvedCohort, name: NameFilter | null): Condition[] {
   const { participant, partner_of_org_ids } = cohort;
@@ -193,7 +182,7 @@ function participationConditions(cohort: ResolvedCohort, name: NameFilter | null
   const equals = (column: string, value: SqlValue) => {
     if (value !== null) conditions.push(condition(`${column} = ?`, value));
   };
-  if (name) conditions.push(isNamed(name));
+  if (name) conditions.push(condition(IS_NAMED));
   if (partner_of_org_ids) {
     const { params, sql } = inList('x.org_id', partner_of_org_ids);
     conditions.push(condition(`NOT ${sql}`, ...params));
@@ -239,6 +228,7 @@ function compile(cohort: ResolvedCohort, name: NameFilter | null): CompiledCohor
   return {
     appliedFilters: query ? { ...applied_filters, query: query.text } : applied_filters,
     match,
+    nameMatch: name?.match ?? null,
     participantParams: counted?.params ?? [],
     participantWhere: counted?.sql ?? null,
     programmes,
@@ -262,7 +252,8 @@ export function compileCohort(cohort: ResolvedCohort): CompiledCohort {
 /**
  * Compiles the filters as {@link compileCohort} does, with one more on the participation: its
  * organization has every word of the name. All records of such an organization count, so that it
- * has the same figures as when it is named in a filter.
+ * has the same figures as when it is named in a filter. They are in `named_org` once
+ * `fillCohort()` has run.
  */
 export function compileNamedOrganizations(
   cohort: ResolvedCohort,

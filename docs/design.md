@@ -462,6 +462,7 @@ interface CompiledCohort {
   projectWhere: string; projectParams: SqlValue[];         // over alias p
   participantWhere: string | null; participantParams: SqlValue[]; // over alias x, null when every participation counts
   match: string | null;                                    // FTS5 expression with its column list
+  nameMatch: string | null;                                // org_fts expression of a search by name
   programmes: ProgrammeCode[];                             // covered by this answer
   appliedFilters: Record<string, string | string[]>;       // what each input resolved to
 }
@@ -469,9 +470,9 @@ interface CompiledCohort {
 
 `CallScope` is `{ context, signal, deadlineAt }`, made by `startCall(ctx)` when a handler starts, and carries the one deadline of §7.1 to every service. `ResolveOptions` holds `defaultProgrammes` (§10.5) and `partnerOf`. `resolveFilters` runs on the serving thread and does its lookups through `ReaderPool`. `ResolvedCohort` is plain JSON. `compileCohort` and `withCohort` run inside the reader worker (§5.6).
 
-`withCohort` opens a read transaction, fills the temporary table `coh(project_pk PRIMARY KEY)`, runs `read`, and empties the table again. When `read` throws, the rollback empties it. `read` is synchronous, so two calls never share the table. Every number in an answer comes from those projects and from their participations that satisfy `participantWhere`, which every query applies the same way (`countedOnly()`). `CohortQueries` offers `total(keys)`, `coverage(keys)`, `groups(keys, page)`, `organizations(sort, page, name)`, `projects(sort, page)`, and `matchedParticipants(pks)`. The total and the groups under the same keys come from one pass.
+`withCohort` opens a read transaction, fills the temporary tables `coh(project_pk PRIMARY KEY)` and, for a search by name, `named_org(org_id PRIMARY KEY)`, runs `read`, and empties the tables again. When `read` throws, the rollback empties them. `read` is synchronous, so two calls never share the tables. Every number in an answer comes from those projects and from their participations that satisfy `participantWhere`, which every query applies the same way (`countedOnly()`). `CohortQueries` offers `total(keys)`, `coverage(keys)`, `groups(keys, page)`, `organizations(sort, page, name)`, `projects(sort, page)`, and `matchedParticipants(pks)`. The total and the groups under the same keys come from one pass.
 
-`compileNamedOrganizations(cohort, name)` is `compileCohort` with one more condition on the participation: its organization has every word of the name in one of its records. `search_organizations` uses it for a name search, so the ranking, its total, and its money coverage are over the same rows.
+`compileNamedOrganizations(cohort, name)` is `compileCohort` with one more condition on the participation: its organization has every word of the name in one of its records. The words are looked up once, into `named_org`, since the condition stands in every statement of the ranking. `search_organizations` uses it for a name search, so the ranking, its total, and its money coverage are over the same rows.
 
 ### 8.2 SQL for each filter
 

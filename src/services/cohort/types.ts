@@ -279,6 +279,8 @@ export interface CompiledCohort {
   appliedFilters: AppliedFilters;
   /** FTS5 expression with its column list, or null without a query. */
   match: string | null;
+  /** The `org_fts` expression of a search by name, or null without one. */
+  nameMatch: string | null;
   participantParams: SqlValue[];
   /** Condition over `participation` with the alias `x`, or null without a participant filter. */
   participantWhere: string | null;

@@ -7,6 +7,7 @@
 import { describe, expect, it } from 'vitest';
 import { compileCohort, compileNamedOrganizations } from '@/services/cohort/compile-cohort.js';
 import type { CompiledCohort, ResolveOptions } from '@/services/cohort/types.js';
+import { withCohort } from '@/services/cohort/with-cohort.js';
 import { toNameFtsQuery } from '@/services/text/fts-query.js';
 import { type TypedFilters, useSampleAnswers } from '../../helpers/cohort-answers.js';
 
@@ -59,7 +60,8 @@ describe('the projects', () => {
   it('of organizations with a name are found through the organizations', async () => {
     const name = { keys: ['example'], match: toNameFtsQuery('example') };
     const compiled = compileNamedOrganizations(await sample.answers.resolve({}), name);
-    expect(scansOf(compiled)).toEqual([]);
+    const scans = withCohort(sample.copy.cordis, compiled, () => scansOf(compiled));
+    expect(scans).toEqual([]);
   });
 });
 

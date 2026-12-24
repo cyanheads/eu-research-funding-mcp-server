@@ -4,8 +4,11 @@
  * @module tests/services/cohort/organization-ranking.test
  */
 
+import type { SqliteHandle } from '@cyanheads/mcp-ts-core/mirror';
 import { describe, expect, it } from 'vitest';
+import { rankOrganizations } from '@/services/cohort/cohort-reads.js';
 import type { OrganizationHit, OrganizationSort } from '@/services/cohort/types.js';
+import { toNameFtsQuery } from '@/services/text/fts-query.js';
 import { answersOf, useSampleAnswers } from '../../helpers/cohort-answers.js';
 import type { SourceParticipant, SourceProject } from '../../helpers/cordis-bundle.js';
 
@@ -223,7 +226,63 @@ describe('partners of an organization', () => {
   });
 });
 
+/** The same handle, which also notes the SQL of every statement that it runs. */
+function noting(db: SqliteHandle, ran: string[]): SqliteHandle {
+  return {
+    close: () => db.close(),
+    exec: (sql) => db.exec(sql),
+    prepare: <Row>(sql: string) => {
+      const statement = db.prepare<Row>(sql);
+      const note =
+        <Args extends unknown[], T>(run: (...args: Args) => T) =>
+        (...args: Args) => {
+          ran.push(sql);
+          return run(...args);
+        };
+      return {
+        all: note((...params) => statement.all(...params)),
+        get: note((...params) => statement.get(...params)),
+        run: note((...params) => statement.run(...params)),
+      };
+    },
+    transaction: (work, mode) => db.transaction(work, mode),
+  };
+}
+
 describe('a search by name', () => {
+  it('looks the words up once, however many organizations it lists', async () => {
+    const cohort = await sample.answers.resolve({});
+    const ran: string[] = [];
+    // Two organizations have it, and each is read by itself.
+    const { organizations } = rankOrganizations(noting(sample.copy.cordis, ran), {
+      cohort,
+      limit: 20,
+      name: {
+        keys: ['north'],
+        match: `${toNameFtsQuery('north')} OR ${toNameFtsQuery('example')}`,
+      },
+      offset: 0,
+      sort: 'projects',
+    });
+    expect(namesOf(organizations)).toEqual([EXU, FSN]);
+    expect(ran.filter((sql) => sql.includes('org_fts'))).toHaveLength(1);
+  });
+
+  it('leaves no name behind for the next one', async () => {
+    const cohort = await sample.answers.resolve({});
+    const rank = (word: string | null) =>
+      rankOrganizations(sample.copy.cordis, {
+        cohort,
+        limit: 20,
+        name: word === null ? null : { keys: [word], match: toNameFtsQuery(word) },
+        offset: 0,
+        sort: 'projects',
+      });
+    expect(namesOf(rank('example').organizations)).toEqual([EXU]);
+    expect(namesOf(rank('motors').organizations)).toEqual([INV]);
+    expect(rank(null).total).toBe(7);
+  });
+
   it.each([
     ['a word of it', 'example'],
     ['its words in another order', 'University EXAMPLE'],
