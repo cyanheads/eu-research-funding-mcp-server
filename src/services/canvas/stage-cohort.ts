@@ -8,7 +8,8 @@ import { configurationError, validationError } from '@cyanheads/mcp-ts-core/erro
 import type { RowOpName } from '@/services/mirror/read-ops.js';
 import type { CallScope } from '@/services/mirror/types.js';
 import { getServices } from '@/services/services.js';
-import { getCanvas, leaveHintToTool } from './canvas-accessor.js';
+import { getCanvas } from './canvas-accessor.js';
+import { dropCanvas, useCanvas } from './canvas-room.js';
 import { forgetStagedContext, keepStagedContext } from './staged-context.js';
 import {
   STAGED_NEXT_STEP,
@@ -60,12 +61,12 @@ async function stageTable(
   return { name, row_count: rowCount };
 }
 
-async function stageOnCanvas(request: StageCohortRequest, call: CallScope): Promise<StagedCohort> {
-  const canvas = getCanvas();
-  const { context, signal } = call;
-  const instance = await canvas
-    .acquire(request.canvas_id ?? undefined, context, { signal })
-    .catch(leaveHintToTool);
+async function fillCanvas(
+  instance: CanvasInstance,
+  request: StageCohortRequest,
+  call: CallScope,
+): Promise<StagedCohort> {
+  const { context } = call;
   const { canvasId, isNew } = instance;
   try {
     // Earlier tables go first, so that no query can join the tables of two cohorts.
@@ -86,10 +87,15 @@ async function stageOnCanvas(request: StageCohortRequest, call: CallScope): Prom
     };
   } catch (error) {
     // Settled, so that a canvas that is gone by now does not hide why staging failed.
-    await Promise.allSettled([isNew ? canvas.drop(canvasId, context) : instance.clear()]);
+    await Promise.allSettled([isNew ? dropCanvas(canvasId, context) : instance.clear()]);
     throw error;
   }
 }
+
+const stageOnCanvas = (request: StageCohortRequest, call: CallScope): Promise<StagedCohort> =>
+  useCanvas(request.canvas_id, call.context, call.signal, (instance) =>
+    fillCanvas(instance, request, call),
+  );
 
 /**
  * Stages the cohort as the tables `projects` and `participations` of `STAGED_TABLES`, and keeps its
@@ -102,8 +108,7 @@ async function stageOnCanvas(request: StageCohortRequest, call: CallScope): Prom
  * - `ValidationError`, reason `cohort_too_large_to_stage`, above `STAGING_LIMITS`, before any row is
  *   read or any canvas is created.
  * - `ConfigurationError`, reason `staging_unavailable`, when the SQL engine cannot load.
- * - `NotFound`, reason `canvas_not_found`, for a `canvas_id` that does not exist or has expired.
- * - `RateLimited`, reason `canvas_capacity_exhausted`, when no further canvas can be created.
+ * - the errors of `useCanvas()`, which makes room for a new canvas.
  * - `Conflict`, reason `mirror_changed`, when the data was replaced after the cohort was resolved.
  *   Resolve the filters again and repeat once.
  * - the errors of `ReaderPool.readRows()`.

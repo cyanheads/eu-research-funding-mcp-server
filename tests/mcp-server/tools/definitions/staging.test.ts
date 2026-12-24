@@ -91,7 +91,7 @@ describe('staged tables', () => {
     });
     expect(data).not.toHaveProperty('notice');
     expect(unsaid(data.staged, text)).toEqual([]);
-    expect(text).toContain(`- canvas_id: \`${data.staged?.canvas_id}\`, deleted at 2026-06-16T`);
+    expect(text).toContain(`- canvas_id: \`${data.staged?.canvas_id}\`, kept until 2026-06-16T`);
   });
 
   /** Whole grants are in `projects`, and shares in `participations`. */
@@ -266,17 +266,47 @@ describe('nothing is staged', () => {
     expect(data.groups_total).toBe(2);
   });
 
-  it('when there is no room for a canvas, but an earlier one can be used again', async () => {
+  it('when every canvas is in use, and the same call works later', async () => {
     vi.stubEnv('CANVAS_MAX_CANVASES_PER_TENANT', '1');
-    const server = await servers.start({ staging: true });
+    const failures: unknown[] = [];
+    const input = { programmes: ['HORIZON'], stage: true };
+    const server: ToolServer = await servers.start({
+      staging: true,
+      // The first canvas is being filled.
+      beforeRead: beforeParticipations(1, async () => {
+        failures.push(await server.failure(analyze, input));
+      }),
+    });
     const canvas_id = await stage(server, { programmes: ['H2020'] });
-    const failure = await server.failure(analyze, { programmes: ['HORIZON'], stage: true });
-    expect([failure.code, failure.reason]).toEqual([
-      JsonRpcErrorCode.RateLimited,
-      'canvas_capacity_exhausted',
+    expect(failures).toMatchObject([
+      {
+        code: JsonRpcErrorCode.RateLimited,
+        reason: 'canvas_capacity_exhausted',
+        hint: 'Repeat the call in a few seconds, or pass the canvas_id of an earlier staged result.',
+      },
     ]);
-    expect(await stage(server, { programmes: ['HORIZON'], canvas_id })).toBe(canvas_id);
-    expect(await heldBy(server, canvas_id)).toEqual(HELD_HORIZON);
+    expect(await heldBy(server, canvas_id)).toEqual(HELD_H2020);
+    expect(await heldBy(server, await stage(server, input))).toEqual(HELD_HORIZON);
+  });
+});
+
+describe('without room for another canvas', () => {
+  it('the one unused for longest goes, whatever used the others', async () => {
+    vi.stubEnv('CANVAS_MAX_CANVASES_PER_TENANT', '3');
+    const server = await servers.start({ staging: true });
+    const described = await stage(server, { programmes: ['H2020'] });
+    const queried = await stage(server, { programmes: ['H2020'] });
+    const unused = await stage(server, { programmes: ['H2020'] });
+    await heldBy(server, described);
+    await server.answer(dataframeQuery, { canvas_id: queried, sql: 'SELECT 1' });
+
+    const added = await stage(server, { programmes: ['HORIZON'] });
+    expect(canvases()).toBe(3);
+    const gone = await server.failure(dataframeDescribe, { canvas_id: unused });
+    expect(gone.reason).toBe('canvas_not_found');
+    expect(await heldBy(server, described)).toEqual(HELD_H2020);
+    expect(await heldBy(server, queried)).toEqual(HELD_H2020);
+    expect(await heldBy(server, added)).toEqual(HELD_HORIZON);
   });
 });
 

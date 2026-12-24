@@ -8,7 +8,7 @@ import { tool, z } from '@cyanheads/mcp-ts-core';
 import { CanvasIdSchema } from '@cyanheads/mcp-ts-core/canvas';
 import { JsonRpcErrorCode } from '@cyanheads/mcp-ts-core/errors';
 import { escapeMarkdownInline } from '@cyanheads/mcp-ts-core/utils';
-import { getCanvas, leaveHintToTool } from '@/services/canvas/canvas-accessor.js';
+import { useCanvas } from '@/services/canvas/canvas-room.js';
 import { readStagedContext } from '@/services/canvas/staged-context.js';
 import { MONEY_NOTE, STAGED_TABLES, type StagedTableName } from '@/services/canvas/types.js';
 import { CONTEXT_FIELDS, CONTEXT_TRAILER } from '../answer-context.js';
@@ -70,7 +70,9 @@ export const dataframeDescribe = tool('euresearch_dataframe_describe', {
     money_note: z.string().describe('How to add up the euro columns.'),
     expires_at: z
       .string()
-      .describe('When the tables are deleted. Every use of the canvas_id moves it back.'),
+      .describe(
+        'The tables are kept until then, and every use of the canvas_id moves it back. They go earlier when newer tables need the room and these are unused for longest.',
+      ),
   }),
   enrichment: {
     notice: CONTEXT_FIELDS.notice,
@@ -96,10 +98,10 @@ export const dataframeDescribe = tool('euresearch_dataframe_describe', {
   ],
 
   async handler({ canvas_id }, ctx) {
-    const canvas = await getCanvas()
-      .acquire(canvas_id, ctx, { signal: ctx.signal })
-      .catch(leaveHintToTool);
-    const staged = await canvas.describe({ signal: ctx.signal });
+    const { expires_at, staged } = await useCanvas(canvas_id, ctx, ctx.signal, async (canvas) => ({
+      staged: await canvas.describe({ signal: ctx.signal }),
+      expires_at: canvas.expiresAt,
+    }));
     const context = await readStagedContext(canvas_id, ctx);
     const tables = TABLE_NAMES.flatMap((name) => {
       const table = staged.find((entry) => entry.name === name);
@@ -128,7 +130,7 @@ export const dataframeDescribe = tool('euresearch_dataframe_describe', {
       rows: tables.map(({ row_count }) => row_count),
       isComplete,
     });
-    return { tables, money_note: MONEY_NOTE, expires_at: canvas.expiresAt };
+    return { tables, money_note: MONEY_NOTE, expires_at };
   },
 
   format: ({ expires_at, money_note, tables }) => [
@@ -137,7 +139,7 @@ export const dataframeDescribe = tool('euresearch_dataframe_describe', {
       text: [
         `**Adding up money:** ${escapeMarkdownInline(money_note)}`,
         ...(tables.length > 0 ? tables.map(formatTable) : ['**Tables:** none.']),
-        `**Expires:** ${expires_at}, later with every use.`,
+        `**Expires:** ${expires_at}, later with every use, and earlier when newer tables need the room.`,
       ].join('\n\n'),
     },
   ],

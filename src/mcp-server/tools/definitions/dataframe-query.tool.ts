@@ -7,7 +7,7 @@ import { tool, z } from '@cyanheads/mcp-ts-core';
 import { CanvasIdSchema } from '@cyanheads/mcp-ts-core/canvas';
 import { JsonRpcErrorCode } from '@cyanheads/mcp-ts-core/errors';
 import { escapeMarkdownInline } from '@cyanheads/mcp-ts-core/utils';
-import { getCanvas, leaveHintToTool } from '@/services/canvas/canvas-accessor.js';
+import { querySql } from '@/services/canvas/sql-query.js';
 import { CONTEXT_FIELDS, CONTEXT_TRAILER } from '../answer-context.js';
 import { applyCountLimit } from '../count-limit.js';
 import { markdownTable } from '../markdown-table.js';
@@ -15,20 +15,9 @@ import { countOf, formatCount } from '../money.js';
 import { joinNotices } from '../notices.js';
 
 const MAX_ROWS = 1_000;
-const QUERY_TIMEOUT_MS = 20_000;
 
 const NO_ROWS_NOTICE =
   "The query ran and gave no rows. If that is unexpected, compare its conditions with the values stored, for example with SELECT DISTINCT country FROM participations. Text compared with = has to match exactly, and codes are in capitals. For part of a name, use ILIKE '%name%'.";
-
-/** Column names as the keys of a row. The engine numbers a repeated name, as in `project_id:1`. */
-function rowKeys(columns: readonly string[]): string[] {
-  const seen = new Map<string, number>();
-  return columns.map((name) => {
-    const earlier = seen.get(name) ?? 0;
-    seen.set(name, earlier + 1);
-    return earlier === 0 ? name : `${name}:${earlier}`;
-  });
-}
 
 function formatValue(value: unknown): string {
   return escapeMarkdownInline(
@@ -50,7 +39,7 @@ export const dataframeQuery = tool('euresearch_dataframe_query', {
       .min(1)
       .max(10_000)
       .describe(
-        'One SELECT in DuckDB SQL, WITH included, of at most 10,000 characters. Example: SELECT country, round(sum(eu_contribution_eur), 2) AS eur FROM participations GROUP BY country ORDER BY eur DESC.',
+        'One SELECT in DuckDB SQL, WITH included, of at most 10,000 characters. Aggregates, window functions, and functions for numbers, dates, and texts are available; lambdas, COLUMNS, structs, JSON, and functions that repeat a text are not. The rows can take 2 MB. Example: SELECT country, round(sum(eu_contribution_eur), 2) AS eur FROM participations GROUP BY country ORDER BY eur DESC.',
       ),
     limit: z
       .number()
@@ -64,7 +53,7 @@ export const dataframeQuery = tool('euresearch_dataframe_query', {
     columns: z
       .array(z.string())
       .describe(
-        'Keys of each row, in the order of the SELECT. A repeated column name gets a number, as in project_id:1.',
+        'Keys of each row, in the order of the SELECT. A repeated column name gets a number, as in project_id_1.',
       ),
     rows: z
       .array(z.looseObject({}).describe('One row, by column name.'))
@@ -94,15 +83,16 @@ export const dataframeQuery = tool('euresearch_dataframe_query', {
     {
       reason: 'query_timeout',
       code: JsonRpcErrorCode.Timeout,
-      when: 'The query has not finished after 20 seconds.',
+      when: 'The query has not finished 20 seconds after the call, the wait for other queries included.',
       retryable: false,
+      thrownBy: 'service',
       recovery:
         'Filter or aggregate the staged tables further, then run euresearch_dataframe_query again.',
     },
     {
       reason: 'invalid_sql',
       code: JsonRpcErrorCode.ValidationError,
-      when: 'The SELECT has a syntax error, or names a column or function that does not exist.',
+      when: 'The SELECT has a syntax error, or names a column that does not exist.',
       retryable: false,
       thrownBy: 'service',
       recovery:
@@ -143,10 +133,29 @@ export const dataframeQuery = tool('euresearch_dataframe_query', {
     {
       reason: 'denied_function',
       code: JsonRpcErrorCode.ValidationError,
-      when: 'The query calls a function that reads files, settings, or SQL held in text.',
+      when: 'The query uses a function, a cast, or another part of SQL that is not available here.',
       retryable: false,
       thrownBy: 'service',
-      recovery: 'Take out the function that the message names.',
+      recovery:
+        'Replace what the message names. Aggregates, window functions, arithmetic, dates, and text functions such as concat, lower, and substring are available.',
+    },
+    {
+      reason: 'query_too_large',
+      code: JsonRpcErrorCode.ValidationError,
+      when: 'Written out in full, the query has more than 10,000 expressions, 64 SELECTs and tables, or 100,000 characters of text from one row, or a text or list collected inside it has more than 15,000 characters, or it needs more working space than one query has.',
+      retryable: false,
+      thrownBy: 'service',
+      recovery:
+        'Aggregate or filter in a first common table expression, use long expressions fewer times, or split the work over several queries.',
+    },
+    {
+      reason: 'result_too_large',
+      code: JsonRpcErrorCode.ValidationError,
+      when: 'The rows take more than 2 MB. No row is returned then.',
+      retryable: false,
+      thrownBy: 'service',
+      recovery:
+        'Select fewer columns, cut long texts, as in left(title, 100), or set a lower limit and page with ORDER BY and OFFSET.',
     },
     {
       reason: 'denied_function_in_plan',
@@ -193,31 +202,14 @@ export const dataframeQuery = tool('euresearch_dataframe_query', {
 
   async handler(input, ctx) {
     const { limit, notice: limitNotice } = applyCountLimit(input.limit, MAX_ROWS);
-    const canvas = await getCanvas()
-      .acquire(input.canvas_id, ctx, { signal: ctx.signal })
-      .catch(leaveHintToTool);
-    const timeout = AbortSignal.timeout(QUERY_TIMEOUT_MS);
+    const { canvas_id, sql } = input;
     const startedAt = performance.now();
     const {
       columns,
       rowCount,
       rows,
       truncated = false,
-    } = await canvas
-      .query(input.sql, {
-        denySystemCatalogs: true,
-        rowLimit: limit,
-        signal: AbortSignal.any([ctx.signal, timeout]),
-      })
-      .catch((error: unknown) => {
-        if (!timeout.aborted || ctx.signal.aborted) return leaveHintToTool(error);
-        throw ctx.fail(
-          'query_timeout',
-          `The query was stopped after ${QUERY_TIMEOUT_MS / 1_000} seconds without a result.`,
-          undefined,
-          { cause: error },
-        );
-      });
+    } = await querySql({ canvas_id, limit, sql }, ctx);
 
     ctx.enrich({
       notice: joinNotices({
@@ -236,7 +228,7 @@ export const dataframeQuery = tool('euresearch_dataframe_query', {
       rows: rowCount,
       truncated,
     });
-    return { row_count: rowCount, truncated, columns: rowKeys(columns), rows };
+    return { row_count: rowCount, truncated, columns, rows };
   },
 
   format: ({ columns, row_count, rows, truncated }) => [

@@ -5,8 +5,7 @@
 
 import { tool, z } from '@cyanheads/mcp-ts-core';
 import { CanvasIdSchema } from '@cyanheads/mcp-ts-core/canvas';
-import { getCanvas } from '@/services/canvas/canvas-accessor.js';
-import { forgetStagedContext } from '@/services/canvas/staged-context.js';
+import { dropCanvas } from '@/services/canvas/canvas-room.js';
 import { CONTEXT_FIELDS, CONTEXT_TRAILER } from '../answer-context.js';
 
 export const dataframeDrop = tool('euresearch_dataframe_drop', {
@@ -31,12 +30,11 @@ export const dataframeDrop = tool('euresearch_dataframe_drop', {
   enrichmentTrailer: { notice: CONTEXT_TRAILER.notice },
 
   async handler({ canvas_id }, ctx) {
-    const dropped = await getCanvas().drop(canvas_id, ctx);
-    if (dropped) await forgetStagedContext(canvas_id, ctx);
-    else {
+    const dropped = await dropCanvas(canvas_id, ctx);
+    if (!dropped) {
       ctx.enrich({
         notice:
-          'Nothing is staged under this canvas_id. It has expired, was deleted before, or was not copied exactly.',
+          'Nothing is staged under this canvas_id. It has expired, made room for newer tables, was deleted before, or was not copied exactly.',
       });
     }
     ctx.log.info('Dropped staged tables.', { dropped });

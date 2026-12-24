@@ -157,7 +157,11 @@ const STAGING_OUTPUT = {
   staged: z
     .object({
       canvas_id: z.string().describe('Names the staged tables for the dataframe tools.'),
-      expires_at: z.string().describe('When they are deleted, unless they are used before.'),
+      expires_at: z
+        .string()
+        .describe(
+          'They are kept until then, and every use moves it back. They go earlier when newer tables need the room and these are unused for longest.',
+        ),
       tables: z
         .array(
           z
@@ -522,11 +526,11 @@ export const analyzeFunding = ({ staging }: { staging: boolean }) =>
             {
               reason: 'canvas_capacity_exhausted',
               code: JsonRpcErrorCode.RateLimited,
-              when: 'No further canvas can be created now.',
-              retryable: false,
+              when: 'Every canvas that there can be is in use at this moment.',
+              retryable: true,
               thrownBy: 'service',
               recovery:
-                'Pass the canvas_id of an earlier staged result, or repeat the call without stage.',
+                'Repeat the call in a few seconds, or pass the canvas_id of an earlier staged result.',
             } as const,
           ]
         : []),
@@ -622,7 +626,7 @@ export const analyzeFunding = ({ staging }: { staging: boolean }) =>
               ? [
                   '### Tables for SQL',
                   [
-                    `- canvas_id: ${inCode(staged.canvas_id)}, deleted at ${staged.expires_at} unless used before`,
+                    `- canvas_id: ${inCode(staged.canvas_id)}, kept until ${staged.expires_at}, later with every use, and earlier when newer tables need the room`,
                     ...staged.tables.map(
                       ({ name, row_count }) =>
                         `- ${inCode(name)}: ${countOf(row_count, 'row', 'rows')}`,

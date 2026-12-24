@@ -152,9 +152,9 @@ describe('a query', () => {
     const { data, text } = await query(
       'SELECT p.project_id, x.project_id, 1 AS a, 2 AS a, 3 AS a FROM projects p JOIN participations x USING (project_id) ORDER BY 1 LIMIT 1',
     );
-    expect(data.columns).toEqual(['project_id', 'project_id:1', 'a', 'a:1', 'a:2']);
+    expect(data.columns).toEqual(['project_id', 'project_id_1', 'a', 'a_1', 'a_2']);
     expect(data.rows).toEqual([
-      { project_id: '101000001', 'project_id:1': '101000001', a: 1, 'a:1': 2, 'a:2': 3 },
+      { project_id: '101000001', project_id_1: '101000001', a: 1, a_1: 2, a_2: 3 },
     ]);
     expect(text).toContain('| 101000001 | 101000001 | 1 | 2 | 3 |');
   });
@@ -221,7 +221,7 @@ describe('a query', () => {
 describe('SQL that is refused', () => {
   it.each([
     ['invalid_sql', 'SELECT nope FROM projects', 'Referenced column "nope" not found'],
-    ['invalid_sql', 'SELECT nofunc(1)', 'nofunc'],
+    ['denied_function', 'SELECT nofunc(1)', 'nofunc'],
     ['invalid_sql', "SELECT '", 'unterminated string literal'],
     ['missing_table', 'SELECT * FROM project', 'project'],
     ['multi_statement', 'SELECT 1; SELECT 2', 'exactly one SQL statement'],
@@ -326,7 +326,7 @@ describe('a canvas_id', () => {
     expect(data).toEqual({
       dropped: false,
       notice:
-        'Nothing is staged under this canvas_id. It has expired, was deleted before, or was not copied exactly.',
+        'Nothing is staged under this canvas_id. It has expired, made room for newer tables, was deleted before, or was not copied exactly.',
     });
     expect(text).toContain('**Dropped:** no, nothing was staged.');
   }
@@ -401,18 +401,16 @@ describe('the way out of an error', () => {
     expect(failure.text).toContain(hint);
   });
 
-  it('from too many canvases is an earlier one', async () => {
+  it('from a canvas that made room for another is staging again', async () => {
     vi.stubEnv('CANVAS_MAX_CANVASES_PER_TENANT', '1');
     const server = await servers.start({ staging: true });
     vi.unstubAllEnvs();
     const input = { stage: true, programmes: ['H2020'] };
     const { data } = await server.answer(analyze, input);
-    expect(await server.failure(analyze, input)).toMatchObject({
-      reason: 'canvas_capacity_exhausted',
-      hint: 'Pass the canvas_id of an earlier staged result, or repeat the call without stage.',
-    });
-    const again = await server.answer(analyze, { ...input, canvas_id: data.staged?.canvas_id });
-    expect(again.data.staged?.canvas_id).toBe(data.staged?.canvas_id);
+    const canvas_id = data.staged?.canvas_id ?? '';
+    await server.answer(analyze, input);
+    const failure = await server.failure(dataframeQuery, { canvas_id, sql: 'SELECT 1' });
+    expect(failure).toMatchObject({ reason: 'canvas_not_found', hint: RESTAGE });
   });
 
   it('from an unknown table is the list of tables', async () => {
