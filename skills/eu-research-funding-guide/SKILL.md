@@ -1,0 +1,77 @@
+---
+name: eu-research-funding-guide
+description: Gates and workflows for the euresearch_* tools over EU calls, CORDIS projects, and OpenAIRE outputs. Covers which figure answers a money question, how to word a total that still moves, one institution with several records, what an empty or low answer proves, going from an open call to earlier winners, and judging what a project left behind. Use when finding EU grants or partners, or before quoting EU funding, a ranking, or an absence.
+license: Apache-2.0
+metadata:
+  author: cyanheads
+  version: "1.0"
+---
+
+## Scope
+
+Calls for proposals of every EU grant programme, the research projects funded from FP1 (1984) to Horizon Europe with their participants and money, and the publications, datasets, deliverables, and reports that came of them. Keyless and read-only.
+
+Not here: procurement tenders, national funders, proposals that were rejected, success rates, money actually paid out, and calls that EU projects run for third parties. Only calls cover Erasmus+, LIFE, Digital Europe, and the like: funded projects are those of the research framework programmes.
+
+## Identifiers
+
+| Identifier | Comes from | Goes to |
+|:-----------|:-----------|:--------|
+| Grant number (`101084323`) | Every project row, an acknowledgment in a paper, a CORDIS link | euresearch_get_projects, and `projects` of the search and analysis tools |
+| `select` (a PIC, or `NAME [CC]` for a record without one) | euresearch_search_organizations, the candidates of an unclear name | Any organization input. It is never ambiguous, so prefer it to a name |
+| Topic code (`HORIZON-CL5-2027-02-D2-06`) | euresearch_search_calls | euresearch_get_calls, and `call` of the project tools once projects exist |
+| ORCID iD | A researcher, a paper | euresearch_search_outputs only. Project data names no researchers, so a person's grants can't be searched |
+
+## Gates
+
+### Before quoting money
+
+- **Pick the figure that the question asks for.** "What did the EU put into this field" is whole grants: set no participant filter. "What did this university, or Portugal, get" is shares: filter by `organizations` or `country`. A whole grant is never what one partner received, and `with_countries` or `with_organizations` count whole projects, not a country's or a partner's money.
+- **A coordinator's share is not its grants.** `coordinated_grants_total_eur` adds up the whole budgets that an organization leads, most of which go to others.
+- **Name the basis in print.** Net: "its own share of the grants". Gross: "the EU contribution recorded for it, which can include money for linked third parties". A mixed total rests on two measures, so give both parts, or one figure for FP7 and one for later programmes.
+- **To check someone else's figure, compare it with both `published_columns`.** For the same H2020 and Horizon Europe grants the two CORDIS columns can differ by several percent, and people quote either. Say which one matches.
+- **Say how many amounts the sum rests on** when `amounts_published` is well below `amounts_in_scope`. FP6 publishes a participant's amount for about 2% of its projects, and FP1 to FP5 for none, so a low total there says nothing about how much was given.
+- **A programme that still signs grants has no final total.** Group by status, or give the date in `mirror_as_of`: "as of", never "in total". The commitment to a terminated project stays in the total, and `terminated` beside it shows how much that is.
+- **Awards are booked when they are signed.** For a trend, group by signature year (H2020 and Horizon Europe) or start year (all), and don't read the current year, or a gap between two programmes, as a fall.
+
+### Before naming an organization, or ranking several
+
+- **One institution can have several records.** `left_out` and `related_pics` in a profile, and the filters that an answer repeats, list records that are not counted. Add one when it is the same legal body: a former PIC, or an early record under a variant spelling. Keep out a namesake, a sister institute, or a subsidiary, unless the question is about the group. Say which records a figure covers.
+- **A shared word is not a shared owner.** Institut Pasteur in Paris and the Pasteur institutes of Lille or Tunis are separate bodies. Compare country, city, and type before adding any.
+- **Rankings compare records, not institutions.** A group that takes part through one company per site ranks lower than one that uses a single record.
+- **A linked third party or associated partner has a role of its own.** Group by role before saying that an organization "won" or "led" anything.
+
+### Before writing "none" or "few"
+
+- **"No EU funding" needs four checks**: the spelling (search by `name` and read the candidates), the programmes counted (`programmes_covered`), whether these programmes publish what you filtered on (euresearch_list_reference, topic coverage), and how recent the copy is. A grant signed in recent weeks can be missing from lists and still open by its number.
+- **Try `match: any` before calling a subject unfunded.** The default reads titles, keywords, topics, and fields. `any` adds projects that only mention the words, so read a few before you count them. When you compare countries or years, keep the same setting throughout.
+- **Fields of science have gaps.** About one Horizon Europe project in five has no field, so a total by field is a lower bound. Words find projects that a field misses, and the other way round.
+- **Status is an administrative state.** SIGNED can stand on a project that ended years ago. For what was running on a day, use `active_on` or the dates.
+
+### Before saying what a project achieved
+
+- **A deliverable's description can be a plan.** Many are copied from the proposal and written in the future tense. The file is the evidence; the description says what was promised.
+- **A linked publication can be about something else.** Authors acknowledge every grant they hold. Read titles or abstracts before you count papers "on" the subject.
+- **Missing is not undone.** Files can be confidential, late, or on the project's own site. Say "not published on CORDIS".
+- **Reports are the project's own words.** Attribute claims of success to the project.
+
+## Workflows
+
+| Question | Route |
+|:---------|:------|
+| Which open calls fit us? | euresearch_search_calls by subject, then euresearch_get_calls with `conditions` for the ones worth reading |
+| Who won this before, and whom could we join? | The steps below |
+| How much did X get, and is this claim right? | euresearch_get_organization for its records, then euresearch_analyze_funding on the `select` values that belong together, grouped by programme |
+| Who leads this field in a country? | euresearch_search_organizations with the subject and `country`, by coordinated projects and again by EU contribution, since the two orders differ |
+| What came of this project? | euresearch_get_projects with `deliverables` and `report`, then euresearch_search_outputs with its number |
+| A history over several programmes | euresearch_search_projects with the PIC and the early records together; write "not published" where a project has no amount, and leave those out of the total |
+
+**From an open call to its likely field.** A topic that is still open has no projects, and its code won't lead to the last round, since codes change with every work programme.
+1. Take two or three words of the subject from the call, and find earlier projects with euresearch_search_projects.
+2. Read their `topic` values. Those that match the call's aim are its predecessors; use them as `call` to get all projects funded under them.
+3. Send the grant numbers to euresearch_search_organizations as `projects`. Organizations with two or more are the core of the field; `partner_of` shows whom one of them works with.
+4. Present them as organizations to approach. Having been funded before makes nobody available or eligible.
+
+**Reading a call for someone who won't lead.** In the text and `conditions`, look for the minimum consortium, limits by country, funding rates by type of participant, "financial support to third parties" (small grants that a project gives out itself, without joining the consortium), and lump sums. Quote what the call says and link to it. Whether the reader is eligible is for the call and its contact point to decide. A budget with one expected grant means one winner: say so before anyone counts on a share.
+
+**SQL.** Where euresearch_analyze_funding offers to stage its projects, the answer carries a `canvas_id`. Call euresearch_dataframe_describe with it before the first query: it lists the columns and says which euro columns must not be added up after a join. Then use euresearch_dataframe_query for cross-tabs of three or more fields, medians, and networks of partners. Without that input there is no SQL: group by one or two fields and page through the lists.

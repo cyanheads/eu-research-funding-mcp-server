@@ -34,6 +34,7 @@ await createApp({
   instructions: INSTRUCTIONS,
   sessionMode: 'stateless',
   usageReporting: { endpoint: 'https://telemetry.cyanheads.com/v1/reports' },
+  skills: 'skills',
   tools: buildTools({
     drop: settings.dataframeDropEnabled,
     staging: settings.canvasProvider === 'duckdb',
