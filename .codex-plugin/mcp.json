@@ -1,0 +1,12 @@
+{
+  "eu-research-funding-mcp-server": {
+    "command": "npx",
+    "args": [
+      "-y",
+      "@cyanheads/eu-research-funding-mcp-server"
+    ],
+    "env": {
+      "MCP_TRANSPORT_TYPE": "stdio"
+    }
+  }
+}

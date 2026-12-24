@@ -1,0 +1,47 @@
+{
+  "$schema": "https://json.schemastore.org/claude-code-plugin-manifest.json",
+  "name": "eu-research-funding-mcp-server",
+  "version": "0.1.0",
+  "description": "Find EU funding calls and research projects, total grants by recipient, and trace project outputs via MCP. STDIO or Streamable HTTP.",
+  "author": {
+    "name": "cyanheads",
+    "email": "casey@caseyjhand.com",
+    "url": "https://github.com/cyanheads"
+  },
+  "homepage": "https://github.com/cyanheads/eu-research-funding-mcp-server#readme",
+  "repository": "https://github.com/cyanheads/eu-research-funding-mcp-server",
+  "license": "Apache-2.0",
+  "keywords": [
+    "mcp",
+    "mcp-server",
+    "model-context-protocol",
+    "eu-funding",
+    "research-funding",
+    "horizon-europe",
+    "cordis",
+    "openaire",
+    "funding-calls",
+    "grants",
+    "framework-programmes",
+    "open-data",
+    "ai-agents",
+    "ai-tools",
+    "typescript",
+    "bun",
+    "stdio",
+    "streamable-http",
+    "cyanheads"
+  ],
+  "mcpServers": {
+    "eu-research-funding-mcp-server": {
+      "command": "npx",
+      "args": [
+        "-y",
+        "@cyanheads/eu-research-funding-mcp-server"
+      ],
+      "env": {
+        "MCP_TRANSPORT_TYPE": "stdio"
+      }
+    }
+  }
+}

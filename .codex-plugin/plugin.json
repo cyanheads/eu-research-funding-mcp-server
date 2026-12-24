@@ -1,0 +1,47 @@
+{
+  "name": "eu-research-funding-mcp-server",
+  "version": "0.1.0",
+  "description": "Find EU funding calls and research projects, total grants by recipient, and trace project outputs via MCP. STDIO or Streamable HTTP.",
+  "author": {
+    "name": "cyanheads",
+    "email": "casey@caseyjhand.com",
+    "url": "https://github.com/cyanheads"
+  },
+  "homepage": "https://github.com/cyanheads/eu-research-funding-mcp-server#readme",
+  "repository": "https://github.com/cyanheads/eu-research-funding-mcp-server",
+  "license": "Apache-2.0",
+  "keywords": [
+    "mcp",
+    "mcp-server",
+    "model-context-protocol",
+    "eu-funding",
+    "research-funding",
+    "horizon-europe",
+    "cordis",
+    "openaire",
+    "funding-calls",
+    "grants",
+    "framework-programmes",
+    "open-data",
+    "ai-agents",
+    "ai-tools",
+    "typescript",
+    "bun",
+    "stdio",
+    "streamable-http",
+    "cyanheads"
+  ],
+  "mcpServers": "./.codex-plugin/mcp.json",
+  "interface": {
+    "displayName": "eu-research-funding-mcp-server",
+    "shortDescription": "Find EU funding calls and research projects, total grants by recipient, and trace project outputs via MCP. STDIO or Streamable HTTP.",
+    "longDescription": "Read-only access to EU research funding with no API key. Find open and upcoming calls from the EU Funding & Tenders Portal with their deadlines, budgets, and conditions. Search projects funded from FP1 to Horizon Europe, their partners, and what each participant received, from CORDIS. Total EU contributions by country, programme, topic, or field on a stated basis, and list the publications, datasets, and software linked to a project in the OpenAIRE Graph.",
+    "developerName": "cyanheads",
+    "category": "research",
+    "capabilities": [
+      "Read"
+    ],
+    "websiteURL": "https://github.com/cyanheads/eu-research-funding-mcp-server#readme",
+    "defaultPrompt": []
+  }
+}

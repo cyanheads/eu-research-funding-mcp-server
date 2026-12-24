@@ -1,0 +1,35 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "eu-research-funding-mcp-server",
+  "version": "0.1.0",
+  "description": "Find EU funding calls and research projects, total grants by recipient, and trace project outputs via MCP. STDIO or Streamable HTTP.",
+  "author": {
+    "name": "Casey Hand",
+    "email": "casey@caseyjhand.com",
+    "url": "https://caseyjhand.com"
+  },
+  "homepage": "https://github.com/cyanheads/eu-research-funding-mcp-server#readme",
+  "repository": "https://github.com/cyanheads/eu-research-funding-mcp-server",
+  "license": "Apache-2.0",
+  "keywords": [
+    "mcp",
+    "mcp-server",
+    "model-context-protocol",
+    "eu-funding",
+    "research-funding",
+    "horizon-europe",
+    "cordis",
+    "openaire",
+    "funding-calls",
+    "grants",
+    "framework-programmes",
+    "open-data",
+    "ai-agents",
+    "ai-tools",
+    "typescript",
+    "bun",
+    "stdio",
+    "streamable-http",
+    "cyanheads"
+  ]
+}
