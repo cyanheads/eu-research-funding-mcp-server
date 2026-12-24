@@ -1,7 +1,7 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "eu-research-funding-mcp-server",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Find EU funding calls and research projects, total grants by recipient, and trace project outputs via MCP. STDIO or Streamable HTTP.",
   "author": {
     "name": "Casey Hand",
