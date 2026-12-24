@@ -142,11 +142,11 @@ export const dataframeQuery = tool('euresearch_dataframe_query', {
     {
       reason: 'query_too_large',
       code: JsonRpcErrorCode.ValidationError,
-      when: 'Written out in full, the query has more than 10,000 expressions, 64 SELECTs and tables, or 100,000 characters of text from one row, or a text or list collected inside it has more than 15,000 characters, or it needs more working space than one query has.',
+      when: 'Written out in full, the query has more than 10,000 expressions, 350 tables and subqueries (64 when conditions join them), 200,000 characters of text made from one row, or 600,000 characters in a row of the result, or a text or list that it collects is too long for how the query uses it, or it needs more working space than one query has.',
       retryable: false,
       thrownBy: 'service',
       recovery:
-        'Aggregate or filter in a first common table expression, use long expressions fewer times, or split the work over several queries.',
+        'Shorten the part that the message names, aggregate or filter in a first common table expression, or split the work over several queries.',
     },
     {
       reason: 'result_too_large',

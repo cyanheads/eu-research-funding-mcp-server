@@ -138,6 +138,62 @@ describe('SQL as people write it', () => {
     }
   });
 
+  /** The numbers from 0 to 29,999, one after the other: 138,890 characters. */
+  const LONG = "(SELECT string_agg(range, '') AS t FROM range(30000))";
+
+  it.each<[string, string, Record<string, unknown>]>([
+    [
+      'a long text of each group in a subquery',
+      `SELECT country, length(t)::INTEGER AS n, left(t, 5) AS first FROM (SELECT 'DE' AS country, t FROM ${LONG})`,
+      { country: 'DE', n: 138_890, first: '01234' },
+    ],
+    [
+      'the first few of a long list that a WITH collects',
+      'WITH s AS (SELECT list(range ORDER BY range) AS l FROM range(100000)) SELECT l[1:2] AS first, len(l)::INTEGER AS n FROM s',
+      { first: ['0', '1'], n: 100_000 },
+    ],
+    [
+      'a long text beside other columns',
+      `SELECT programme, length(t)::INTEGER AS n FROM (SELECT p.programme, s.t FROM projects p, (SELECT string_agg(range, '') AS t FROM range(10000)) s) ORDER BY 1 LIMIT 1`,
+      { programme: 'H2020', n: 38_890 },
+    ],
+    [
+      '800 titles in one concat',
+      `SELECT strlen(concat(${many(800, 't')}))::INTEGER AS n FROM (SELECT '${'x'.repeat(240)}' AS t)`,
+      { n: 192_000 },
+    ],
+    [
+      'a CUBE of 7 columns over a join',
+      'SELECT count(*)::INTEGER AS n FROM (SELECT 1 FROM participations JOIN projects USING (project_id) WHERE country IS NULL GROUP BY CUBE (country, city, role, sme, pic, status, organization))',
+      { n: 1 },
+    ],
+    ['a SUMMARIZE of 400 columns', `SUMMARIZE SELECT ${many(400, '1')}`, { count: '1' }],
+    [
+      // The time the engine takes to plan these grows much faster than their number.
+      '80 subqueries in FROM',
+      `SELECT count(*)::INTEGER AS n FROM ${many(80, '(SELECT 1)')}`,
+      { n: 1 },
+    ],
+    [
+      '80 subqueries that each read a table',
+      `SELECT ${many(80, '(SELECT count(*) FROM projects)')}`,
+      { '(SELECT count_star() FROM projects)_79': '4' },
+    ],
+    [
+      'a WITH whose parts each read the one before twice',
+      `WITH t0 AS (SELECT 1 AS n), ${Array.from({ length: 14 }, (_, n) => `t${n + 1} AS (SELECT a.n FROM t${n} a JOIN t${n} b USING (n))`).join(', ')} SELECT n FROM t14`,
+      { n: 1 },
+    ],
+    [
+      'a pivot of 1,500 columns',
+      `SELECT * FROM (PIVOT projects ON start_year IN (${Array.from({ length: 1_500 }, (_, n) => n + 600).join(', ')}) USING first(title))`,
+      { '2099': null },
+    ],
+  ])('takes %s', async (_, sql, expected) => {
+    const { query } = await staged();
+    expect((await query(sql)).rows[0]).toMatchObject(expected);
+  });
+
   it('names a collected column without a name as the engine does', async () => {
     const { query } = await staged();
     const sql =
@@ -178,6 +234,11 @@ describe('a statement', () => {
     ["SELECT sum(COLUMNS('_eur$')) FROM projects", 'COLUMNS, or a star inside an expression,'],
     ["SELECT * LIKE '%date' FROM projects", 'COLUMNS, or a star inside an expression,'],
     ['SELECT list(city) OVER () FROM participations', 'list with OVER is not available here.'],
+    [`SELECT len(range(${'9'.repeat(400)}, ${'9'.repeat(400)}))`, 'range with these arguments'],
+    [
+      'WITH RECURSIVE r AS (SELECT 1 AS n UNION ALL SELECT n + 1 FROM r WHERE n < length(list_transform([n], x -> x))) SELECT n FROM r',
+      'The function list_transform is not available',
+    ],
     [
       "WITH RECURSIVE r AS (SELECT 'x' AS t UNION ALL SELECT t || 'x' FROM r WHERE length(t) < 9) SELECT t FROM r",
       'A recursive query that makes a text or list longer each time',
@@ -194,22 +255,59 @@ describe('a statement', () => {
     expect(refused.text).toContain(`Recovery: ${refused.hint}`);
   });
 
+  /** This many tables, each joined to the one before by a condition. */
+  const joined = (count: number) =>
+    `SELECT count(*) FROM projects t0 ${Array.from({ length: count - 1 }, (_, n) => `JOIN projects t${n + 1} ON t${n}.start_year = t${n + 1}.start_year`).join(' ')}`;
+
   it.each([
-    [doubled("'x'", 13), 'has more than 10,000 expressions'],
-    ['SELECT list_sum(range(9000))', 'makes texts of more than 100,000 characters from one row'],
     [
-      `SELECT count(*) FROM ${Array.from({ length: 65 }, () => '(SELECT 1)').join(', ')}`,
-      'has more than 64 SELECTs and tables',
+      doubled('start_year', 13).replaceAll('||', '+'),
+      'has more than 10,000 expressions. It goes above that in: a12',
+      'Compute a repeated expression in a common table expression',
     ],
-  ])('is measured written out: %s', async (sql, message) => {
+    [
+      `SELECT acronym, concat(${many(900, 'title')}) AS t FROM (SELECT acronym, rpad(title, 100, '.') AS title FROM projects)`,
+      `makes more than 200,000 characters of text from one row. It goes above that in: concat(${many(10, 'title')}, tit…`,
+      'as in left(title, 100)',
+    ],
+    [
+      'SELECT count(*) FROM projects GROUP BY CUBE (project_id, acronym, title, programme, call, topic, status, start_year, end_date)',
+      'has more than 10,000 expressions. It goes above that in: GROUP BY',
+      'group by fewer columns',
+    ],
+    [
+      `SELECT count(*) FROM ${many(351, '(SELECT 1)')}`,
+      'has more than 350 tables and subqueries.',
+      'in place of a subquery for each value',
+    ],
+    [joined(65), 'joins more than 64 tables and subqueries.', 'in place of a join for each value'],
+    [
+      `SELECT ${many(120, 't')} FROM (SELECT rpad(title, 2500, '.') AS t FROM projects)`,
+      'can give rows of more than 600,000 characters.',
+      'Select fewer columns',
+    ],
+  ])('above a limit says which, where, and what to write: %#', async (sql, message, hint) => {
     const { failure } = await staged();
     const refused = await failure(sql);
     expect(refused.reason).toBe('query_too_large');
-    expect(refused.message).toBe(`Written out in full, the query ${message}.`);
+    expect(refused.message).toBe(`Written out in full, the query ${message}`);
+    expect(refused.hint).toContain(hint);
     expect(refused.text).toContain(`Recovery: ${refused.hint}`);
   });
 
-  const TEXTS = 'makes texts of more than 100,000 characters from one row';
+  it('counts a condition between any two columns as a join, however it is written', async () => {
+    const { failure } = await staged();
+    const tables = Array.from({ length: 65 }, (_, n) => `projects t${n}`).join(', ');
+    for (const sql of [
+      `SELECT count(*) FROM ${tables} WHERE t0.start_year = t1.start_year`,
+      `SELECT count(*) FROM ${tables} NATURAL JOIN projects`,
+      `SELECT count(*) FROM (SELECT t0.title AS a, t1.title AS b FROM ${tables}) WHERE a > b`,
+    ]) {
+      expect((await failure(sql)).message).toContain('joins more than 64 tables and subqueries');
+    }
+  });
+
+  const TEXTS = 'makes more than 200,000 characters of text from one row';
 
   it.each<[string, string, string]>([
     [
@@ -248,9 +346,14 @@ describe('a statement', () => {
       TEXTS,
     ],
     [
-      'every column that a pivot makes',
-      `SELECT * FROM (PIVOT projects ON start_year IN (${Array.from({ length: 1_500 }, (_, n) => n).join(', ')}) USING first(title))`,
+      'every aggregate of a pivot',
+      `SELECT * FROM (PIVOT projects ON start_year IN (${Array.from({ length: 900 }, (_, n) => n).join(', ')}) USING first(concat(${many(9, 'title')})))`,
       TEXTS,
+    ],
+    [
+      'a WITH that is not to be kept, each time that it is read',
+      `WITH t0 AS (SELECT 1 AS n), ${Array.from({ length: 14 }, (_, n) => `t${n + 1} AS NOT MATERIALIZED (SELECT a.n FROM t${n} a, t${n} b)`).join(', ')} SELECT n FROM t14`,
+      'has more than 350 tables and subqueries',
     ],
     [
       'a value for each of many quantiles',
@@ -258,26 +361,16 @@ describe('a statement', () => {
       TEXTS,
     ],
     [
-      'each way of grouping',
-      'SELECT count(*) FROM participations GROUP BY CUBE (country, city, role, sme, pic, nuts, organization)',
-      'has more than 64 SELECTs and tables',
-    ],
-    [
       'stars of stars',
       `SELECT count(*) FROM ${nested(4, 'projects', (s) => `(SELECT ${many(10, '*')} FROM ${s})`)}`,
       'has more than 10,000 expressions',
     ],
-    ['SUMMARIZE', `SUMMARIZE SELECT ${many(200, '1')}`, 'has more than 10,000 expressions'],
-    [
-      'numbers beyond all numbers',
-      `SELECT len(range(${'9'.repeat(400)}, ${'9'.repeat(400)}))`,
-      TEXTS,
-    ],
+    ['SUMMARIZE', `SUMMARIZE SELECT ${many(600, '1')}`, 'has more than 10,000 expressions'],
   ])('counts %s', async (_, sql, excess) => {
     const { failure } = await staged();
     const refused = await failure(sql);
     expect(refused.reason).toBe('query_too_large');
-    expect(refused.message).toBe(`Written out in full, the query ${excess}.`);
+    expect(refused.message).toContain(`Written out in full, the query ${excess}.`);
   });
 
   it('that needs more working space than one query has says so', async () => {
@@ -306,17 +399,46 @@ describe('a statement', () => {
     expect(refused.text).toContain(`Recovery: ${refused.hint}`);
   });
 
-  it('can collect 15,000 characters in a subquery, and more as a column of the result', async () => {
+  it('can collect less the more texts it makes of what it collects', async () => {
     const { failure, query } = await staged();
-    const collected = (count: number) => `SELECT string_agg('x', '') AS t FROM range(${count})`;
-    expect(
-      (await query(`SELECT length(t)::INTEGER AS n FROM (${collected(15_000)})`)).rows,
-    ).toEqual([{ n: 15_000 }]);
-    const refused = await failure(`SELECT length(t) FROM (${collected(15_001)})`);
-    expect(refused.reason).toBe('query_too_large');
-    expect(refused.message).toContain('made more than 15,000 characters');
-    const [row] = (await query(collected(15_001))).rows;
-    expect(row?.t).toHaveLength(15_001);
+    const collected = (count: number) => `(SELECT string_agg('x', '') AS t FROM range(${count}))`;
+    for (const [most, use] of [
+      [500_000, 't'],
+      [100_000, 'length(upper(t))'],
+      [50_000, 'length(concat(t, t, t))'],
+      [15_000, `length(concat(${many(10, 't')}))`],
+    ] as const) {
+      expect.soft((await query(`SELECT ${use} FROM ${collected(most)}`)).row_count, use).toBe(1);
+      const refused = await failure(`SELECT ${use} FROM ${collected(most + 1)}`);
+      expect.soft(refused.reason, use).toBe('query_too_large');
+      expect
+        .soft(refused.message)
+        .toBe(
+          `string_agg('x', '') made more than ${most.toLocaleString('en')} characters, the most for how this query uses it.`,
+        );
+      expect.soft(refused.hint).toContain("as in left(string_agg(organization, '; '), 500)");
+      expect.soft(refused.text).toContain(`Recovery: ${refused.hint}`);
+    }
+    const [row] = (await query(`${collected(600_000)}`)).rows;
+    expect(row?.t).toHaveLength(600_000);
+  });
+
+  it('names the one that is too long among several', async () => {
+    const { failure } = await staged();
+    const refused = await failure(
+      "SELECT concat(a, b) FROM (SELECT string_agg('x', '') AS a, string_agg('yy', '') AS b FROM range(60000))",
+    );
+    expect(refused.message).toBe(
+      "string_agg('yy', '') made more than 100,000 characters, the most for how this query uses it.",
+    );
+  });
+
+  it('can collect up to 15,000 characters for each row with OVER', async () => {
+    const { failure, query } = await staged();
+    const over = (count: number) =>
+      `SELECT max(length(t))::INTEGER AS n FROM (SELECT string_agg('x', '') OVER () AS t FROM range(${count}))`;
+    expect((await query(over(15_000))).rows).toEqual([{ n: 15_000 }]);
+    expect((await failure(over(15_001))).message).toContain('made more than 15,000 characters');
   });
 });
 

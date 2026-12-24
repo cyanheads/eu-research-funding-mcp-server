@@ -89,12 +89,16 @@ export const COPIES: ReadonlyMap<string, number> = new Map(
   words('array_to_string nullif split_part wavg weighted_avg').map((name) => [name, 2]),
 );
 
-/** Patterns are matched against a text again and again, so each counts like texts made from it. */
-export const PATTERN_WEIGHT: ReadonlyMap<string, number> = new Map(
-  words(
+/**
+ * What these functions take counts like this many texts made from it. Patterns are matched against a
+ * text again and again, and an error of `strptime` quotes the whole text.
+ */
+export const WEIGHTS: ReadonlyMap<string, number> = new Map([
+  ...words(
     'regexp_extract regexp_extract_all regexp_full_match regexp_matches regexp_replace regexp_split_to_array',
-  ).map((name) => [name, 4]),
-);
+  ).map((name): [string, number] => [name, 4]),
+  ['strptime', 1],
+]);
 
 /** Characters that have more than one byte in UTF-8 have four at most. */
 const CHARACTER_BYTES = 4;

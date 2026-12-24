@@ -1,8 +1,10 @@
 /**
- * @fileoverview How large a statement is once every alias, subquery, and common table expression is
- * written out where it is used, and how much text it makes from one row. On the way it refuses what
- * has no size: functions and types that are not available, and recursion that makes a value longer
- * each time.
+ * @fileoverview How large a statement is once every alias and star is written out, and how much text
+ * it makes from one row. A statement above a limit is refused, and so is what has no size: functions
+ * and types that are not available, and recursion that makes a value longer each time.
+ *
+ * How many rows a statement reads, joins, or groups is not measured here. The engine has its own
+ * limits for that, on memory and time.
  *
  * It reads the engine's own parse of the statement, so quotes, capitals, and comments around a name
  * make no difference. Sizes err upwards: a name that several columns have counts as the widest of
@@ -20,18 +22,33 @@ import {
   INSTEAD,
   isAvailable,
   MAKERS,
-  PATTERN_WEIGHT,
   ROW_SOURCES,
   SCALARS,
   SHORT_BYTES,
   TEXT_COLLECTORS,
   TEXT_TYPES,
   TOP_AFTER,
+  WEIGHTS,
 } from './sql-functions.js';
 import { notAvailable, queryTooLarge } from './sql-refusals.js';
 
-/** Bytes that a collected text or list can have inside a subquery or another function. */
-export const MAX_COLLECTED_BYTES = 15_000;
+/** Limits on a statement written out. */
+const LIMITS = {
+  expressions: 10_000,
+  /** Tables, and SELECTs without one. */
+  tables: 350,
+  /** Bytes of the texts and lists that expressions make from one row. */
+  texts: 200_000,
+} as const;
+
+/** Tables where a condition joins any of them, since the engine compares orders to join them in. */
+const MAX_JOINED = 64;
+
+/** Bytes of a row of the result, with the names of its columns. */
+const MAX_ROW_BYTES = 600_000;
+
+/** Bytes of a text collected with OVER, which every row has a copy of. */
+const MAX_WINDOW_BYTES = 15_000;
 
 /** Objects and arrays of the parse inside each other. A function inside another adds three. */
 const MAX_LEVELS = 1_000;
@@ -39,9 +56,12 @@ const MAX_LEVELS = 1_000;
 /** Rounds in which the values of a recursive query have to stop getting longer. */
 const MAX_ROUNDS = 5;
 
+/** The expressions that each way to group counts as. The engine keeps a table for each. */
+const GROUPING_EXPRESSIONS = 30;
+
 /** SUMMARIZE describes each column in this many others, and with this many expressions. */
 const SUMMARY_COLUMNS = 12;
-const SUMMARY_EXPRESSIONS = 60;
+const SUMMARY_EXPRESSIONS = 20;
 
 /** The engine names a column without an alias by its expression, with short forms written out. */
 const NAME_GROWTH = 6;
@@ -49,64 +69,48 @@ const NAME_GROWTH = 6;
 /** An object or an array of the engine's parse. */
 export type Node = Record<string, unknown>;
 
-/** Where a node stands: `holder[key]` is the node. */
-export interface Place {
-  readonly holder: Node;
-  readonly key: string;
-}
-
-/** Of a part of a statement, written out. */
-export interface Size {
-  /** Expressions in it. */
-  readonly expressions: number;
-  /** SELECTs and tables in it. Each way to group beyond the first is a SELECT of its own. */
-  readonly sources: number;
-  /** Bytes of all the texts that it makes from one row. */
-  readonly texts: number;
-}
+type Size = Record<keyof typeof LIMITS, number>;
 
 /** What an expression gives. */
-interface Value extends Size {
+interface Value {
   /** Bytes of one element, where the value is a collected list or text of any length. */
-  readonly element?: number;
+  readonly element?: number | undefined;
   /** Bytes of the longest text that it can be. */
   readonly width: number;
 }
 
-/** By name in lower case. */
-type Names<T> = ReadonlyMap<string, T>;
-
-/** What a query, a table, or a join hands to the query that reads it. */
-interface Rows extends Size {
-  readonly columns: Names<Value>;
-  /** Bytes of the columns by position, where that is known. */
-  readonly inOrder?: readonly number[] | undefined;
-  /** Bytes of the widest column that can have any name, such as one of a pivot. 0 without such. */
-  readonly open: number;
-  /** All columns together, with their names. It has as many expressions as there are columns. */
-  readonly row: Value;
-  /** The tables that these rows are read from, as rows. */
-  readonly tables: Names<Value>;
-  /** Bytes of the widest column. */
-  readonly widest: number;
+interface Column extends Value {
+  /** Whether it comes from a star, whose columns can be fewer than here, and in another order. */
+  readonly isLoose: boolean;
+  /** Bytes of its name in the result. */
+  readonly label: number;
+  /** In lower case, or empty where it can have any name, such as one of a pivot. */
+  readonly name: string;
+  /** The name of its table in FROM. */
+  readonly table: string;
 }
 
 /** What the names in an expression can stand for. */
-interface Scope extends Pick<Rows, 'columns' | 'open' | 'row' | 'tables'> {
-  /** What a WITH has named. */
-  readonly named: Names<Rows>;
-  /** What a name that is not known can stand for. */
-  readonly widest: Value;
+interface Scope {
+  /** The aliases so far, each of which stands for a whole expression of this size. */
+  readonly aliases: Map<string, readonly (Value & { size: Size })[]>;
+  /** The columns in reach by name. */
+  readonly byName: ReadonlyMap<string, readonly Column[]>;
+  /** The columns of the tables in FROM. */
+  readonly from: readonly Column[];
+  /** What a WITH has named, with the size of reading it once. */
+  readonly named: ReadonlyMap<string, { columns: readonly Column[]; size: Size }>;
+  /** The columns in FROM, and those of the queries around this one. */
+  readonly reach: readonly Column[];
 }
 
-const NOTHING: Value = { expressions: 0, sources: 0, texts: 0, width: 0 };
-const NO_ROWS: Rows = {
-  ...NOTHING,
-  columns: new Map(),
-  open: 0,
-  row: NOTHING,
-  tables: new Map(),
-  widest: 0,
+const NOTHING: Value = { width: 0 };
+const NO_SCOPE: Scope = {
+  aliases: new Map(),
+  byName: new Map(),
+  from: [],
+  named: new Map(),
+  reach: [],
 };
 
 const LISTS_AS_ROWS =
@@ -129,6 +133,7 @@ const namesOf = (value: unknown): string[] => (Array.isArray(value) ? value.map(
 
 const isQuery = ({ type }: Node): boolean => typeof type === 'string' && type.endsWith('_NODE');
 const isCollector = ({ function_name }: Node): boolean => COLLECTORS.has(nameOf(function_name));
+const isColumn = (node: Node): boolean => node.class === 'COLUMN_REF';
 const isStar = (node: Node): boolean => node.class === 'STAR';
 
 /** Whether this node, or one inside it, meets the condition. */
@@ -136,134 +141,69 @@ const some = (value: unknown, condition: (node: Node) => boolean): boolean =>
   isNode(value) &&
   (condition(value) || Object.values(value).some((child) => some(child, condition)));
 
-const total = (parts: readonly Size[]): Size => ({
-  expressions: parts.reduce((sum, { expressions }) => sum + expressions, 0),
-  sources: parts.reduce((sum, { sources }) => sum + sources, 0),
-  texts: parts.reduce((sum, { texts }) => sum + texts, 0),
-});
+/** Whether a comparison has columns on more than one side. */
+const isLink = (comparison: Node): boolean =>
+  Object.values(comparison).filter((side) => some(side, isColumn)).length > 1;
 
+const bytesOf = (text: unknown): number => Buffer.byteLength(String(text));
+
+const widest = (values: readonly Value[]): number =>
+  values.reduce((most, { width }) => Math.max(most, width), 0);
 const totalWidth = (values: readonly Value[]): number =>
   values.reduce((sum, { width }) => sum + width, 0);
-const widestOf = (values: Iterable<Value>): number =>
-  Math.max(0, ...Array.from(values, ({ width }) => width));
 
-const together = (values: readonly Value[]): Value => ({
-  ...total(values),
-  width: totalWidth(values),
-});
+/** Bytes of all columns together, with their names. */
+const rowWidth = (columns: readonly Column[]): number =>
+  columns.reduce((sum, { label, width }) => sum + label + width, 0);
 
-const times = ({ expressions, sources, texts, width }: Value, count: number): Value => ({
-  expressions: expressions * count,
-  sources: sources * count,
-  texts: texts * count,
-  width: width * count,
-});
+/** Bytes of the longest value or name. */
+const longest = (columns: readonly Column[]): number =>
+  columns.reduce((most, { label, width }) => Math.max(most, label, width), 0);
 
-/** One more expression, around those of this size. `made` are the bytes of the text that it makes. */
-const expression = (inside: Size, width: number, made = 0): Value => ({
-  expressions: inside.expressions + 1,
-  sources: inside.sources,
-  texts: inside.texts + made,
+const columnOf = (name: string, width: number, label = bytesOf(name)): Column => ({
+  element: undefined,
+  isLoose: false,
+  label,
+  name: nameOf(name),
+  table: '',
   width: Math.max(width, SHORT_BYTES),
 });
 
-/** A column, whose value is made where its rows are. */
-const column = (width: number): Value => expression(NOTHING, width);
-
-const larger = (a: Value, b: Value = NOTHING): Value => ({
-  expressions: Math.max(a.expressions, b.expressions),
-  sources: Math.max(a.sources, b.sources),
-  texts: Math.max(a.texts, b.texts),
-  width: Math.max(a.width, b.width),
-});
-
-/** The names of all. One that several have stands for the largest. */
-function merged(...all: readonly Iterable<readonly [string, Value]>[]): Map<string, Value> {
-  const names = new Map<string, Value>();
-  for (const [name, value] of all.flatMap((some) => [...some])) {
-    names.set(name, larger(value, names.get(name)));
-  }
-  return names;
-}
-
-const sizeOf = ({ expressions, sources, texts }: Size): Size => ({ expressions, sources, texts });
-
-/** The same rows, with what else it takes to make them. */
-const plus = (rows: Rows, ...others: readonly Size[]): Rows => ({
-  ...rows,
-  ...total([rows, ...others]),
-});
-
-/** Rows of columns that are known by name, or only by position, with an empty name. */
-function rowsOf(columns: readonly (readonly [name: string, bytes: number])[]): Rows {
-  const values = columns.map(([name, bytes]): [string, Value] => [nameOf(name), column(bytes)]);
-  const widest = widestOf(values.map(([, value]) => value));
-  return {
-    ...NO_ROWS,
-    columns: merged(values.filter(([name]) => name !== '')),
-    inOrder: values.map(([, { width }]) => width),
-    open: values.some(([name]) => name === '') ? widest : 0,
-    row: {
-      ...NOTHING,
-      expressions: values.length,
-      width: values.reduce((sum, [name, { width }]) => sum + Buffer.byteLength(name) + width, 0),
-    },
-    widest,
-  };
-}
-
 /** The columns of a staged table, by the bytes of the longest text in each. */
-export const tableRows = (columns: readonly (readonly [name: string, bytes: number])[]): Rows => ({
-  ...rowsOf(columns),
-  sources: 1,
-});
+export const tableColumns = (
+  columns: readonly (readonly [name: string, bytes: number])[],
+): readonly Column[] => columns.map(([name, bytes]) => columnOf(name, bytes));
 
-/** The same rows, with other names for the first columns. */
-function renamed(rows: Rows, names: readonly string[]): Rows {
-  if (names.length === 0) return rows;
-  const { columns, inOrder, open, row, widest } = rows;
-  return {
-    ...rows,
-    columns: merged(
-      columns,
-      names.map((name, index) => [name, column(inOrder?.[index] ?? widest)]),
-    ),
-    // Each has a name now.
-    open: names.length < row.expressions ? open : 0,
-    row: { ...row, width: row.width + Buffer.byteLength(names.join('')) },
-  };
+/** The same columns, of a table with this name, and with other names for the first ones. */
+function renamed(
+  columns: readonly Column[],
+  names: readonly string[],
+  table = '',
+): readonly Column[] {
+  const width = columns.some(({ isLoose }) => isLoose) ? widest(columns) : undefined;
+  return columns.map((column, index) => {
+    const name = names[index];
+    const named = { ...column, table: table || column.table };
+    if (name === undefined) return named;
+    return { ...named, label: bytesOf(name), name, ...(width && { element: undefined, width }) };
+  });
 }
 
-/** Rows whose columns can have any name. */
-const unnamed = (rows: Rows, open = rows.widest): Rows => ({
-  ...rows,
-  inOrder: undefined,
-  open,
-  tables: NO_ROWS.tables,
-});
+/** Columns that can have any name, each as long as the longest of these. */
+const anonymous = (columns: readonly Column[], width = longest(columns)): Column[] =>
+  columns.map(({ label }) => columnOf('', width, label));
 
-/** Rows with the name of their table. */
-const called = (rows: Rows, name: string): Rows =>
-  name === '' ? rows : { ...rows, tables: new Map([[name, rows.row]]) };
-
-const joined = (sides: readonly Rows[]): Rows => ({
-  ...total(sides),
-  columns: merged(...sides.map(({ columns }) => columns)),
-  open: Math.max(...sides.map(({ open }) => open)),
-  row: together(sides.map(({ row }) => row)),
-  tables: merged(...sides.map(({ tables }) => tables)),
-  widest: Math.max(...sides.map(({ widest }) => widest)),
-});
-
-/** The scope of an expression beside these rows, with that of the query around it. */
-const beside = (outer: Scope, { columns, open, row, tables, widest }: Rows): Scope => ({
-  columns: merged(outer.columns, columns),
-  named: outer.named,
-  open: Math.max(outer.open, open),
-  row,
-  tables: merged(outer.tables, tables),
-  widest: larger(column(widest), outer.widest),
-});
+/** The scope of an expression beside these columns, with that of the query around it. */
+function beside(outer: Scope, from: readonly Column[]): Scope {
+  const reach = [...outer.reach, ...from];
+  return {
+    aliases: new Map(outer.aliases),
+    byName: Map.groupBy(reach, ({ name }) => name),
+    from,
+    named: outer.named,
+    reach,
+  };
+}
 
 const argumentsOf = (call: Node): unknown[] =>
   listOf(call.arguments).map(({ expression: given }) => given);
@@ -278,8 +218,9 @@ function constantOf(value: unknown): number | string | undefined {
   }
   if (value.class !== 'CONSTANT' || !isNode(value.literal)) return;
   const { kind, text } = value.literal;
-  if (kind === 'INTEGER') return Number(text);
-  return kind === 'STRING' ? String(text) : undefined;
+  if (kind === 'STRING') return String(text);
+  const number = Number(text);
+  return kind === 'INTEGER' && Number.isFinite(number) ? number : undefined;
 }
 
 /** Whether anything else in the same SELECT uses the alias of this column. */
@@ -306,110 +247,169 @@ function sliceLength({ children }: Node): number | undefined {
 const otherThan = (name: string): string =>
   /^(?:array|list|map|struct)_/.test(name) ? LISTS_AS_ROWS : ANY_OTHER;
 
+/** A collected value that has to be kept to a length as the statement runs. */
+interface Collected {
+  /** Whether it is a column of its own, which the engine names by its expression. */
+  isColumn: boolean;
+  /** Bytes that it can have. */
+  readonly most: number;
+}
+
 /** Measures one statement. */
 export class StatementSize {
-  /** Collected values that have to be kept to {@link MAX_COLLECTED_BYTES}, and where they are. */
-  readonly collected = new Map<Node, Place>();
-  readonly #tables: ReadonlyMap<string, Rows>;
+  /** What the statement collects that has to be kept to a length. */
+  readonly collected = new Map<Node, Collected>();
+  readonly #most: number;
+  readonly #sql: Buffer;
+  readonly #tables: ReadonlyMap<string, readonly Column[]>;
   #isInRecursion = false;
+  /** Whether a condition joins any of the tables. */
+  #isJoined = false;
   #level = 0;
+  /** The item or clause that is measured now, for an error to name. */
+  #part: unknown;
+  #size: Size = { expressions: 0, tables: 0, texts: 0 };
 
-  /** Takes the staged tables by name, from {@link tableRows}. */
-  constructor(tables: ReadonlyMap<string, Rows>) {
+  /**
+   * Takes the staged tables by name, from {@link tableColumns}, and the bytes that a collected value
+   * can have where it is more than read.
+   */
+  constructor(sql: string, tables: ReadonlyMap<string, readonly Column[]>, most: number) {
+    this.#most = most;
+    this.#sql = Buffer.from(sql);
     this.#tables = tables;
   }
 
-  /** The size of the query whose rows are the result. */
-  measure(holder: Node, key: string): Size {
-    const scope: Scope = { ...NO_ROWS, named: new Map(), widest: NOTHING };
-    const { row, ...rows } = this.#query({ holder, key }, scope, true);
+  /**
+   * Measures the query whose rows are the result.
+   *
+   * Throws `ValidationError`, reason `denied_function` or `query_too_large`.
+   */
+  measure(query: Node): void {
+    const columns = this.#query(query, NO_SCOPE, true);
+    if (this.#isJoined && this.#size.tables > MAX_JOINED) throw queryTooLarge('joined', MAX_JOINED);
     // The whole row is written out as a text to know how much the result takes.
-    return { ...sizeOf(rows), texts: rows.texts + row.width };
+    if (rowWidth(columns) > MAX_ROW_BYTES) throw queryTooLarge('row', MAX_ROW_BYTES);
+  }
+
+  /** Adds this many times to the size. Throws when that goes above a limit, and says where. */
+  #add(more: Partial<Size>, times = 1): void {
+    for (const key of Object.keys(more) as (keyof Size)[]) {
+      this.#size[key] += (more[key] ?? 0) * times;
+      // A size can be too large for a number, and is no number then.
+      if (!(this.#size[key] <= LIMITS[key])) throw queryTooLarge(key, LIMITS[key], this.#written());
+    }
+  }
+
+  /** What the work gives, and the size that it adds. */
+  #sized<T>(work: () => T): { result: T; size: Size } {
+    const { expressions, tables, texts } = this.#size;
+    const result = work();
+    const size = {
+      expressions: this.#size.expressions - expressions,
+      tables: this.#size.tables - tables,
+      texts: this.#size.texts - texts,
+    };
+    return { result, size };
+  }
+
+  /** A new text of this many bytes. */
+  #text(width: number): Value {
+    this.#add({ texts: width });
+    return { width };
+  }
+
+  /** The part that is measured now, as it stands in the SQL. */
+  #written(): string {
+    if (!isNode(this.#part)) return String(this.#part);
+    const start = Number(this.#part.query_location);
+    const end = start + Number(this.#part.query_location_length);
+    return this.#sql.subarray(start, end).toString() || nameOf(this.#part.alias);
   }
 
   /** Keeps count of the levels around whatever `work` measures. */
   #inside<T>(work: () => T): T {
     this.#level += 1;
-    if (this.#level > MAX_LEVELS) throw queryTooLarge('has too many expressions inside each other');
+    if (this.#level > MAX_LEVELS) throw queryTooLarge('levels', MAX_LEVELS);
     const result = work();
     this.#level -= 1;
     return result;
   }
 
   /** Everything in a node except these keys. What rows are sorted by is written out as well. */
-  #rest(node: Node, scope: Scope, done: readonly string[] = [], isRead = false): Value {
-    const parts = Object.keys(node)
-      .filter((key) => !done.includes(key))
-      .map((key) => {
-        const value = this.#expression({ holder: node, key }, scope, isRead);
-        const isSorted = key === 'orders' || key === 'partitions';
-        return isSorted ? { ...value, texts: value.texts + value.width } : value;
-      });
-    return together(parts);
+  #rest(node: Node, scope: Scope, done: readonly string[] = [], isRead = false): number {
+    let sum = 0;
+    for (const [key, child] of Object.entries(node)) {
+      if (done.includes(key)) continue;
+      const { width } = this.#expression(child, scope, isRead);
+      if (key === 'orders' || key === 'partitions') this.#add({ texts: width });
+      sum += width;
+    }
+    return sum;
   }
 
   /** @param isRead Whether what is around the expression only reads its value. */
-  #expression(place: Place, scope: Scope, isRead = false): Value {
-    const node = place.holder[place.key];
+  #expression(node: unknown, scope: Scope, isRead = false): Value {
     if (!isNode(node)) return NOTHING;
     return this.#inside(() => {
-      if (isQuery(node)) {
-        const { row, ...rows } = this.#query(place, scope);
-        return { ...sizeOf(rows), width: row.width };
+      if (isQuery(node)) return { width: rowWidth(this.#query(node, scope)) };
+      if (typeof node.class === 'string') {
+        this.#add({ expressions: 1 });
+        const { element, width } = this.#value(node, scope, isRead);
+        return { element, width: Math.max(width, SHORT_BYTES) };
+      }
+      // `ORDER BY ALL`
+      if ('null_order' in node && isNode(node.expression) && isStar(node.expression)) {
+        return { width: rowWidth(this.#star(node.expression, scope)) };
       }
       // A list, or a part of the node around it, such as an argument with its name.
-      if (typeof node.class !== 'string') return this.#rest(node, scope, [], isRead);
-      switch (node.class) {
-        case 'BETWEEN':
-        case 'COMPARISON':
-          return expression(this.#rest(node, scope, [], true), SHORT_BYTES);
-        case 'CASE':
-          return this.#case(node, scope);
-        case 'CAST':
-          return this.#cast(node, scope);
-        case 'COLLATE': {
-          const inside = this.#rest(node, scope);
-          return expression(inside, inside.width, inside.width * 4);
-        }
-        case 'COLUMN_REF':
-          return this.#column(node, scope);
-        case 'CONJUNCTION':
-          return expression(this.#rest(node, scope), SHORT_BYTES);
-        case 'CONSTANT':
-          return column(Buffer.byteLength(String((node.literal as Node | undefined)?.text ?? '')));
-        case 'FUNCTION':
-        case 'WINDOW':
-          return this.#call(node, place, scope, isRead);
-        case 'LAMBDA':
-          throw notAvailable('A lambda', LISTS_AS_ROWS);
-        case 'OPERATOR':
-          return this.#operator(node, scope);
-        case 'STAR':
-          if ('null_order' in place.holder) return this.#star(node, scope);
-          throw NAME_COLUMNS();
-        case 'SUBQUERY': {
-          const query = this.#expression({ holder: node, key: 'subquery' }, scope);
-          const inside = total([query, this.#rest(node, scope, ['subquery'])]);
-          return expression(inside, node.subquery_type === 'SCALAR' ? query.width : SHORT_BYTES);
-        }
-        default: {
-          // Such as a column by its number, `#1`.
-          const inside = this.#rest(node, scope);
-          return expression(inside, Math.max(inside.width, scope.widest.width));
-        }
-      }
+      return { width: this.#rest(node, scope, [], isRead) };
     });
   }
 
-  /** The texts of a CASE come out as they went in. */
-  #case(node: Node, scope: Scope): Value {
-    const checks = listOf(node.case_checks);
-    const results = [
-      ...checks.map((holder) => this.#expression({ holder, key: 'then_expr' }, scope)),
-      this.#expression({ holder: node, key: 'else_expr' }, scope),
-    ];
-    const conditions = checks.map((holder) => this.#rest(holder, scope, ['then_expr']));
-    return expression(total([...results, ...conditions]), widestOf(results));
+  #value(node: Node, scope: Scope, isRead: boolean): Value {
+    switch (node.class) {
+      case 'BETWEEN':
+      case 'COMPARISON':
+        this.#rest(node, scope, [], true);
+        this.#isJoined ||= isLink(node);
+        return NOTHING;
+      case 'CASE': {
+        const checks = listOf(node.case_checks);
+        for (const { when_expr } of checks) this.#expression(when_expr, scope);
+        const results = [...checks.map(({ then_expr }) => then_expr), node.else_expr];
+        return { width: widest(results.map((result) => this.#expression(result, scope))) };
+      }
+      case 'CAST':
+        return this.#cast(node, scope);
+      case 'COLLATE': {
+        const width = this.#rest(node, scope);
+        this.#add({ texts: width * 4 });
+        return { width };
+      }
+      case 'COLUMN_REF':
+        return this.#column(node, scope);
+      case 'CONJUNCTION':
+        this.#rest(node, scope);
+        return NOTHING;
+      case 'CONSTANT':
+        return { width: bytesOf(isNode(node.literal) ? node.literal.text : '') };
+      case 'FUNCTION':
+      case 'WINDOW':
+        return this.#call(node, scope, isRead);
+      case 'LAMBDA':
+        throw notAvailable('A lambda', LISTS_AS_ROWS);
+      case 'OPERATOR':
+        return this.#operator(node, scope);
+      case 'STAR':
+        throw NAME_COLUMNS();
+      case 'SUBQUERY':
+        this.#rest(node, scope, ['subquery']);
+        return this.#expression(node.subquery, scope);
+      default:
+        // Such as a column by its number, `#1`.
+        return { width: Math.max(this.#rest(node, scope), widest(scope.reach)) };
+    }
   }
 
   #cast(node: Node, scope: Scope): Value {
@@ -420,61 +420,65 @@ export class StatementSize {
         'Cast to a number, VARCHAR, BOOLEAN, DATE, or TIMESTAMP.',
       );
     }
-    const { width, ...child } = this.#expression({ holder: node, key: 'child' }, scope);
-    const inside = total([child, this.#rest(node, scope, ['child'])]);
-    return TEXT_TYPES.has(name.toLowerCase())
-      ? expression(inside, width, width)
-      : expression(inside, SHORT_BYTES);
+    // A cast that fails quotes the whole text in its error.
+    const text = this.#text(this.#expression(node.child, scope).width);
+    return TEXT_TYPES.has(name.toLowerCase()) ? text : NOTHING;
   }
 
-  #column({ column_names }: Node, { columns, open, tables, widest }: Scope): Value {
-    const name = namesOf(column_names).at(-1) ?? '';
-    const known = columns.get(name);
-    if (known) return open > 0 ? larger(known, column(open)) : known;
+  #column(node: Node, { aliases, byName, reach }: Scope): Value {
+    const name = namesOf(node.column_names).at(-1) ?? '';
+    const known = [...(aliases.get(name) ?? []), ...(byName.get(name) ?? [])];
     // The engine names a subquery that has no name.
-    if (tables.has(name) || name.startsWith('unnamed_')) {
+    const isTable = name.startsWith('unnamed_') || reach.some(({ table }) => table === name);
+    if (known.length === 0 && isTable) {
       throw notAvailable(
         `The table ${name} as a value`,
         'Name one of its columns, as in count(DISTINCT project_id).',
       );
     }
-    return widest;
+    for (const { size } of aliases.get(name) ?? []) this.#add(size);
+    const values = known.length > 0 ? [...known, ...(byName.get('') ?? [])] : reach;
+    const [only, ...others] = values;
+    return only && others.length === 0 ? only : { width: widest(values) };
   }
 
   /** `*` or `t.*` in a SELECT list, or the `ALL` in `ORDER BY ALL`. */
-  #star(node: Node, scope: Scope): Value {
+  #star(node: Node, scope: Scope): readonly Column[] {
     if (isNode(node.expr)) throw NAME_COLUMNS();
-    const name = nameOf(node.relation_name);
-    const row = scope.tables.get(name) ?? scope.row;
-    // In `v.*` it can be a value with parts of its own.
-    const value = scope.columns.get(name) ?? NOTHING;
-    const inside = this.#rest(node, scope);
-    return expression(total([inside, row]), inside.width + row.width + value.width);
+    const table = nameOf(node.relation_name);
+    const from = table === '' ? scope.from : scope.reach.filter((column) => column.table === table);
+    this.#add({ expressions: from.length + 1 });
+    const width = Math.max(this.#rest(node, scope), longest(from));
+    const changes = [node.rename_list, node.replace_list].flatMap(listOf);
+    const isPlain = changes.length === 0;
+    const names = isPlain ? 0 : bytesOf(JSON.stringify(node.rename_list));
+    // With RENAME or REPLACE, any of the columns can have another name, or another value.
+    return (isPlain ? from : anonymous(from, width)).map((column) => ({
+      ...column,
+      isLoose: true,
+      label: column.label + names,
+      table: '',
+    }));
   }
 
   #operator(node: Node, scope: Scope): Value {
     const type = String(node.type);
     if (/^(?:COMPARE_|GROUPING|OPERATOR_(?:IS_|NOT))/.test(type)) {
-      return expression(this.#rest(node, scope, [], true), SHORT_BYTES);
+      this.#rest(node, scope, [], true);
+      return NOTHING;
     }
     const isSlice = type === 'ARRAY_SLICE';
     const count = isSlice ? sliceLength(node) : undefined;
     const isRead = count !== undefined || type === 'ARRAY_EXTRACT';
-    const values = listOf(node.children).map((_, index) =>
-      this.#expression({ holder: node.children as Node, key: String(index) }, scope, isRead),
-    );
-    const inside = total(values);
+    const values = listOf(node.children).map((child) => this.#expression(child, scope, isRead));
     const [source = NOTHING] = values;
-    if (isSlice) {
-      const width = source.element ? source.element * (count ?? 1) : source.width;
-      return expression(inside, width, width);
-    }
-    if (type === 'ARRAY_EXTRACT') return expression(inside, source.element ?? source.width);
+    if (isSlice) return this.#text(source.element && count ? source.element * count : source.width);
+    if (type === 'ARRAY_EXTRACT') return { width: source.element ?? source.width };
     // Such as COALESCE, which gives back one of its values.
-    return expression(inside, widestOf(values));
+    return { width: widest(values) };
   }
 
-  #call(node: Node, place: Place, scope: Scope, isRead: boolean): Value {
+  #call(node: Node, scope: Scope, isRead: boolean): Value {
     const name = nameOf(node.function_name);
     if (!isAvailable(name)) {
       throw notAvailable(`The function ${name}`, INSTEAD.get(name) ?? otherThan(name));
@@ -482,35 +486,34 @@ export class StatementSize {
     const given = argumentsOf(node);
     const constants = given.map(constantOf);
     const make = MAKERS.get(name);
-    const weight = PATTERN_WEIGHT.get(name) ?? 0;
+    const weight = WEIGHTS.get(name) ?? 0;
     // One that cuts a text to a length can be given one of any length.
     const endless = given.map(() => Number.POSITIVE_INFINITY);
     const isCut = Number.isFinite(
       make?.({ constants, width: Number.POSITIVE_INFINITY, widths: endless }),
     );
     const isReader = (SCALARS.has(name) && weight === 0) || EXTRACTORS.has(name) || isCut;
-    const values = listOf(node.arguments).map((holder) =>
-      this.#expression({ holder, key: 'expression' }, scope, isReader),
+    const { result: values, size } = this.#sized(() =>
+      given.map((argument) => this.#expression(argument, scope, isReader)),
     );
-    const inside = total([
-      times(together(values), COPIES.get(name) ?? 1),
-      this.#rest(node, scope, ['arguments']),
-    ]);
+    this.#add(size, (COPIES.get(name) ?? 1) - 1);
+    this.#rest(node, scope, ['arguments']);
     const width = totalWidth(values);
+    this.#add({ texts: weight && width * weight });
 
-    if (COLLECTORS.has(name)) return this.#collected(node, place, inside, values, isRead);
+    if (COLLECTORS.has(name)) return this.#collect(node, 2 * widest(values), isRead);
     if (make) {
       const made = make({ constants, width, widths: values.map((value) => value.width) });
       if (made === undefined) {
         throw notAvailable(`${name} with these arguments`, CONSTANTS.get(name) ?? otherThan(name));
       }
-      return expression(inside, made, made + width * weight);
+      return this.#text(made);
     }
-    if (SCALARS.has(name)) return expression(inside, SHORT_BYTES, weight && width * weight);
-    if (EXTRACTORS.has(name)) return expression(inside, values[0]?.element ?? widestOf(values));
+    if (SCALARS.has(name)) return NOTHING;
+    if (EXTRACTORS.has(name)) return { width: values[0]?.element ?? widest(values) };
 
     const single = TOP_AFTER.get(name);
-    if (single === undefined || given.length <= single) return expression(inside, widestOf(values));
+    if (single === undefined || given.length <= single) return { width: widest(values) };
     const top = constants[single];
     if (typeof top !== 'number') {
       throw notAvailable(
@@ -518,68 +521,61 @@ export class StatementSize {
         `Give the number of values as a constant, as in ${name}(${single === 1 ? 'x' : 'title, x'}, 3).`,
       );
     }
-    const list = 2 * widestOf(values) * Math.max(top, 1);
-    return expression(inside, list, list);
+    return this.#text(2 * widest(values) * Math.max(top, 1));
   }
 
-  #collected(
-    node: Node,
-    place: Place,
-    inside: Size,
-    values: readonly Value[],
-    isRead: boolean,
-  ): Value {
+  /** A text or list of the values of many rows, where one value has these bytes in it. */
+  #collect(node: Node, element: number, isRead: boolean): Value {
     const name = nameOf(node.function_name);
-    if (node.class === 'WINDOW' && !TEXT_COLLECTORS.has(name)) {
+    const isWindow = node.class === 'WINDOW';
+    if (isWindow && !TEXT_COLLECTORS.has(name)) {
       throw notAvailable(
         `${name} with OVER`,
         'Collect with GROUP BY in a common table expression, and join it to the rows.',
       );
     }
-    if (isRead && node.class === 'FUNCTION') {
-      const element = 2 * widestOf(values);
-      return { ...expression(inside, 0), element, width: Number.POSITIVE_INFINITY };
-    }
-    this.collected.set(node, place);
-    return expression(inside, MAX_COLLECTED_BYTES);
+    const mostOfGroup = isRead ? Number.POSITIVE_INFINITY : this.#most;
+    const most = isWindow ? MAX_WINDOW_BYTES : mostOfGroup;
+    if (Number.isFinite(most)) this.collected.set(node, { isColumn: false, most });
+    return { element, width: most };
   }
 
   // --- Rows ---
 
   /** @param isResult Whether the rows of the query are those of the result. */
-  #query(place: Place, scope: Scope, isResult = false): Rows {
+  #query(node: Node, scope: Scope, isResult = false): readonly Column[] {
     return this.#inside(() => {
-      const node = place.holder[place.key] as Node;
       const named = new Map(scope.named);
       const inner: Scope = { ...scope, named };
-      const definitions = listOf(isNode(node.cte_map) ? node.cte_map.map : undefined).map(
-        ({ key, value }) => {
-          const definition = value as Node;
-          const rows = this.#query({ holder: definition, key: 'query_node' }, inner);
-          named.set(
-            nameOf(key),
-            renamed({ ...rows, sources: rows.sources + 1 }, namesOf(definition.aliases)),
-          );
-          return total([rows, this.#rest(definition, inner, ['query_node'])]);
-        },
-      );
-      return plus(this.#body(node, inner, isResult), ...definitions);
+      for (const { key, value } of listOf(isNode(node.cte_map) ? node.cte_map.map : undefined)) {
+        const { aliases, materialized, query_node, ...keys } = value as Node;
+        const { result, size } = this.#sized(() => this.#query(query_node as Node, inner));
+        this.#rest(keys, inner);
+        // The engine makes its rows once, however many times they are read, unless told not to.
+        const isCopied = materialized === 'CTE_MATERIALIZE_NEVER';
+        named.set(nameOf(key), {
+          columns: renamed(result, namesOf(aliases)),
+          size: isCopied ? size : { expressions: result.length, tables: 1, texts: 0 },
+        });
+      }
+      return this.#body(node, inner, isResult);
     });
   }
 
-  #body(node: Node, scope: Scope, isResult: boolean): Rows {
+  #body(node: Node, scope: Scope, isResult: boolean): readonly Column[] {
     switch (node.type) {
       case 'RECURSIVE_CTE_NODE':
         return this.#recursion(node, scope);
       case 'SELECT_NODE':
         return this.#select(node, scope, isResult);
       case 'SET_OPERATION_NODE': {
-        const sides = listOf(node.children).map((_, index) =>
-          this.#query({ holder: node.children as Node, key: String(index) }, scope),
-        );
+        const sides = listOf(node.children).map((side) => this.#query(side, scope));
+        const all = sides.flat();
+        const first = node.setop_type === 'UNION_BY_NAME' ? all : (sides[0] ?? []);
         // The names are those of one side, and the values those of all.
-        const rows = unnamed(joined(sides));
-        return plus(rows, this.#rest(node, beside(scope, rows), ['children', 'cte_map']));
+        const columns = anonymous(first, longest(all));
+        this.#rest(node, beside(scope, columns), ['children', 'cte_map']);
+        return columns;
       }
       default:
         throw notAvailable(
@@ -589,109 +585,83 @@ export class StatementSize {
     }
   }
 
-  #select(node: Node, scope: Scope, isResult: boolean): Rows {
-    const from = this.#from({ holder: node, key: 'from_table' }, scope);
-    const items = listOf(node.select_list);
-    let inner = beside(scope, from);
-    const columns = items.map((item, index) => {
+  #select(node: Node, scope: Scope, isResult: boolean): readonly Column[] {
+    const around = this.#part;
+    this.#part = node.from_table;
+    const { result: from, size } = this.#sized(() => this.#from(node.from_table, scope));
+    if (size.tables === 0) this.#add({ tables: 1 });
+    const inner = beside(scope, from);
+    const columns: Column[] = [];
+    for (const item of listOf(node.select_list)) {
+      this.#part = item;
+      if (isStar(item)) {
+        columns.push(...this.#star(item, inner));
+        continue;
+      }
       const isAlone =
         isResult && item.class === 'FUNCTION' && isCollector(item) && !isUsed(item, node);
-      const place = { holder: node.select_list as Node, key: String(index) };
-      const value = isStar(item)
-        ? this.#star(item, inner)
-        : this.#expression(place, inner, isAlone);
+      const { result: value, size: added } = this.#sized(() =>
+        this.#expression(item, inner, isAlone),
+      );
+      columns.push(this.#item(item, isAlone ? NOTHING : value));
       const alias = nameOf(item.alias);
-      if (alias !== '') {
-        // Whatever comes after it can use the alias, which stands for the whole expression.
-        inner = {
-          ...inner,
-          columns: merged(inner.columns, [[alias, value]]),
-          widest: larger(inner.widest, value),
-        };
-      }
-      return this.#item(item, isAlone ? { ...value, width: SHORT_BYTES } : value, from);
-    });
+      const others = inner.aliases.get(alias) ?? [];
+      if (alias === '') continue;
+      // The name counts as one of the expressions wherever it stands.
+      const size = { ...added, expressions: added.expressions - 1 };
+      inner.aliases.set(alias, [...others, { ...value, size }]);
+    }
 
     const sets = listOf(node.group_sets);
-    const groupings = {
-      ...NOTHING,
-      expressions: sets.length + sets.flat().length,
-      sources: Math.max(sets.length, 1),
-    };
-    const clauses = this.#rest(node, inner, ['cte_map', 'from_table', 'select_list']);
-    const hasStar = columns.some(({ inOrder }) => inOrder === undefined);
-    return {
-      ...joined([NO_ROWS, ...columns]),
-      ...total([from, ...columns, clauses, groupings]),
-      inOrder: hasStar ? undefined : columns.flatMap(({ inOrder = [] }) => inOrder),
-      tables: NO_ROWS.tables,
-    };
+    this.#part = 'GROUP BY';
+    this.#add({ expressions: sets.length * GROUPING_EXPRESSIONS + sets.flat().length });
+    this.#part = 'what follows FROM';
+    this.#rest(node, inner, ['cte_map', 'from_table', 'select_list']);
+    this.#part = around;
+    return columns;
   }
 
-  /** The columns that one item of a SELECT list gives. */
-  #item(item: Node, value: Value, from: Rows): Rows {
-    if (isStar(item)) {
-      const { width } = value;
-      // With RENAME or REPLACE, it gives the columns other names or other values.
-      const isPlain =
-        [item.rename_list, item.replace_list].every((list) => listOf(list).length === 0) &&
-        (nameOf(item.relation_name) === '' || from.tables.has(nameOf(item.relation_name)));
-      return {
-        ...from,
-        ...sizeOf(value),
-        inOrder: undefined,
-        open: isPlain ? from.open : width,
-        row: { ...NOTHING, expressions: from.row.expressions, width },
-        widest: isPlain ? from.widest : width,
-      };
-    }
-    const reference = namesOf(item.column_names).at(-1) ?? '';
-    const name = nameOf(item.alias) || reference;
-    const rows = { ...rowsOf([[name, value.width]]), ...sizeOf(value) };
+  /** The column that an item of a SELECT list gives. */
+  #item(item: Node, { element, width }: Value): Column {
+    const collected = this.collected.get(item);
+    if (collected) collected.isColumn = true;
+    const name = nameOf(item.alias) || (namesOf(item.column_names).at(-1) ?? '');
     // unnest gives the parts of a value as columns with names of their own.
-    if (name !== '' && item.function_name !== 'unnest') return rows;
+    if (name !== '' && item.function_name !== 'unnest') {
+      return { ...columnOf(name, width), element };
+    }
     const written = Number(item.query_location_length ?? 0) * NAME_GROWTH;
-    const { open, row, widest } = rows;
-    return {
-      ...rows,
-      open: item.function_name === 'unnest' ? widest : open,
-      row: { ...row, width: row.width + written },
-    };
+    return { ...columnOf('', width, written), element };
   }
 
   /** A recursive query can count, and carry values along, but not make them longer each time. */
-  #recursion(node: Node, scope: Scope): Rows {
+  #recursion(node: Node, scope: Scope): readonly Column[] {
     if (this.#isInRecursion) {
       throw notAvailable(
         'A recursive query inside another',
         'Write them one after the other in the same WITH.',
       );
     }
-    const start = this.#query({ holder: node, key: 'left' }, scope);
-    const aliases = namesOf(node.aliases);
-    const names = aliases.length > 0 ? aliases : [...start.columns.keys()];
-    let widths = start.inOrder ?? names.map(() => start.widest);
+    let columns = renamed(this.#query(node.left as Node, scope), namesOf(node.aliases));
+    this.#rest(node, scope, ['cte_map', 'left', 'right']);
     this.#isInRecursion = true;
+    const size = { ...this.#size };
     for (let round = 0; round < MAX_ROUNDS; round += 1) {
-      const widest = Math.max(start.widest, ...widths);
-      const known = rowsOf(widths.map((width, index) => [names[index] ?? '', width]));
-      const self: Rows = {
-        ...known,
-        open: start.open > 0 || widths.length === 0 ? widest : known.open,
-        sources: 1,
-        widest,
-      };
+      this.#size = { ...size };
+      const self = { columns, size: { expressions: columns.length, tables: 1, texts: 0 } };
       const named = new Map(scope.named).set(nameOf(node.cte_name), self);
-      const step = this.#query({ holder: node, key: 'right' }, { ...scope, named });
-      const isAligned = step.inOrder?.length === widths.length;
-      const grown = widths.map((width, index) =>
-        Math.max(width, (isAligned ? step.inOrder?.[index] : step.widest) ?? 0),
-      );
-      if (step.widest <= widest && grown.every((width, index) => width === widths[index])) {
+      const step = this.#query(node.right as Node, { ...scope, named });
+      const isAligned =
+        step.length === columns.length && [...columns, ...step].every(({ isLoose }) => !isLoose);
+      const grown = columns.map((column, index): Column => {
+        const made = isAligned ? [step[index] ?? column] : step;
+        return { ...column, element: undefined, width: Math.max(column.width, widest(made)) };
+      });
+      if (grown.every(({ width }, index) => width === columns[index]?.width)) {
         this.#isInRecursion = false;
-        return plus(self, start, step, this.#rest(node, scope, ['cte_map', 'left', 'right']));
+        return columns;
       }
-      widths = grown;
+      columns = grown;
     }
     throw notAvailable(
       'A recursive query that makes a text or list longer each time',
@@ -699,57 +669,55 @@ export class StatementSize {
     );
   }
 
-  #from(place: Place, scope: Scope): Rows {
-    const node = place.holder[place.key];
-    if (!isNode(node)) return NO_ROWS;
+  #from(node: unknown, scope: Scope): readonly Column[] {
+    if (!isNode(node)) return [];
     return this.#inside(() => {
-      const rows = renamed(this.#source(node, scope), namesOf(node.column_name_alias));
-      return called(rows, nameOf(node.alias) || nameOf(node.table_name));
+      const table = nameOf(node.alias) || nameOf(node.table_name);
+      return renamed(this.#source(node, scope), namesOf(node.column_name_alias), table);
     });
   }
 
-  #source(node: Node, scope: Scope): Rows {
+  #source(node: Node, scope: Scope): readonly Column[] {
     switch (node.type) {
       case 'BASE_TABLE': {
         const name = nameOf(node.table_name);
         // What a WITH has named has no schema.
         const isStaged = nameOf(node.schema_name) !== '' || nameOf(node.catalog_name) !== '';
         const query = isStaged ? undefined : scope.named.get(name);
-        return plus(query ?? this.#tables.get(name) ?? NO_ROWS, this.#rest(node, scope));
+        this.#add(query?.size ?? { tables: 1 });
+        this.#rest(node, scope);
+        return query?.columns ?? this.#tables.get(name) ?? [];
       }
       case 'EXPRESSION_LIST': {
         const lines = listOf(node.values).map((cells) =>
-          Object.keys(cells).map((key) => this.#expression({ holder: cells, key }, scope)),
+          Object.values(cells).map((cell) => this.#expression(cell, scope)),
         );
-        const widths = (lines[0] ?? []).map((_, index) =>
-          widestOf(lines.map((line) => line[index] ?? NOTHING)),
+        return (lines[0] ?? []).map((_, index) =>
+          columnOf('', widest(lines.flatMap((line) => line[index] ?? []))),
         );
-        return { ...rowsOf(widths.map((width) => ['', width])), ...total(lines.flat()) };
       }
       case 'JOIN': {
-        const left = this.#from({ holder: node, key: 'left' }, scope);
+        const left = this.#from(node.left, scope);
         // The second side can use the columns of the first.
-        const right = this.#from({ holder: node, key: 'right' }, beside(scope, left));
-        const sides = joined([left, right]);
-        return plus(sides, this.#rest(node, beside(scope, sides), ['left', 'right']));
+        const right = this.#from(node.right, beside(scope, left));
+        const columns = [...left, ...right];
+        this.#isJoined ||= node.ref_type === 'NATURAL' || namesOf(node.using_columns).length > 0;
+        // A join can give a long value to many rows.
+        this.#add({ texts: widest(columns) });
+        this.#rest(node, beside(scope, columns), ['left', 'right']);
+        return columns;
       }
       case 'PIVOT':
         return this.#pivot(node, scope);
       case 'SHOW_REF': {
-        const query = isNode(node.query)
-          ? this.#query({ holder: node, key: 'query' }, scope)
-          : NO_ROWS;
-        const summary = times(query.row, SUMMARY_EXPRESSIONS);
-        // One row for each column, whose name and type are values here.
-        const { width } = query.row;
-        const row = times({ ...NOTHING, expressions: 1, width }, SUMMARY_COLUMNS);
-        const rows = { ...query, columns: NO_ROWS.columns, row, widest: width };
-        return unnamed(plus(rows, summary, this.#rest(node, scope, ['query'])));
+        const columns = isNode(node.query) ? this.#query(node.query, scope) : [];
+        this.#add({ expressions: columns.length * SUMMARY_EXPRESSIONS });
+        // One row for each column, whose name is a value here.
+        return Array.from({ length: SUMMARY_COLUMNS }, () => columnOf('', longest(columns)));
       }
-      case 'SUBQUERY': {
-        const query = this.#query({ holder: node.subquery as Node, key: 'node' }, scope);
-        return plus(query, this.#rest(node, scope, ['subquery']));
-      }
+      case 'SUBQUERY':
+        this.#rest(node, scope, ['subquery']);
+        return this.#query((node.subquery as Node).node as Node, scope);
       case 'TABLE_FUNCTION': {
         const call = node.function as Node;
         const name = nameOf(call.function_name);
@@ -759,51 +727,48 @@ export class StatementSize {
             'Read the tables projects and participations, or rows from range, generate_series, or unnest.',
           );
         }
-        const inside = this.#rest(call, scope);
-        const { columns, ...rows } = rowsOf([[name, inside.width]]);
-        const others = total([inside, this.#rest(node, scope, ['function'])]);
-        return {
-          ...plus({ ...rows, columns, sources: 1 }, others),
-          // The column has the name of the table, too.
-          columns: merged(columns, [[nameOf(node.alias) || name, column(inside.width)]]),
-          open: name === 'unnest' ? inside.width : 0,
-        };
+        this.#add({ tables: 1 });
+        this.#rest(node, scope, ['function']);
+        const width = this.#rest(call, scope);
+        // The others give numbers and dates.
+        return [columnOf('', name === 'unnest' ? width : SHORT_BYTES)];
       }
-      default: {
-        const inside = this.#rest(node, scope);
-        return unnamed({ ...NO_ROWS, ...sizeOf(inside), row: inside, widest: inside.width });
-      }
+      default:
+        return [columnOf('', this.#rest(node, scope))];
     }
   }
 
   /** PIVOT makes a column for each aggregate and each combination of the values that it lists. */
-  #pivot(node: Node, scope: Scope): Rows {
+  #pivot(node: Node, scope: Scope): readonly Column[] {
     if (some(node.aggregates, isCollector)) {
       throw notAvailable(
         'Collecting values in PIVOT',
         "Collect with FILTER, as in string_agg(acronym, '; ') FILTER (status = 'SIGNED').",
       );
     }
-    const source = this.#from({ holder: node, key: 'source' }, scope);
+    const source = this.#from(node.source, scope);
     const inner = beside(scope, source);
-    const rest = this.#rest(node, inner, ['aggregates', 'source']);
-    const aggregates = listOf(node.aggregates).map((_, index) =>
-      this.#expression({ holder: node.aggregates as Node, key: String(index) }, inner),
-    );
     const lists = listOf(node.pivots).map(({ entries }) => listOf(entries));
     const count = lists.reduce((product, entries) => product * entries.length, 1);
-    const names = lists.map((entries) =>
-      widestOf(entries.map((holder) => this.#expression({ holder, key: 'star_expr' }, inner))),
+    const { result: aggregates, size } = this.#sized(() =>
+      listOf(node.aggregates).map((item) => this.#item(item, this.#expression(item, inner))),
     );
-    const name = names.reduce((sum, width) => sum + width, 0);
-    const made = aggregates.map((value) => ({ ...value, width: value.width + name }));
-    const row = { ...NOTHING, expressions: made.length, width: totalWidth(made) };
-    // UNPIVOT has no aggregates, and gives the values of the columns that it lists.
-    const open = made.length > 0 ? widestOf(aggregates) : source.widest;
-    const rows = { ...source, row: together([source.row, times(row, count)]) };
-    return {
-      ...unnamed(plus(rows, rest, times(together(made), count)), open),
-      widest: Math.max(source.widest, open),
-    };
+    this.#add(size, count - 1);
+    this.#rest(node, inner, ['aggregates', 'source']);
+    // UNPIVOT has no aggregates, and gives the values and names of the columns that it lists.
+    if (aggregates.length === 0) return anonymous(source);
+
+    // Each new column is named by its values, and by its aggregate where there are several.
+    const names = lists.map((entries) =>
+      entries.map(({ alias, star_expr }) => ({
+        width: bytesOf(alias) + this.#expression(star_expr, inner).width,
+      })),
+    );
+    const label = names.reduce((sum, values) => sum + widest(values), 0);
+    const made = Array.from({ length: count }, () => aggregates).flat();
+    return [
+      ...source.map((column) => ({ ...column, table: '' })),
+      ...made.map((column) => ({ ...column, label: column.label + label, name: '' })),
+    ];
   }
 }

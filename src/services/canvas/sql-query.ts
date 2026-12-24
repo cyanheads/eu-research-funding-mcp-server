@@ -11,7 +11,7 @@ import { McpError } from '@cyanheads/mcp-ts-core/errors';
 import { createPacer } from '@cyanheads/mcp-ts-core/utils';
 import { leaveHintToTool } from './canvas-accessor.js';
 import { useCanvas } from './canvas-room.js';
-import { checkSql, collectedError, isCollectedError, quoteText } from './sql-guard.js';
+import { checkSql, collectedError, quoteText } from './sql-guard.js';
 import { curlyQuotes, queryOutOfRoom, queryTimeout, resultTooLarge } from './sql-refusals.js';
 
 /** From the call to its answer, the wait for a turn included. */
@@ -95,7 +95,7 @@ async function readRows(
   // Not one SELECT, which the framework refuses.
   if (checked === null) return await canvas.query(sql, options);
   try {
-    const result = await canvas.query(withSizeCheck(checked, limit), options);
+    const result = await canvas.query(withSizeCheck(checked.sql, limit), options);
     // Some characters and types are longer as JSON than in the text that the engine measured.
     if (Buffer.byteLength(JSON.stringify(result.rows)) > MAX_RESULT_MB * 1_000_000) {
       throw resultTooLarge(MAX_RESULT_MB);
@@ -105,7 +105,8 @@ async function readRows(
     if (!(error instanceof McpError) || error.data?.reason === 'result_too_large') throw error;
     const { data, message } = error;
     if (message.endsWith(RESULT_ERROR)) throw resultTooLarge(MAX_RESULT_MB);
-    if (isCollectedError(message)) throw collectedError();
+    const tooLong = collectedError(message, checked.collected);
+    if (tooLong) throw tooLong;
     if (/^(?:Canvas query failed to prepare: )?Out of Memory Error\b/.test(message)) {
       throw queryOutOfRoom(error);
     }

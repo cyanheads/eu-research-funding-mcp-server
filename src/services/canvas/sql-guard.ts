@@ -8,28 +8,19 @@
 import { z } from '@cyanheads/mcp-ts-core';
 import type { CanvasInstance } from '@cyanheads/mcp-ts-core/canvas';
 import { McpError, validationError } from '@cyanheads/mcp-ts-core/errors';
-import { collectedTooLong, queryTooLarge } from './sql-refusals.js';
-import {
-  MAX_COLLECTED_BYTES,
-  type Node,
-  type Place,
-  type Size,
-  StatementSize,
-  tableRows,
-} from './sql-size.js';
+import { collectedTooLong } from './sql-refusals.js';
+import { type Node, StatementSize, tableColumns } from './sql-size.js';
 import { STAGED_TABLES, type StagedTableName } from './types.js';
 
-/** Limits on a statement written out. */
-const MAX_EXPRESSIONS = 10_000;
-const MAX_SOURCES = 64;
-/** Bytes of the texts that one row can give rise to. */
-const MAX_TEXT_BYTES = 100_000;
+/**
+ * Bytes that a collected text or list can have, from any number down. A statement gets the first
+ * that keeps it within its limits: any length where the text is only read, and less where it goes
+ * into other texts, a join, or a row of the result.
+ */
+const COLLECTED_LIMITS = [Number.POSITIVE_INFINITY, 500_000, 100_000, 50_000, 15_000];
 
-/** The engine's error for a collected value that is too long. */
-const COLLECTED_ERROR = 'A collected value is too long.';
-
-/** Takes the place of a collected value, which stands in it as `value`. */
-const LIMITED = `SELECT CASE WHEN strlen(value::VARCHAR) > ${MAX_COLLECTED_BYTES} THEN error('${COLLECTED_ERROR}') ELSE value END`;
+/** The engine's error for a collected value that is too long, before its number. */
+const COLLECTED_ERROR = 'A collected value is too long: ';
 
 /** What `json_serialize_sql` gives. It has no statements when one of them is not a SELECT. */
 const ParseSchema = z.object({
@@ -38,8 +29,13 @@ const ParseSchema = z.object({
 });
 type Parse = z.infer<typeof ParseSchema>;
 
-/** A SELECT in a parse. */
-type Select = Node & { select_list: Node[] };
+/** SQL that can run. */
+interface CheckedSql {
+  /** The values that are kept to a length as it runs. */
+  readonly collected: readonly { most: number; sql: string }[];
+  /** Gives the same rows as the SQL that was checked. */
+  readonly sql: string;
+}
 
 /** A text as SQL. */
 export const quoteText = (text: string): string => `'${text.replaceAll("'", "''")}'`;
@@ -50,9 +46,24 @@ const NO_POSITION = /("query_location(?:_length)?":)18446744073709551615/g;
 const parseOf = (json: unknown): Parse =>
   ParseSchema.parse(JSON.parse(String(json).replace(NO_POSITION, '$10')));
 
+const parsed = (sql: string): string => `json_serialize_sql(${quoteText(sql)})::VARCHAR`;
+const written = (parse: Parse): string =>
+  `json_deserialize_sql(${quoteText(JSON.stringify(parse))}::JSON)::VARCHAR`;
+
+/** The value of each expression. */
+async function valuesOf(
+  canvas: CanvasInstance,
+  expressions: readonly string[],
+  signal: AbortSignal,
+): Promise<string[]> {
+  const columns = expressions.map((expression, index) => `${expression} AS value_${index}`);
+  const { rows } = await canvas.query(`SELECT ${columns.join(', ')}`, { signal });
+  return Object.values(rows[0] ?? {}).map(String);
+}
+
 /**
- * Returns the SQL to run in place of `sql`, which gives the same rows, or null when `sql` is not one
- * SELECT, and the framework says why.
+ * Checks SQL and returns what to run in its place, or null when it is not one SELECT, and the
+ * framework says why.
  *
  * Rejects with `ValidationError`, reason `denied_function` or `query_too_large`.
  */
@@ -60,61 +71,81 @@ export async function checkSql(
   canvas: CanvasInstance,
   sql: string,
   signal: AbortSignal,
-): Promise<string | null> {
+): Promise<CheckedSql | null> {
   // The engine would read no further.
   if (sql.includes('\0')) {
     throw validationError('The SQL holds a NUL character.', { reason: 'invalid_sql' });
   }
-  const { rows } = await canvas.query(
-    `SELECT json_serialize_sql(${quoteText(sql)})::VARCHAR AS parse, json_serialize_sql(${quoteText(LIMITED)})::VARCHAR AS limited`,
-    { signal },
-  );
-  const parse = parseOf(rows[0]?.parse);
+  const [json, emptyJson] = await valuesOf(canvas, [parsed(sql), parsed('SELECT 1')], signal);
+  const parse = parseOf(json);
   const [statement, ...others] = parse.statements;
   if (parse.error || !statement || others.length > 0) return null;
 
-  const tables = new Map<string, ReturnType<typeof tableRows>>();
+  const tables = new Map<string, ReturnType<typeof tableColumns>>();
   for (const name of Object.keys(STAGED_TABLES) as StagedTableName[]) {
     const widths = await textWidths(canvas, name, signal);
-    if (widths) tables.set(name, tableRows(widths));
+    if (widths) tables.set(name, tableColumns(widths));
   }
-  const measurement = new StatementSize(tables);
-  assertWithinLimits(measurement.measure(statement, 'node'));
-  if (measurement.collected.size === 0) return sql;
+  const collected = [...collectedIn(sql, statement.node as Node, tables)];
+  if (collected.length === 0) return { collected: [], sql };
 
-  const { node: select } = parseOf(rows[0]?.limited).statements[0] as { node: Select };
-  const collected = [...measurement.collected];
-  // The engine names a column by its expression, as it writes that.
-  const alone = collected.map(([node]) => ({
-    ...parse,
-    statements: [{ node: { ...select, select_list: [node] } }],
-  }));
-  const names = await writtenOut(canvas, alone, signal);
-  collected.forEach(([node, place], index) => {
-    limitLength(node, place, select, names[index]?.slice('SELECT '.length) ?? '');
+  const checks = collected.map(
+    ([, { most }], index) =>
+      `CASE WHEN strlen(value::VARCHAR) > ${most} THEN error('${COLLECTED_ERROR}${index}') ELSE value END`,
+  );
+  const [empty] = parseOf(emptyJson).statements;
+  const alone = collected.map(([node]) => {
+    const select = { ...(empty?.node as Node), select_list: [{ ...node, alias: '' }] };
+    return written({ ...parse, statements: [{ node: select }] });
   });
-  const [limited = null] = await writtenOut(canvas, [parse], signal);
-  return limited;
+  const [checksJson, ...selects] = await valuesOf(
+    canvas,
+    [parsed(`SELECT ${checks.join(', ')}`), ...alone],
+    signal,
+  );
+  const [{ node: { select_list } = {} } = {}] = parseOf(checksJson).statements as {
+    node?: { select_list?: Node[] };
+  }[];
+  const names = selects.map((select) => select.slice('SELECT '.length));
+  collected.forEach(([node, { isColumn }], index) => {
+    // The engine names a column by its expression, as it writes that.
+    limitLength(node, select_list?.[index] ?? {}, isColumn ? (names[index] ?? '') : '');
+  });
+  const [limited = sql] = await valuesOf(canvas, [written(parse)], signal);
+  return {
+    collected: collected.map(([, { most }], index) => ({ most, sql: names[index] ?? '' })),
+    sql: limited,
+  };
 }
 
-/** The SQL of each parse. */
-async function writtenOut(
-  canvas: CanvasInstance,
-  parses: readonly object[],
-  signal: AbortSignal,
-): Promise<string[]> {
-  const columns = parses.map(
-    (parse, index) =>
-      `json_deserialize_sql(${quoteText(JSON.stringify(parse))}::JSON)::VARCHAR AS sql_${index}`,
-  );
-  const { rows } = await canvas.query(`SELECT ${columns.join(', ')}`, { signal });
-  return Object.values(rows[0] ?? {}).map(String);
+/** What the statement collects that has to be kept to a length. Throws when that does not help. */
+function collectedIn(
+  sql: string,
+  query: Node,
+  tables: ConstructorParameters<typeof StatementSize>[1],
+): StatementSize['collected'] {
+  let refusal: unknown;
+  for (const most of COLLECTED_LIMITS) {
+    const size = new StatementSize(sql, tables, most);
+    try {
+      size.measure(query);
+      return size.collected;
+    } catch (error) {
+      refusal = error;
+    }
+  }
+  throw refusal;
 }
 
 /** The error to give for one of the engine's, when it is that of a collected value. */
-export const isCollectedError = (message: string): boolean => message.endsWith(COLLECTED_ERROR);
-export const collectedError = (): McpError =>
-  collectedTooLong(MAX_COLLECTED_BYTES.toLocaleString('en'));
+export function collectedError(
+  message: string,
+  collected: CheckedSql['collected'],
+): McpError | undefined {
+  const [, index] = message.split(COLLECTED_ERROR);
+  const value = collected[Number(index)];
+  return value && collectedTooLong(value.sql, value.most);
+}
 
 /** Bytes of the longest text in each column of a table, or null when the table is not there. */
 async function textWidths(
@@ -134,40 +165,17 @@ async function textWidths(
   }
 }
 
-function assertWithinLimits({ expressions, sources, texts }: Size): void {
-  const inWords = (count: number) => count.toLocaleString('en');
-  // A size can be too large for a number, and is no number then.
-  if (!(expressions <= MAX_EXPRESSIONS)) {
-    throw queryTooLarge(`has more than ${inWords(MAX_EXPRESSIONS)} expressions`);
-  }
-  if (!(sources <= MAX_SOURCES)) {
-    throw queryTooLarge(`has more than ${MAX_SOURCES} SELECTs and tables`);
-  }
-  if (!(texts <= MAX_TEXT_BYTES)) {
-    throw queryTooLarge(
-      `makes texts of more than ${inWords(MAX_TEXT_BYTES)} characters from one row`,
-    );
-  }
-}
-
-/** Puts a check of its length around a collected value, under the name that its column has. */
-function limitLength(
-  node: Node,
-  { holder, key }: Place,
-  { select_list }: Select,
-  name: string,
-): void {
-  const [check] = structuredClone(select_list) as [Node];
-  const alias = node.alias || (Array.isArray(holder) ? name : '');
+/** Turns a collected value into the check of its length, under the name that its column has. */
+function limitLength(node: Node, check: Node, name: string): void {
   const value = { ...node, alias: '' };
   // The check names the value twice.
   const fill = (part: Node): void => {
-    for (const [name, child] of Object.entries(part)) {
+    for (const [key, child] of Object.entries(part)) {
       if (typeof child !== 'object' || child === null) continue;
-      if ((child as Node).class === 'COLUMN_REF') part[name] = value;
+      if ((child as Node).class === 'COLUMN_REF') part[key] = value;
       else fill(child as Node);
     }
   };
   fill(check);
-  holder[key] = { ...check, alias };
+  Object.assign(node, check, { alias: node.alias || name });
 }
