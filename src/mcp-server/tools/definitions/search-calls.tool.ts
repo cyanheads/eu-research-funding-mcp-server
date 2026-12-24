@@ -28,6 +28,7 @@ import {
   DEADLINE_NOTICE,
   formatCallFacts,
   formatCallHeading,
+  leftOpenNotice,
   toCallFacts,
 } from '../call-output.js';
 import { applyCountLimit, applyOffset, nextOffset } from '../count-limit.js';
@@ -176,7 +177,7 @@ export const searchCalls = tool('euresearch_search_calls', {
       .string()
       .optional()
       .describe(
-        'Subject in words, such as battery recycling. Reads titles, tags, and keywords, and the full text of open and upcoming calls. All words are required; "..." is a phrase, OR separates alternatives, NOT excludes.',
+        'Subject in words, such as battery recycling. Reads titles, tags, and keywords, and the full text of open and upcoming calls. All words are required, except small ones such as "of" or "the"; "..." is a phrase, OR separates alternatives, NOT excludes.',
       ),
     status: z
       .array(z.enum(CALL_STATUSES))
@@ -196,9 +197,9 @@ export const searchCalls = tool('euresearch_search_calls', {
       'Type of action or grant agreement: RIA, IA, CSA, COFUND, ERC, MSCA, EIC, lump sum, or a full code such as HORIZON-RIA.',
     ),
     deadline_from: ShortText.optional().describe(
-      'Earliest deadline, as YYYY-MM-DD or YYYY. A call matches when any of its deadlines is in the range; for open and upcoming calls only those still to come count.',
+      'Earliest deadline, as YYYY-MM-DD, YYYY-MM, or YYYY. A call matches when any of its deadlines is in the range; for open and upcoming calls only those still to come count.',
     ),
-    deadline_to: ShortText.optional().describe('Latest deadline, as YYYY-MM-DD or YYYY.'),
+    deadline_to: ShortText.optional().describe('Latest deadline, as YYYY-MM-DD, YYYY-MM, or YYYY.'),
     min_grant_eur: z
       .number()
       .min(0)
@@ -388,6 +389,7 @@ export const searchCalls = tool('euresearch_search_calls', {
         limits: [limitNotice, offsetPastEndNotice(args.offset, total)],
         filters: [
           found.expired > 0 ? expiredNotice(found.expired, args) : null,
+          leftOpenNotice(calls),
           found.no_grant_size > 0 ? noGrantSizeNotice(found.no_grant_size) : null,
           query !== null && statuses.includes('closed')
             ? 'Closed calls are searched by title, tags, and keywords only.'

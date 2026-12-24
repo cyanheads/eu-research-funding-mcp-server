@@ -195,6 +195,20 @@ No text in the local copy.
     );
   });
 
+  it('come with closed when their deadlines are all past, and the notice says so', async () => {
+    const over = 'the portal still marks';
+    const server = await servers.start({ now: '2026-10-01T10:00:00Z' });
+    const search = { call: BATTERIES, status: ['closed' as const] };
+    const { data, text } = await server.answer(searchCalls, search);
+    expect(data.calls).toMatchObject([{ topic: BATTERIES, status: 'open', next_deadline: null }]);
+    const notice = `1 call here is over although ${over} it open or upcoming: every deadline that it gives is past.`;
+    expect(data.notice).toContain(notice);
+    expect(text).toContain(notice);
+    const { data: ended } = await server.answer(searchCalls, { ...search, call: RECYCLING });
+    expect(ended.total).toBe(1);
+    expect(ended.notice).not.toContain(over);
+  });
+
   it('leave out one whose deadlines are all past, and say how to see it', async () => {
     const left = (count: string) =>
       `${count} left out, since every deadline that the portal gives is past. Add closed to status to see them.`;
@@ -315,6 +329,9 @@ describe('funded projects', () => {
     expect(data.source).toEqual(['portal']);
     expect(data.mirror_as_of).toEqual({ calls: '2026-06-15', call_details: '2026-06-15' });
     expect(text.match(/- Projects funded under it so far: not counted\n/g)).toHaveLength(2);
+    expect(data.notice).toContain(
+      'The projects funded under topics of H2020 and HORIZON are not counted, since the local copy does not have those programmes yet.',
+    );
     expect(await stateOf(server.paths, 'projects:HORIZON')).toBeUndefined();
   });
 
@@ -326,6 +343,23 @@ describe('funded projects', () => {
       [RECYCLING, 1],
     ]);
     expect(Object.keys(data.mirror_as_of)).toEqual(['calls', 'call_details', 'projects:H2020']);
+  });
+
+  it('are said to be missing only for the programmes of calls that are over', async () => {
+    const server = await servers.start({ loaded: ['calls', 'call_details'] });
+    const { data } = await server.answer(searchCalls, {
+      status: ['open', 'closed'],
+      call: 'HORIZON-INV-2026',
+    });
+    expect(data.calls.map(({ status }) => status)).toEqual(['open', 'open']);
+    expect(data.notice).not.toContain('not counted');
+    const withClosed = await server.answer(searchCalls, {
+      status: ['open', 'closed'],
+      programmes: ['HORIZON', 'H2020'],
+      query: 'recycling OR hydrogen',
+    });
+    expect(withClosed.data.calls.map(({ topic }) => topic).sort()).toEqual([RECYCLING, HYDROGEN]);
+    expect(withClosed.data.notice).toContain('funded under topics of H2020 are not counted');
   });
 
   it('cost the caller nothing else when they cannot be read', async () => {

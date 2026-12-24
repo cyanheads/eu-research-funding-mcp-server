@@ -28,6 +28,21 @@ describe('toPlainText', () => {
     ['CO <sub>2</sub> and H<jats:sub>2</jats:sub>O', 'CO₂ and H₂O'],
     ['the 5<sup>th</sup> year', 'the 5th year'],
     ['x<sub>max</sub>', 'xmax'],
+    ['x<sup>0123456789+-=()</sup>', 'x⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻⁼⁽⁾'],
+    ['y<sub>0123456789+-=()</sub>', 'y₀₁₂₃₄₅₆₇₈₉₊₋₌₍₎'],
+    ['<p>(TRL)<sup>1 </sup>at</p>', '(TRL)¹ at'],
+    ['<p>x<sup> 1 </sup>y</p>', 'x ¹ y'],
+    ['<p><em><sup>1 </sup>Technology</em></p>', '¹ Technology'],
+    ['<p>[3] <sup> </sup><a href="https://example.org">ETIP</a></p>', '[3] ETIP'],
+    ['a <sub> </sub>b and c <sup></sup>d', 'a b and c d'],
+    ['see <sup>[1]</sup> here', 'see [1] here'],
+    ['foo <sup>bar</sup> baz', 'foo bar baz'],
+    ['<p>10<sup class="x">5</sup> cells</p>', '10⁵ cells'],
+    [
+      '<p>CO<sub id="s1" data-chem="1">2</sub> and H<jats:inf class="k">2</jats:inf>O</p>',
+      'CO₂ and H₂O',
+    ],
+    ['<p><sup><b>2</b></sup> and <sup>1 2</sup></p>', '2 and 1 2'],
   ])('keeps %j another number than its digits in a row', (published, plain) => {
     expect(toPlainText(published)).toBe(plain);
   });
@@ -57,6 +72,21 @@ describe('toPlainText', () => {
 
   it('gives nothing for markup alone', () => {
     expect(toPlainText('<jats:p> </jats:p>')).toBe('');
+  });
+
+  it('stays linear on adversarial unclosed, nested, and repeated sup/sub shapes', () => {
+    const start = process.cpuUsage();
+    expect(toPlainText('<sup '.repeat(50_000))).toBe('<sup '.repeat(50_000).trimEnd());
+    expect(toPlainText('<sup class="a" '.repeat(25_000))).toBe(
+      '<sup class="a" '.repeat(25_000).trimEnd(),
+    );
+    expect(toPlainText(`${'<sup>'.repeat(25_000)}2${'</sup>'.repeat(25_000)}`)).toBe('²');
+    expect(toPlainText(`<sup>${'1'.repeat(50_000)}</sup>`)).toBe('¹'.repeat(50_000));
+    expect(toPlainText(`a <sup>${' '.repeat(50_000)}</sup>b`)).toBe('a b');
+    expect(toPlainText(`${'a'.repeat(50_000)}\n`)).toBe('a'.repeat(50_000));
+    expect(toPlainText('  \r\n'.repeat(25_000))).toBe('');
+    const { user, system } = process.cpuUsage(start);
+    expect(user + system).toBeLessThan(2_000_000);
   });
 });
 

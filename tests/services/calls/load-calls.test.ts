@@ -150,15 +150,9 @@ describe('a listed topic', () => {
     expect(stored('next_deadline')).toBe(next);
   });
 
-  it.each([
-    ['single-stage', 'single'],
-    ['two-stage', 'two'],
-    ['multiple cut-off', 'multiple_cutoffs'],
-    ['something new', null],
-    [undefined, null],
-  ])('with the deadline model %s has the stages %s', (model, stages) => {
-    file.loadList([listedGrant({ deadlineModel: model ? coded(model) : {} })]);
-    expect([stored('deadline_model'), stored('stages')]).toEqual([model ?? null, stages]);
+  it.each(['two-stage', 'something new', null])('has the deadline model %s', (model) => {
+    file.loadList([listedGrant({ deadlineModel: model === null ? {} : coded(model) })]);
+    expect(stored('deadline_model')).toBe(model);
   });
 
   it('can leave out every list', () => {
@@ -248,12 +242,12 @@ describe('repeated records of one topic', () => {
   );
 
   it.each([
-    [['two-stage', 'two-stage'], 'two'],
-    [['two-stage', undefined], 'two'],
+    [['two-stage', 'two-stage'], 'two-stage'],
+    [['two-stage', undefined], 'two-stage'],
     [['two-stage', 'single-stage'], null],
-  ])('with the deadline models %j have the stages %s', (models, stages) => {
+  ])('with the deadline models %j have the model %s', (models, shared) => {
     file.loadList(models.map((model) => listedGrant({ deadlineModel: model ? coded(model) : {} })));
-    expect(stored('stages')).toBe(stages);
+    expect(stored('deadline_model')).toBe(shared);
   });
 });
 
@@ -345,7 +339,8 @@ describe('a later list', () => {
     const detail = () => file.rows('SELECT * FROM call_detail WHERE pk = 1');
     const ofDetail = () =>
       file.rows(
-        `SELECT budget_eur, expected_grants, min_grant_eur, max_grant_eur, stages, summary, detail_loaded
+        `SELECT budget_eur, expected_grants, min_grant_eur, max_grant_eur, deadline_model, summary,
+           detail_loaded
          FROM call_topic WHERE pk = 1`,
       );
     const before = [detail(), ofDetail()];
@@ -355,7 +350,7 @@ describe('a later list', () => {
         expected_grants: 4,
         min_grant_eur: 2_000_000,
         max_grant_eur: 3_000_000,
-        stages: 'single',
+        deadline_model: 'single-stage',
         summary: 'Expected outcome: cheaper turbines.',
         detail_loaded: 1,
       },
@@ -392,10 +387,10 @@ describe('a later list', () => {
     expect(found('turbine')).toEqual([TOPIC]);
   });
 
-  it('states the stages of an older topic over those of its detail', async () => {
+  it('states the deadline model of an older topic over that of its detail', async () => {
     await loadWithDetails();
     file.loadList([listedGrant({ deadlineModel: coded('two-stage') })]);
-    expect(stored('stages')).toBe('two');
+    expect(stored('deadline_model')).toBe('two-stage');
   });
 
   it('gives the same rows when it is the same', async () => {

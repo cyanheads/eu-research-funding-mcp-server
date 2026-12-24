@@ -91,6 +91,17 @@ describe('a stored call', () => {
     expect(unknownToPortal?.call).toMatchObject({ ...withoutDetail, status: 'open', stages: null });
   });
 
+  it.each([
+    ['single-stage', 'single'],
+    ['two-stage', 'two'],
+    ['multiple cut-off', 'multiple_cutoffs'],
+    ['continuous', 'continuous'],
+    ['something new', null],
+  ])('with the deadline model %s has the stages %s', async (model, stages) => {
+    const reads = await callsOf([listedGrant({ deadlineModel: coded(model) })]);
+    expect((await lookUp(['HORIZON-INV-2026-01-01'], reads))[0]?.call?.stages).toBe(stages);
+  });
+
   it('has its updates, newest first', async () => {
     const update = (date: string, text: string) => notice(`${date}T10:00:00.000`, `<p>${text}</p>`);
     const reads = await callsOf([

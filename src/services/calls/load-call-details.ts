@@ -71,7 +71,7 @@ function detailWriter(db: SqliteHandle): StoreDetail {
   const indexCall = callIndexWriter(db);
   const updateTopic = db.prepare(`
     UPDATE call_topic SET
-      deadline_model = ?, stages = ?, budget_eur = ?, budget_shared = ?, expected_grants = ?,
+      deadline_model = ?, budget_eur = ?, budget_shared = ?, expected_grants = ?,
       min_grant_eur = ?, max_grant_eur = ?, summary = ?, detail_loaded = 1
     WHERE pk = ?
   `);
@@ -85,7 +85,6 @@ function detailWriter(db: SqliteHandle): StoreDetail {
     db.transaction(() => {
       updateTopic.run(
         call.deadline_model,
-        call.stages,
         call.budget_eur,
         call.budget_shared ? 1 : 0,
         call.expected_grants,

@@ -118,7 +118,10 @@ function openingDay(actions: readonly Action[], status: CallStatus | null): stri
 
 /** One amount per year of a call's budget that applies to a topic. */
 interface BudgetEntry {
-  /** Actions of the topic. Each repeats the amounts. */
+  /**
+   * Actions of the topic. Each repeats the amounts of the entry, while the number and the size of
+   * grants are the action's own: entries that many topics share state a different one for each.
+   */
   own: BudgetAction[];
   /** Codes of the other topics whose actions the same amounts are for. */
   sharedWith: string[];
@@ -140,11 +143,11 @@ function topicEntries(topic: string, entries: readonly BudgetAction[][]): Budget
 }
 
 /**
- * One line per amount. Every action of an entry repeats its amounts, so a topic with several types
- * of action in one entry gets a line that names them all.
+ * One line per amount, by year, with those of no year last. Every action of an entry repeats its
+ * amounts, so a topic with several types of action in one entry gets a line that names them all.
  */
 function budgetLines(topic: string, entries: readonly BudgetEntry[]): BudgetLine[] {
-  return entries.flatMap(({ own, sharedWith }) => {
+  const lines = entries.flatMap(({ own, sharedWith }) => {
     const types = own.map(({ action }) => action.slice(`${topic} - `.length));
     const action = `${topic} - ${distinctTexts(types).join('; ')}`;
     return Object.entries(own[0]?.budgetYearMap ?? {}).flatMap(([year, value]) => {
@@ -154,6 +157,8 @@ function budgetLines(topic: string, entries: readonly BudgetEntry[]): BudgetLine
       return [{ action, amount_eur: amount, shared_with: sharedWith, year: statedYear }];
     });
   });
+  // The file has the entries in the order of their numbers, in which 2020 can come before 2018.
+  return lines.sort((a, b) => (a.year ?? '9999').localeCompare(b.year ?? '9999'));
 }
 
 /** Sum of the known values, to the cent. Null when none is known. */

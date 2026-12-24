@@ -110,13 +110,12 @@ describe('a detail', () => {
     ]);
     expect(
       file.rows(
-        `SELECT deadline_model, stages, budget_eur, budget_shared, expected_grants, min_grant_eur,
+        `SELECT deadline_model, budget_eur, budget_shared, expected_grants, min_grant_eur,
            max_grant_eur, summary, detail_loaded FROM call_topic`,
       ),
     ).toEqual([
       {
         deadline_model: 'single-stage',
-        stages: 'single',
         budget_eur: 10_000_000,
         budget_shared: 1,
         expected_grants: 4,

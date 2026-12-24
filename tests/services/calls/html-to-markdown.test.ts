@@ -5,7 +5,9 @@
  */
 
 import { describe, expect, it } from 'vitest';
+import { summarize } from '@/services/calls/call-text.js';
 import { htmlToMarkdown } from '@/services/calls/html-to-markdown.js';
+import { searchForm } from '@/services/text/normalize.js';
 
 type FlatItem = [kind: 'bullet' | 'ordered', level: number, text: string];
 
@@ -348,6 +350,7 @@ describe('a text with a very long part', () => {
     ['spaces of another kind', `x${'\u2003'.repeat(COUNT)}y`, `x${'\u2003'.repeat(COUNT)}y`],
     ['preformatted spaces', `<pre><i>x${' '.repeat(COUNT)}\u2003</i>y</pre>`, '*x* \u2003y'],
     ['code', `<pre>x <code> ${'y'.repeat(COUNT)}</code></pre>`, `x ${'y'.repeat(COUNT)}`],
+    ['superscript digits', `<p><sup>${'1'.repeat(COUNT)}</sup></p>`, '¹'.repeat(COUNT)],
   ])('such as %s', (_, html, markdown) => {
     expect(htmlToMarkdown(html)).toBe(markdown);
   });
@@ -401,5 +404,124 @@ describe('what an editor leaves behind', () => {
       '## Expected outcome\n\nText',
     );
     expect(htmlToMarkdown('<h1><p>One</p><p>Two</p></h1>')).toBe('One\n\nTwo');
+  });
+});
+
+describe('superscripts and subscripts', () => {
+  it.each([
+    [
+      'BBI.2017.R2 TRL footnote and exponent',
+      '<p>The Technology Readiness Level (TRL)<sup>1 </sup>at the end of the project should be 5<sup>2</sup>.</p>',
+      'The Technology Readiness Level (TRL)¹ at the end of the project should be 5².',
+    ],
+    [
+      'HORIZON-CL5-2027-02-D3-09 multi-digit footnote',
+      '<p>services offered by European research infrastructures<sup>110</sup>, especially</p>',
+      'services offered by European research infrastructures¹¹⁰, especially',
+    ],
+    [
+      'HORIZON-CL5-2027-02-D3-09 bracketed inline footnotes',
+      '<p>priorities<sup>[1]</sup> and targets<sup>[1]</sup></p>',
+      'priorities\\[1\\] and targets\\[1\\]',
+    ],
+    [
+      'HORIZON-CL5-2027-02-D3-09 blank sup before link',
+      '<p class="eui-u-font-s">[3] <sup> </sup><a href="https://www.etipocean.eu/">ETIP | Home</a></p>',
+      '\\[3\\] [ETIP | Home](https://www.etipocean.eu/)',
+    ],
+    [
+      'BBI.2017.R1 chemical formula',
+      '<p>exhaust gases (containing mainly CO<sub>2</sub>) and CO<sub>2</sub>-emissions</p>',
+      'exhaust gases (containing mainly CO₂) and CO₂-emissions',
+    ],
+    [
+      'BBI.2017.R1 emphasis wrapping sup with trailing space',
+      '<p><em><sup>1 </sup>Technology Readiness Levels</em></p>',
+      '*¹ Technology Readiness Levels*',
+    ],
+    [
+      'BBI.2017.R1 period inside sup left unshifted',
+      '<p>product quality standards<sup>3.</sup></p>',
+      'product quality standards3\\.',
+    ],
+  ])('portal capture: %s', (_, html, markdown) => {
+    expect(htmlToMarkdown(html)).toBe(markdown);
+  });
+
+  it.each([
+    [
+      'all convertible superscript characters',
+      '<p>x<sup>0123456789+-=()</sup></p>',
+      'x⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻⁼⁽⁾',
+    ],
+    [
+      'all convertible subscript characters',
+      '<p>y<sub>0123456789+-=()</sub></p>',
+      'y₀₁₂₃₄₅₆₇₈₉₊₋₌₍₎',
+    ],
+    [
+      'single-char operators and markers without escape backslashes',
+      '<p>x<sup>+</sup>, Cl<sup>-</sup>, a<sup>=</sup>, n<sup>1)</sup>, a<sup>(2)</sup></p>',
+      'x⁺, Cl⁻, a⁼, n¹⁾, a⁽²⁾',
+    ],
+    [
+      'subscript operators and dashes',
+      '<p>a<sub>+</sub>, b<sub>-</sub>, c<sub>=</sub>, d<sub>1)</sub>, e<sub>−2</sub>, f<sub>–3</sub></p>',
+      'a₊, b₋, c₌, d₁₎, e₋₂, f₋₃',
+    ],
+    [
+      'en dash and minus sign in exponents',
+      '<p>10<sup>−12</sup> and 10<sup>–3</sup></p>',
+      '10⁻¹² and 10⁻³',
+    ],
+    [
+      'leading and trailing spaces inside sup and sub',
+      '<p>x<sup> 1 </sup>y and a<sub> 2 </sub>b</p>',
+      'x ¹ y and a ₂ b',
+    ],
+    [
+      'attributes on sup and sub',
+      '<p>10<sup class="exp">5</sup> and CO<sub id="s1">2</sub></p>',
+      '10⁵ and CO₂',
+    ],
+    ['empty and blank tags', '<p>a<sup></sup>b<sub>&nbsp;</sub>c</p>', 'ab c'],
+    [
+      'ordinals, letters, symbols, and spaced digits stay plain',
+      '<p>1<sup>st</sup>, x<sub>max</sub>, brand<sup>®</sup>, a<sup>1 2</sup></p>',
+      '1st, xmax, brand®, a1 2',
+    ],
+    [
+      'nested link inside sup',
+      '<p>see<sup><a href="https://example.org">1</a></sup></p>',
+      'see[1](https://example.org)',
+    ],
+    ['nested strong inside sup', '<p><sup><strong>2</strong></sup></p>', '**2**'],
+    ['nested em inside sup', '<p><sup><em>1</em></sup></p>', '*1*'],
+    ['nested sup inside sup', '<p><sup><sup>2</sup></sup></p>', '²'],
+    ['br inside sup keeps line break', '<p><sup>1<br>2</sup></p>', '1  \n2'],
+    [
+      'inside emphasis, links, and tables',
+      '<p><strong>CO<sub>2</sub></strong> in <a href="https://example.org">5<sup>2</sup></a></p><table><tr><td>CO<sub>2</sub></td><td>5<sup>2</sup></td></tr></table>',
+      '**CO₂** in [5²](https://example.org)\n\n| CO₂ | 5² |\n| --- | --- |',
+    ],
+    [
+      'inline code with sup shifts, escaped tag stays literal',
+      '<p><code>5<sup>2</sup></code> and <code>5&lt;sup&gt;2&lt;/sup&gt;</code></p>',
+      '`5²` and `5<sup>2</sup>`',
+    ],
+  ])('%s', (_, html, markdown) => {
+    expect(htmlToMarkdown(html)).toBe(markdown);
+  });
+
+  it('keeps summarize() and searchForm() compatible with shifted digits', () => {
+    const markdown = htmlToMarkdown(
+      '<p>The Technology Readiness Level (TRL)<sup>1 </sup>should be 5<sup>2</sup> for CO<sub>2</sub> infrastructures<sup>110</sup>.</p>',
+    );
+    expect(summarize(markdown)).toBe(
+      'The Technology Readiness Level (TRL)¹ should be 5² for CO₂ infrastructures¹¹⁰.',
+    );
+    expect(searchForm('CO₂')).toBe('CO2');
+    expect(searchForm('5²')).toBe('52');
+    expect(searchForm('infrastructures¹¹⁰')).toBe('infrastructures110');
   });
 });

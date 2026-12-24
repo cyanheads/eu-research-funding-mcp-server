@@ -12,7 +12,7 @@ import type { ReferenceArgs, ReferencePage } from '@/services/reference/types.js
 export const CALL_STATUSES = ['open', 'upcoming', 'closed'] as const;
 export type CallStatus = (typeof CALL_STATUSES)[number];
 
-export const CALL_STAGES = ['single', 'two', 'multiple_cutoffs'] as const;
+export const CALL_STAGES = ['single', 'two', 'multiple_cutoffs', 'continuous'] as const;
 export type CallStages = (typeof CALL_STAGES)[number];
 
 export const CALL_SORTS = ['deadline', 'relevance', 'newest'] as const;
@@ -214,7 +214,7 @@ export interface CallSearchValue {
   total: number;
   /** Set only when `total` is 0. */
   zero_hits: {
-    /** Closed calls that match with every other filter kept. */
+    /** What a search for closed calls would find with every other filter kept, without `expired`. */
     closed_matches: number;
     /** The first filter whose removal alone gives results, or null when none does. */
     relax: (typeof CALL_FILTERS_TO_RELAX)[number] | null;

@@ -17,6 +17,7 @@ import {
   DEADLINE_NOTICE,
   formatCallFacts,
   formatCallHeading,
+  leftOpenNotice,
   toCallFacts,
 } from '../call-output.js';
 import { applyListLimit } from '../count-limit.js';
@@ -409,7 +410,11 @@ export const getCalls = tool('euresearch_get_calls', {
       notice: joinNotices({
         scope: [...copyNotices(found), funded.notice],
         limits: notice,
-        filters: [textlessNotice(found, include), found.length > 0 ? DEADLINE_NOTICE : null],
+        filters: [
+          leftOpenNotice(records),
+          textlessNotice(found, include),
+          found.length > 0 ? DEADLINE_NOTICE : null,
+        ],
         zeroHits: nothingFundedNotice(calls),
       }),
       source: funded.datasets.length > 0 ? ['portal', 'cordis_mirror'] : ['portal'],

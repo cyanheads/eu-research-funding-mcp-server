@@ -382,11 +382,44 @@ describe('a call whose every deadline is past, though the portal does not list i
     expect(await topicsOf({})).toEqual({ expired: 2, topics: ['TODAY', 'ONE-LEFT', 'UNKNOWN'] });
     expect(await topicsOf({ statuses: ['upcoming'] })).toEqual({ expired: 1, topics: [] });
     expect(await topicsOf({ call: 'PAST' })).toEqual({ expired: 2, topics: [] });
-    expect(await topicsOf({ statuses: ['closed'] })).toEqual({ expired: 0, topics: ['CLOSED'] });
+    expect(await topicsOf({ statuses: ['closed'] })).toEqual({
+      expired: 0,
+      topics: ['CLOSED', 'PAST', 'PAST-UPCOMING'],
+    });
+    expect(await topicsOf({ statuses: ['closed', 'open'] })).toEqual({
+      expired: 0,
+      topics: ['TODAY', 'ONE-LEFT', 'CLOSED', 'PAST', 'PAST-UPCOMING', 'UNKNOWN'],
+    });
     expect(await topicsOf({ statuses: ANY_STATUS })).toEqual({
       expired: 0,
       topics: ['TODAY', 'ONE-LEFT', 'CLOSED', 'PAST', 'PAST-UPCOMING', 'UNKNOWN'],
     });
+  });
+
+  it('keeps the status that the portal gives it, without a deadline to come', async () => {
+    const { calls } = await search({ call: 'PAST', statuses: ['closed'] }, await reads());
+    expect(calls.map(({ next_deadline, status }) => [status, next_deadline])).toEqual([
+      ['open', null],
+      ['upcoming', null],
+    ]);
+  });
+
+  it('is found by a deadline that has passed, as a closed call is', async () => {
+    const read = await reads();
+    const january = { deadline_from: '2026-01-01', deadline_to: '2026-01-31' };
+    expect(await found({ ...january, statuses: ['closed'] }, read)).toEqual(['PAST-UPCOMING']);
+    expect(await found({ ...january, statuses: ANY_STATUS }, read)).toEqual(['PAST-UPCOMING']);
+    expect(await search(january, read)).toMatchObject({ expired: 1, total: 0 });
+  });
+
+  it('is counted either as left out or among the closed calls, never as both', async () => {
+    const read = await reads();
+    const counts = async (statuses: CallSearchArgs['statuses']) => {
+      const { expired, zero_hits } = await search({ statuses, deadline_to: '2026-06-14' }, read);
+      return [expired, zero_hits?.closed_matches];
+    };
+    expect(await counts(['open', 'upcoming'])).toEqual([2, 1]);
+    expect(await counts(['upcoming'])).toEqual([1, 2]);
   });
 });
 

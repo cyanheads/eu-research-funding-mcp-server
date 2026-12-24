@@ -22,6 +22,7 @@ const STAGES: ReadonlyMap<string, CallStages> = new Map([
   ['single-stage', 'single'],
   ['two-stage', 'two'],
   ['multiple cut-off', 'multiple_cutoffs'],
+  ['continuous', 'continuous'],
 ]);
 
 const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];

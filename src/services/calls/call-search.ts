@@ -83,39 +83,48 @@ function actionTypeCondition(codes: readonly string[] | null): Condition | null 
   return { sql: `(${holds('action_types')} OR ${holds('mga')})`, params: [list, list] };
 }
 
-/** Any deadline in the range counts, but of a call that is not closed only a coming one. */
+/**
+ * Nobody can apply any more: the portal has closed the call, or its last deadline is past. The portal
+ * keeps some open or upcoming long after that, and they count as closed. One without a deadline does
+ * not. The column lists the deadlines in order.
+ */
+const isOver = (today: string): Condition => ({
+  sql: "(t.status = 'closed' OR COALESCE(json_extract(t.deadlines, '$[#-1]') < ?, 0))",
+  params: [today],
+});
+
+/** The statuses asked for. Closed calls bring every other one that is over with them. */
+function statusCondition(statuses: readonly CallStatus[], today: string): Condition {
+  const listed = inList('t.status', statuses);
+  if (!statuses.includes('closed')) return listed;
+  const over = isOver(today);
+  return { sql: `(${listed.sql} OR ${over.sql})`, params: [...listed.params, ...over.params] };
+}
+
+/** Leaves out the calls that are over, unless closed ones are asked for. */
+function expiryCondition(statuses: readonly CallStatus[], today: string): Condition | null {
+  if (statuses.includes('closed')) return null;
+  const { params, sql } = isOver(today);
+  return { sql: `NOT ${sql}`, params };
+}
+
+/** Any deadline in the range counts, but of a call that is not over only a coming one. */
 function deadlineCondition({
   deadline_from,
   deadline_to,
   today,
 }: CallSearchArgs): Condition | null {
   if (deadline_from === null && deadline_to === null) return null;
+  const over = isOver(today);
   return {
     sql: `EXISTS (
       SELECT 1 FROM json_each(t.deadlines) d
-      WHERE d.value >= ? AND d.value <= ? AND (t.status = 'closed' OR d.value >= ?)
+      WHERE d.value >= ? AND d.value <= ? AND (d.value >= ? OR ${over.sql})
     )`,
     // Every date is between these two texts.
-    params: [deadline_from ?? '0', deadline_to ?? '9', today],
+    params: [deadline_from ?? '0', deadline_to ?? '9', today, ...over.params],
   };
 }
-
-/** Day of the last deadline. The column lists them in order. */
-const LAST_DEADLINE = "json_extract(t.deadlines, '$[#-1]')";
-
-/**
- * The portal keeps some calls open or upcoming long after their last deadline, when nobody can apply
- * any more. One without a deadline is not among them.
- */
-const isExpired = (today: string): Condition => ({
-  sql: `(t.status <> 'closed' AND COALESCE(${LAST_DEADLINE} < ?, 0))`,
-  params: [today],
-});
-
-const isNotExpired = (today: string): Condition => {
-  const { params, sql } = isExpired(today);
-  return { sql: `NOT ${sql}`, params };
-};
 
 /** The range a call states overlaps the one asked for. It can be open at one end. */
 function grantSizeCondition({ max_grant_eur, min_grant_eur }: CallSearchArgs): Condition | null {
@@ -142,10 +151,6 @@ function codeCondition(call: string | null): Condition | null {
     sql: `(${startsWith('t.topic_key')} OR ${startsWith('lower(t.call_code)')})`,
     params: [start, start, start, start],
   };
-}
-
-function statusCondition(statuses: readonly CallStatus[]): Condition {
-  return inList('t.status', statuses);
 }
 
 function select(columns: string, conditions: Conditions): { params: SqlValue[]; sql: string } {
@@ -311,14 +316,14 @@ function countByProgramme(matches: readonly Match[]): CallSearchValue['counts_by
 function explainNoMatch(
   db: SqliteHandle,
   conditions: Conditions,
-  statuses: readonly CallStatus[],
+  { statuses, today }: CallSearchArgs,
+  expired: number,
 ): NonNullable<CallSearchValue['zero_hits']> {
   const relaxes = (filter: 'action_type' | 'deadline' | 'grant_size' | 'programmes') =>
     conditions[filter] !== null && countMatches(db, { ...conditions, [filter]: null }) > 0;
+  const closed = { ...conditions, status: statusCondition(['closed'], today), expiry: null };
   return {
-    closed_matches: statuses.includes('closed')
-      ? 0
-      : countMatches(db, { ...conditions, status: statusCondition(['closed']) }),
+    closed_matches: statuses.includes('closed') ? 0 : countMatches(db, closed) - expired,
     relax: CALL_FILTERS_TO_RELAX.find(relaxes) ?? null,
   };
 }
@@ -343,8 +348,8 @@ export function searchCalls(db: SqliteHandle, args: CallSearchArgs): CallSearchV
   };
   const ranks = text && query !== null ? rankTopics(db, query, text) : null;
   const conditions: Conditions = {
-    status: statusCondition(statuses),
-    expiry: statuses.includes('closed') ? null : isNotExpired(today),
+    status: statusCondition(statuses, today),
+    expiry: expiryCondition(statuses, today),
     query: ranks && inList('t.pk', [...ranks.keys()]),
     programmes: programmeCondition(applied.programmes),
     action_type: actionTypeCondition(applied.action_types),
@@ -359,20 +364,20 @@ export function searchCalls(db: SqliteHandle, args: CallSearchArgs): CallSearchV
   );
   const pks = matches.slice(offset, offset + limit).map(({ pk }) => pk);
   const fields = text && ranks ? matchedFields(db, text, pks, ranks) : new Map();
+  const expired = conditions.expiry
+    ? countMatches(db, { ...conditions, expiry: isOver(today) })
+    : 0;
   return {
     applied,
     calls: readPage(db, pks, fields, today),
     counts_by_programme: countByProgramme(matches),
     details_loaded: countDetails(db),
-    expired:
-      conditions.expiry === null
-        ? 0
-        : countMatches(db, { ...conditions, expiry: isExpired(today) }),
+    expired,
     no_grant_size:
       conditions.grant_size === null
         ? 0
         : countMatches(db, { ...conditions, grant_size: STATES_NO_GRANT_SIZE }),
     total: matches.length,
-    zero_hits: matches.length === 0 ? explainNoMatch(db, conditions, statuses) : null,
+    zero_hits: matches.length === 0 ? explainNoMatch(db, conditions, args, expired) : null,
   };
 }

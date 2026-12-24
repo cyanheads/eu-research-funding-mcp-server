@@ -7,7 +7,6 @@ import type { SqliteHandle } from '@cyanheads/mcp-ts-core/mirror';
 import type { LoadResult } from '@/services/mirror/types.js';
 import { callIndexWriter } from './call-index.js';
 import { type ListedTopic, readCallList } from './call-list.js';
-import { callStages } from './portal-fields.js';
 import type { CallUpdate } from './types.js';
 
 /** Deletes the topics that the list no longer holds, with their details. */
@@ -26,14 +25,14 @@ function deleteOtherTopics(db: SqliteHandle, listed: ReadonlyMap<string, ListedT
 
 /**
  * Returns a function that stores a topic and gives its key. It leaves the columns that a detail
- * fills as they are, but for the deadline model and the stages where the list states them.
+ * fills as they are, but for the deadline model where the list states it.
  */
 function topicWriter(db: SqliteHandle, today: string): (key: string, topic: ListedTopic) => number {
   const write = db.prepare<{ pk: number }>(`
     INSERT INTO call_topic (
       topic, topic_key, title, call_code, call_title, programme, programme_name, status, opens,
-      next_deadline, deadlines, deadline_model, stages, action_types, mga, tags, keywords, parts
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      next_deadline, deadlines, deadline_model, action_types, mga, tags, keywords, parts
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT (topic_key) DO UPDATE SET
       topic = excluded.topic,
       title = excluded.title,
@@ -46,7 +45,6 @@ function topicWriter(db: SqliteHandle, today: string): (key: string, topic: List
       next_deadline = excluded.next_deadline,
       deadlines = excluded.deadlines,
       deadline_model = COALESCE(excluded.deadline_model, deadline_model),
-      stages = COALESCE(excluded.stages, stages),
       action_types = excluded.action_types,
       mga = excluded.mga,
       tags = excluded.tags,
@@ -68,7 +66,6 @@ function topicWriter(db: SqliteHandle, today: string): (key: string, topic: List
       topic.deadlines.find((deadline) => deadline >= today) ?? null,
       JSON.stringify(topic.deadlines),
       topic.deadline_model,
-      callStages(topic.deadline_model),
       JSON.stringify(topic.action_types),
       JSON.stringify(topic.mga),
       JSON.stringify(topic.tags),
@@ -123,9 +120,9 @@ function storedDescriptions(db: SqliteHandle): Map<number, string> {
  * records combined. `rows` counts topics.
  *
  * A topic that is already stored keeps its key, so its detail stays with it, and keeps what only a
- * detail gives: stages, budget, grant size, summary, and the description in the full-text index. The
- * list states the stages of topics before 2021 itself. A topic that the list no longer holds is
- * deleted with its detail.
+ * detail gives: deadline model, budget, grant size, summary, and the description in the full-text
+ * index. The list states the deadline model of topics before 2021 itself. A topic that the list no
+ * longer holds is deleted with its detail.
  *
  * `today` is the day in Brussels that `next_deadline` is stored for.
  *

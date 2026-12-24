@@ -8,7 +8,7 @@ import { z } from '@cyanheads/mcp-ts-core';
 import { escapeMarkdownInline, markdownLink } from '@cyanheads/mcp-ts-core/utils';
 import { CALL_STAGES, CALL_STATUSES, type CallSummary } from '@/services/calls/types.js';
 import { portalTopicUrl } from '@/services/mirror/programmes.js';
-import { formatCount, formatEuros } from './money.js';
+import { countOf, formatCount, formatEuros } from './money.js';
 import { formatList, formatText } from './project-output.js';
 
 /** Fields that every call a tool returns has. A tool adds its own with `.extend()`. */
@@ -25,18 +25,22 @@ export const CallFactsSchema = z.object({
   status: z
     .enum(CALL_STATUSES)
     .nullable()
-    .describe('open: takes proposals now. upcoming: announced and not open yet. closed: over.'),
+    .describe(
+      'As the portal gives it. open: takes proposals now. upcoming: announced and not open yet. closed: over. One that is open or upcoming with deadlines but no next_deadline is over too.',
+    ),
   opens: z.string().nullable().describe('Day on which it opens or opened.'),
   next_deadline: z
     .string()
     .nullable()
-    .describe('Next deadline, as a day in Brussels. Null when every listed one has passed.'),
+    .describe(
+      'Next deadline, as a day in Brussels. Null when every listed one has passed or none is listed.',
+    ),
   deadlines: z.array(z.string()).describe('Every listed deadline, past ones included.'),
   stages: z
     .enum(CALL_STAGES)
     .nullable()
     .describe(
-      'single: one full proposal. two: a short proposal by the first deadline, then a full one if invited. multiple_cutoffs: proposals are collected at each deadline. Null when not known.',
+      'single: one full proposal. two: a short proposal by the first deadline, then a full one if invited. multiple_cutoffs: proposals are collected at each deadline. continuous: proposals are taken at any time until the deadline. Null when not known.',
     ),
   action_types: z
     .array(z.string())
@@ -76,6 +80,19 @@ type Omissible = 'call_code' | 'call_title' | 'programme' | 'programme_name' | '
 export type CallSource = Omit<CallSummary, Omissible | 'summary'> & {
   [Field in Omissible]: CallSummary[Field] | null;
 };
+
+/** Whether every deadline of a call is past although the portal does not mark it closed. */
+export function isLeftOpen({ deadlines, next_deadline, status }: CallSource): boolean {
+  return status !== 'closed' && next_deadline === null && deadlines.length > 0;
+}
+
+/** Says which calls of an answer cannot be applied to any more although their status is another one. */
+export function leftOpenNotice(calls: readonly CallSource[]): string | null {
+  const over = calls.filter(isLeftOpen);
+  if (over.length === 0) return null;
+  const [are, them] = over.length === 1 ? ['is', 'it'] : ['are', 'them'];
+  return `${countOf(over.length, 'call', 'calls')} here ${are} over although the portal still marks ${them} open or upcoming: every deadline that it gives is past.`;
+}
 
 /** The facts as tools return them. */
 export function toCallFacts(call: CallSource): CallFacts {

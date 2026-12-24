@@ -3,6 +3,8 @@
  * @module mcp-server/tools/plain-text
  */
 
+import { shiftScriptDigits } from '@/services/text/script-digits.js';
+
 const ENTITIES: Readonly<Record<string, string>> = {
   amp: '&',
   apos: "'",
@@ -30,11 +32,7 @@ const INLINE = new RegExp(
 );
 
 /** With the space before it, which is the line break of a file and not part of `CO<sub>2</sub>`. */
-const RAISED_OR_LOWERED = / ?<((?:jats:)?(?:inf|sub|sup))>([^<>]*)<\/\1>/gi;
-
-const PLAIN = '0123456789+-=()';
-const RAISED = '⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻⁼⁽⁾';
-const LOWERED = '₀₁₂₃₄₅₆₇₈₉₊₋₌₍₎';
+const RAISED_OR_LOWERED = /( ?)<((?:jats:)?(?:inf|sub|sup))(?:\s[^<>]*)?>([^<>]*)<\/\2\s*>/gi;
 
 function decodeEntities(text: string): string {
   return text.replace(
@@ -47,13 +45,13 @@ function decodeEntities(text: string): string {
   );
 }
 
-/** `10<sup>5</sup>` as `10⁵`, since `105` would be another number. Letters stay as they are. */
-function shiftDigits(element: string, content: string): string {
-  const shifted = /sup$/i.test(element) ? RAISED : LOWERED;
-  const characters = [...content.trim().replace(/[–−]/g, '-')];
-  return characters.every((character) => PLAIN.includes(character))
-    ? characters.map((character) => shifted[PLAIN.indexOf(character)]).join('')
-    : content;
+/** `10<sup>5</sup>` as `10⁵`, since `105` would be another number. Letters and blank tags stay as they are. */
+function shiftDigits(before: string, element: string, content: string): string {
+  const trimmed = content.trim();
+  const shifted = shiftScriptDigits(trimmed, /sup$/i.test(element) ? 'sup' : 'sub');
+  if (shifted === null) return `${before}${content}`;
+  const start = content.indexOf(trimmed);
+  return `${content.slice(0, start)}${shifted}${content.slice(start + trimmed.length)}`;
 }
 
 /**
@@ -69,8 +67,8 @@ export function toPlainText(published: string): string {
   if (text.search(BLOCK) >= 0) text = text.replace(/\s+/g, ' ');
   return text
     .replace(/[^\S\n]+/g, ' ')
-    .replace(RAISED_OR_LOWERED, (_, element: string, content: string) =>
-      shiftDigits(element, content),
+    .replace(RAISED_OR_LOWERED, (_, before: string, element: string, content: string) =>
+      shiftDigits(before, element, content),
     )
     .replace(BLOCK, '\n')
     .replace(INLINE, '')

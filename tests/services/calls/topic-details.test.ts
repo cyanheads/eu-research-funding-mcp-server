@@ -187,6 +187,51 @@ describe('the budget of a topic', () => {
     expect(call.budget_eur).toBe(0.3);
   });
 
+  it('is listed by year, whatever the order of the entries, with an amount of no year last', async () => {
+    const of = (budgetYearMap: Record<string, number>) => [budgetAction(RIA, { budgetYearMap })];
+    const call = await read({
+      budget: {
+        1: of({ 0: 7 }),
+        2: of({ 2020: 3 }),
+        3: of({ 2018: 1, 2021: 4 }),
+        4: of({ 2019: 2 }),
+      },
+    });
+    expect(call.budget?.map(({ year, amount_eur }) => [year, amount_eur])).toEqual([
+      ['2018', 1],
+      ['2019', 2],
+      ['2020', 3],
+      ['2021', 4],
+      [null, 7],
+    ]);
+  });
+
+  it('counts an amount once and the grants of each type of action that shares it', async () => {
+    const call = await read({
+      budget: {
+        1: [
+          budgetAction(RIA, { expectedGrants: 3, minContribution: 1_000_000 }),
+          budgetAction(IA, { expectedGrants: 2, maxContribution: 4_000_000 }),
+        ],
+      },
+    });
+    expect(call.budget).toEqual([
+      {
+        action: `${RIA}; HORIZON-IA HORIZON Innovation Actions`,
+        year: '2026',
+        amount_eur: 10_000_000,
+        shared_with: [],
+      },
+    ]);
+    expect(call).toMatchObject({
+      budget_eur: 10_000_000,
+      budget_shared: false,
+      expected_grants: 5,
+      min_grant_eur: 1_000_000,
+      max_grant_eur: 4_000_000,
+    });
+  });
+
   it('names the other topics that share an amount, and leaves out lines of other topics', async () => {
     const call = await read({
       budget: {
@@ -249,6 +294,7 @@ describe('the deadline model', () => {
     ['two-stage', null, 'two-stage', 'two'],
     ['two-stage', 'single-stage', null, null],
     ['multiple cut-off', 'multiple cut-off', 'multiple cut-off', 'multiple_cutoffs'],
+    ['continuous', 'continuous', 'continuous', 'continuous'],
     ['by invitation', 'by invitation', 'by invitation', null],
   ])('of actions with %s and %s is %s', async (first, second, deadline_model, stages) => {
     const budget = { 1: [budgetAction(RIA, model(first))], 2: [budgetAction(IA, model(second))] };

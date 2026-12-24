@@ -3,10 +3,10 @@
  * @module services/calls/call-rows
  */
 
+import { callStages } from './portal-fields.js';
 import type {
   BudgetLine,
   CallLink,
-  CallStages,
   CallStatus,
   CallSummary,
   CallUpdate,
@@ -16,8 +16,8 @@ import type {
 /** Columns of `call_topic`, with the alias `t`, that {@link toCallSummary} reads. */
 export const CALL_SUMMARY_COLUMNS = `
   t.pk, t.topic, t.title, t.call_code, t.call_title, t.programme, t.programme_name, t.status,
-  t.opens, t.deadlines, t.stages, t.action_types, t.budget_eur, t.budget_shared, t.expected_grants,
-  t.min_grant_eur, t.max_grant_eur, t.summary`;
+  t.opens, t.deadlines, t.deadline_model, t.action_types, t.budget_eur, t.budget_shared,
+  t.expected_grants, t.min_grant_eur, t.max_grant_eur, t.summary`;
 
 export interface CallSummaryRow {
   action_types: string;
@@ -25,6 +25,7 @@ export interface CallSummaryRow {
   budget_shared: number;
   call_code: string;
   call_title: string;
+  deadline_model: string | null;
   deadlines: string;
   expected_grants: number | null;
   max_grant_eur: number | null;
@@ -33,7 +34,6 @@ export interface CallSummaryRow {
   pk: number;
   programme: string;
   programme_name: string;
-  stages: CallStages | null;
   status: CallStatus;
   summary: string | null;
   title: string;
@@ -82,7 +82,7 @@ export function toCallSummary(row: CallSummaryRow, today: string): CallSummary {
     opens: row.opens,
     next_deadline: nextDeadline(row.deadlines, today),
     deadlines: listOf<string>(row.deadlines),
-    stages: row.stages,
+    stages: callStages(row.deadline_model),
     action_types: listOf<string>(row.action_types),
     budget_eur: row.budget_eur,
     budget_shared: row.budget_shared === 1,

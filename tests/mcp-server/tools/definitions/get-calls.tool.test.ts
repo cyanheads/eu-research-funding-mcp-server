@@ -295,6 +295,17 @@ describe('a call read from the portal', () => {
     expect(text).not.toMatch(/Annex A|help desk|31 proposals|### (?:Conditions|Support|Updates)/);
   });
 
+  it('is said to be over when the portal still has it open after its last deadline', async () => {
+    const actions = [topicAction('Open', { deadlineDates: [String(at('2026-03-03'))] })];
+    const file = topicFile({ actions });
+    const server = await servers.start({ portal: { [BATTERIES]: { file } } });
+    const { data, text } = await server.answer(getCalls, { topics: [BATTERIES] });
+    expect(data.calls[0]).toMatchObject({ status: 'open', next_deadline: null });
+    const over = '1 call here is over although the portal still marks it open or upcoming';
+    expect(data.notice).toContain(over);
+    expect(text).toContain(over);
+  });
+
   it('with several cut-offs names the next one and keeps those that have passed', async () => {
     const days = ['2027-01-12', '2026-03-03', '2026-10-06'];
     const file = topicFile({
@@ -712,8 +723,19 @@ describe('without CORDIS', () => {
     expect(text).toContain(
       '- Funded projects: not counted. CORDIS does not cover the programme, or its copy is not ready\n',
     );
+    const notice =
+      'The projects funded under topics of HORIZON are not counted, since the local copy does not have that programme yet. euresearch_search_projects with call set to a topic and programmes set to HORIZON loads it and lists them.';
+    expect(data.notice).toContain(notice);
+    expect(text).toContain(notice);
     expect(data.notice).not.toContain('No project is published');
     expect(await stateOf(server.paths, 'projects:HORIZON')).toBeUndefined();
+  });
+
+  it('does not send the caller to load projects of a call that is still open', async () => {
+    const server = await servers.start({ loaded: ['calls'], portal: PORTAL });
+    const { data } = await server.answer(getCalls, { topics: [HYDROGEN] });
+    expect(data.calls[0]).toMatchObject({ status: 'open', funded: null });
+    expect(data.notice).toBe(DEADLINES);
   });
 
   it('for one programme, counts the projects of the other', async () => {
@@ -730,6 +752,7 @@ describe('without CORDIS', () => {
       },
     ]);
     expect(Object.keys(data.mirror_as_of)).toEqual(['calls', 'call_details', 'projects:H2020']);
+    expect(data.notice).toContain('funded under topics of HORIZON are not counted');
   });
 
   it('says that the projects could not be counted when a read fails', async () => {

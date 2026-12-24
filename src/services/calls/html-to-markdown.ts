@@ -7,6 +7,7 @@
  */
 
 import TurndownService from 'turndown';
+import { shiftScriptDigits } from '@/services/text/script-digits.js';
 import { prepareHtml } from './source-html.js';
 
 /** What the rules read of a DOM element. The project compiles without the DOM's own types. */
@@ -16,6 +17,7 @@ interface HtmlElement {
   getElementsByTagName(name: string): ArrayLike<HtmlElement>;
   readonly nodeName: string;
   readonly parentNode: HtmlElement | null;
+  readonly textContent: string | null;
 }
 
 /** What stands in a text for an image that has no address of its own. */
@@ -164,6 +166,16 @@ function image(node: HtmlElement): string {
     : `![${escapeText(oneLine(node.getAttribute('alt') ?? ''))}](${target})`;
 }
 
+/** Shifts plain `sup`/`sub` digits and signs to Unicode so exponents and footnotes stay distinct. */
+function scriptText(content: string, node: HtmlElement): string {
+  if (node.children.length > 0) return content;
+  const shifted = shiftScriptDigits(
+    (node.textContent ?? '').trim(),
+    node.nodeName === 'SUP' ? 'sup' : 'sub',
+  );
+  return shifted ?? content;
+}
+
 // --- Lists ---
 
 interface ListItem {
@@ -234,7 +246,7 @@ function span(cell: HtmlElement, name: 'colspan' | 'rowspan'): number {
 
 /**
  * Places that the merged cells of a text can cover, and places up to which the rows of a table are
- * filled up. The largest table of the portal has 1,980, and the merged cells of a text cover up to 126.
+ * filled up. Tables of the portal reach about 2,000.
  */
 const MAX_PLACES = 10_000;
 
@@ -330,6 +342,10 @@ function createConverter(): (html: string) => string {
     filter: 'img',
     replacement: (_content, node: HtmlElement) => image(node),
   });
+  service.addRule('script', {
+    filter: ['sup', 'sub'],
+    replacement: (content, node: HtmlElement) => scriptText(content, node),
+  });
   service.addRule('listItem', {
     filter: 'li',
     replacement: (content, node: HtmlElement) => listItem(content, node, state),
@@ -385,8 +401,9 @@ let convert: ((html: string) => string) | undefined;
 
 /**
  * The text as Markdown. A table becomes a pipe table with its first row as the header, an image a
- * Markdown image, and an embedded `data:` image the words `[embedded image, see the portal page]`.
- * Styles, scripts, and XML islands are dropped. Blank HTML gives an empty string.
+ * Markdown image, an embedded `data:` image the words `[embedded image, see the portal page]`, and
+ * plain `sup`/`sub` digits and signs Unicode superscripts and subscripts. Styles, scripts, and XML
+ * islands are dropped. Blank HTML gives an empty string.
  */
 export function htmlToMarkdown(html: string): string {
   const text = html
