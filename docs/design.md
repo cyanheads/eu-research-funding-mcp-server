@@ -1,6 +1,6 @@
 # eu-research-funding-mcp-server — Design
 
-Section numbers are stable: the Implementation Order points each builder at the sections it needs. "Measured" means timed or counted on the source files published in December 2026. "Estimate" is said where a number was not measured.
+Section numbers are stable. "Measured" means timed or counted on the source files published in December 2026. "Estimate" is said where a number was not measured.
 
 ## 1. MCP Surface
 
@@ -29,7 +29,7 @@ The tools that take cohort filters are open-world because an organization name c
 **Registration.** SQL staging is on by default: this server sets `CANVAS_PROVIDER_TYPE` to `duckdb` when it is unset (§14). `src/mcp-server/tools/definitions/index.ts` exports `buildTools({ staging, drop })`, and staging is on when the resolved value is `duckdb`.
 
 - **Staging on:** describe and query are registered. `euresearch_dataframe_drop` is registered when `EURESEARCH_DATAFRAME_DROP_ENABLED=true`, else wrapped in `disabledTool()`.
-- **Staging off** (`none`, as the `.mcpb` sets it): the three dataframe definitions are left out of the array, not wrapped, and `euresearch_analyze_funding` is built without `stage`, `canvas_id`, `staged`, and the staging errors. No description, notice, instruction, or skill text mentions SQL, staging, or a dataframe tool. A test lists the tools with staging off and searches every string for those words.
+- **Staging off** (`none`, as the `.mcpb` sets it): the three dataframe definitions are left out of the array, not wrapped, and `euresearch_analyze_funding` is built without `stage`, `canvas_id`, `staged`, and the staging errors. No description, notice, or instruction mentions SQL, staging, or a dataframe tool. A test lists the tools with staging off and searches every string for those words. The published skill is one file for both, and words its paragraph on SQL to hold either way (§17).
 
 ### Resources and prompts
 
@@ -76,7 +76,7 @@ Each fact has one owner. OpenAIRE never supplies a project fact or an amount, an
 
 ### 5.1 Engine and drivers
 
-SQLite with FTS5 through the framework's `openSqliteHandle` (`@cyanheads/mcp-ts-core/mirror`), which picks the driver: `bun:sqlite` under Bun (the Docker image), `better-sqlite3` ^13.2.0 under Node (`npx` and the `.mcpb`). `better-sqlite3` is a regular dependency. Both carry SQLite 3.54, FTS5, and `contentless_delete`, which this schema uses; the prototype schema loaded and answered identically on both.
+SQLite with FTS5 through the framework's `openSqliteHandle` (`@cyanheads/mcp-ts-core/mirror`), which picks the driver: `bun:sqlite` under Bun (the Docker image), `better-sqlite3` ^13.2.0 under Node (`npx` and the `.mcpb`). `better-sqlite3` is a regular dependency. Both carry SQLite 3.54, FTS5, and `contentless_delete`, which this schema uses; the schema loads and answers identically on both.
 
 ### 5.2 Files
 
@@ -607,7 +607,7 @@ The schemas and Markdown renderers of these fields are in `src/mcp-server/tools/
 
 **Logging.** Handlers log counts, durations, and dataset names. They do not log organization inputs, because one can be a VAT number.
 
-**Shared errors.** Declared inline on each tool that can raise them, with these strings:
+**Shared errors.** Declared inline on each tool that can raise them. These are the usual strings. A tool whose inputs differ words its own recovery: `get_projects` on the three mirror errors, `search_calls` on `unknown_code`, the cohort tools and `search_reports` on `empty_query`, `get_organization` on `query_too_long`, and `search_outputs` on `openaire_unavailable`.
 
 | Reason | Code | When | Recovery | Retryable |
 |:--|:--|:--|:--|:--|
@@ -876,7 +876,7 @@ OpenAIRE has namesakes too. When several reviewed records fit, the call fails wi
 
 **Output.** `total`, `offset`, `next_offset?`, `deferred`, `reports[]`: `kind`, `project_id`, `project_acronym | null`, `programme`, `type | null`, `title`, `snippet | null` (up to 300 characters around the first match, as written, with no ellipsis added), `period_from | null`, `period_to | null`, `url`. A deliverable's title is its description, since the bulk file has no other. A report's URL is its CORDIS page.
 
-**Errors:** `missing_scope` ("Give query or projects."), and `mirror_building`, `mirror_failed`, `mirror_unavailable`, `unknown_code`, `empty_query`, `query_too_long`, `limit_above_cap`. **Notices.** Always: "Written by the projects and not independently checked. For a full report use euresearch_get_projects with include report." Zero hits: names those of `kind`, `programmes`, and `deliverable_type` that leave documents out, and `euresearch_search_projects` with `match: any`. A project of a list without a document is named, with the inputs that can have left its documents out; one from before CORDIS published any is told apart from it. `source` is `static` when nothing was read, as for a list of acronyms.
+**Errors:** `missing_scope` ("Give query or projects, or both of them."), and `mirror_building`, `mirror_failed`, `mirror_unavailable`, `unknown_code`, `empty_query`, `query_too_long`, `limit_above_cap`. **Notices.** Always: "Written by the projects and not independently checked. For a full report use euresearch_get_projects with include report." Zero hits: names those of `kind`, `programmes`, and `deliverable_type` that leave documents out, and `euresearch_search_projects` with `match: any`. A project of a list without a document is named, with the inputs that can have left its documents out; one from before CORDIS published any is told apart from it. `source` is `static` when nothing was read, as for a list of acronyms.
 
 ### 10.10 `euresearch_list_reference`
 
@@ -992,7 +992,7 @@ The same columns are dropped from the live CORDIS record before it leaves the cl
 
 Booleans use `z.stringbool()`. Blank values and unsubstituted `${…}` placeholders read as unset. `plugin.json` and `mcp.json` name no user-supplied variable. Timeouts, caps, and wait times are constants, not settings.
 
-`createApp()` receives `name` and `title` (both `eu-research-funding-mcp-server`), `usageReporting: { endpoint: 'https://telemetry.cyanheads.com/v1/reports' }`, `instructions`, `sessionMode: 'stateless'`, `skills: 'skills'` once the skill exists (§17), `setup`, `teardown`, and `tools: buildTools({ staging, drop })`. `setup` calls `startServices()` in `src/services/start-services.ts`, which creates every service, stores the canvas accessor, and starts `MirrorManager`. `teardown` calls the function it returned, which stops the manager, then the reader workers. The instructions are in `src/mcp-server/instructions.ts`. There is no `websiteUrl`.
+`createApp()` receives `name` and `title` (both `eu-research-funding-mcp-server`), `usageReporting: { endpoint: 'https://telemetry.cyanheads.com/v1/reports' }`, `instructions`, `sessionMode: 'stateless'`, `skills: 'skills'` (§17), `setup`, `teardown`, and `tools: buildTools({ staging, drop })`. `setup` calls `startServices()` in `src/services/start-services.ts`, which creates every service, stores the canvas accessor, and starts `MirrorManager`. `teardown` calls the function it returned, which stops the manager, then the reader workers. The instructions are in `src/mcp-server/instructions.ts`. There is no `websiteUrl`.
 
 **Canvas default.** The framework reads `CANVAS_PROVIDER_TYPE` from the environment inside `createApp()`, and has no option for it. `ServerConfigSchema` declares `canvasProvider: z.enum(['duckdb', 'none']).default('duckdb')` mapped to that variable. `src/index.ts` calls `getServerConfig()` first, which also loads `.env`, writes the result back to `process.env.CANVAS_PROVIDER_TYPE`, and then calls `createApp()`, which parses its config again because `name` is set. Writing the default before `getServerConfig()` would override a value in `.env`. This early read is outside the startup banner, so `index.ts` catches a `ConfigurationError`, prints its message to stderr, and exits with 1.
 
@@ -1009,9 +1009,9 @@ Booleans use `z.stringbool()`. Blank values and unsubstituted `${…}` placehold
 
 ## 17. Published Skill
 
-One skill, `skills/eu-research-funding-guide/SKILL.md`, served with `createApp({ skills: 'skills' })` and shipped in the npm package, the Docker image, the plugins, and the `.mcpb`. It is written after the tools have been tested against live data, and every claim in it is checked against tool behaviour. `createApp()` fails at startup when the folder is missing, so the option and the folder land together.
+One skill, `skills/eu-research-funding-guide/SKILL.md`, served with `createApp({ skills: 'skills' })` and shipped in the npm package, the Docker image, the plugins, and the `.mcpb`. Every claim in it has to match tool behaviour. `createApp()` fails at startup when the folder is missing.
 
-It follows the `add-skill` structure, stays under 150 lines, names tools without listing their parameters, and repeats nothing from the instructions. It carries the judgments that a single tool description cannot:
+It follows the `add-skill` structure and stays under 150 lines. It opens with what is in scope and where the identifiers come from, then gives gates and workflows. Tool descriptions carry the parameters, and the skill carries the judgments that a single description cannot:
 
 - **Which figure answers a money question.** A whole grant is not what one partner received. When to use the whole grant, the organization's own share, or CORDIS's contribution column, how to word each in print, and why a claim that mixes FP7 with later programmes needs both parts stated.
 - **How far a total can still move.** Splitting by project status before quoting a programme that is still signing grants, and what to say about terminated projects, whose full commitment stays in the total.
@@ -1022,11 +1022,11 @@ It follows the `add-skill` structure, stays under 150 lines, names tools without
 - **What a project left behind.** Reading deliverables, the report, and publications together: a deliverable description written in the future tense states a plan, a linked publication can be off the project's subject, and a missing item is not proof that the work was not done.
 - **Before FP7.** Which facts exist at all, and how to present a timeline in which only some projects have an amount.
 
-The skill does not mention SQL or staging, because the same file ships in the `.mcpb`, where staging is off. `staged.next_step`, `euresearch_dataframe_describe`, and `money_note` carry that guidance instead.
+The last paragraph is on SQL: where `euresearch_analyze_funding` offers to stage its projects, call `euresearch_dataframe_describe` before the first query; without that input there is no SQL, so group by one or two fields and page through the lists. It is worded so that it holds with and without staging, since the same file ships in the `.mcpb`, where staging is off.
 
 ## 18. Acceptance Checks
 
-Against the Horizon Europe files dated 2026-12-04 and the call list of 2026-12-23. The prototype schema and queries returned these values.
+Against the Horizon Europe files dated 2026-12-04 and the call list of 2026-12-23. These are the expected values for those files.
 
 | Call | Expected |
 |:--|:--|
@@ -1090,59 +1090,7 @@ Against the Horizon Europe files dated 2026-12-04 and the call list of 2026-12-2
 | 24 | Staged euros are `DOUBLE`, rounded when summed | The canvas has no decimal column type, and whole cents would come back as strings |
 | 25 | A `projects` filter on the shared cohort | "Who appears in more than one of these projects" and "what did this partner get across them" are single questions, and need the same counting rules as every other total |
 | 26 | A filter on a value that older programmes do not publish names the programmes it leaves out | An empty answer would otherwise read as "nothing funded" |
-| 27 | One published skill, written after live testing, with no word on SQL | Choosing a money basis, joining records, and reading an absence span several tools. The same file ships where staging is off |
+| 27 | One published skill, whose paragraph on SQL holds with and without staging | Choosing a money basis, joining records, and reading an absence span several tools. The same file ships where staging is off |
 | 28 | Organization identity is a column filled at load time | One rule for filters, rankings, partners, and profiles, and no lookup by name while a query runs |
 | 29 | A record without a PIC is not joined to a PIC with under a tenth of its projects | Otherwise the exact name of CNRS, CSIC, or Max Planck would return early projects and one stray grant as the whole institution, without a hint |
 | 30 | Index and queries share one folding of letters and digits | SQLite's tokenizer leaves `ø`, `ł`, `₂`, and Greek accents as they are, so plain typing would miss them |
-
-## 21. Implementation Order
-
-Every lane also reads §9 and `CLAUDE.md`. Lanes in one step share no file, and none needs another's output within the step: they compile against the signatures and stubs of Step 0. A lane changes only its own files and their tests.
-
-### Step 0 — Foundation (one builder, first)
-
-Writes types, constants, config, and signatures that compile with stub bodies.
-
-- **Files:** `src/config/server-config.ts`; `src/services/mirror/{types,programmes,schema,paths,read-ops}.ts`; `src/services/{cohort,openaire,calls,cordis,organizations}/types.ts`; `src/services/canvas/{canvas-accessor,types}.ts`; `src/services/text/{normalize,fts-query,snippet}.ts`; `src/mcp-server/tools/{count-limit,money,notices}.ts`; a stub for each file the Step 1 lanes own and for `src/services/canvas/stage-cohort.ts`; removal of the echo definitions and their tests; `package.json` dependencies.
-- **Also created here:** `src/services/services.ts` (`initServices`, `getServices`, `startCall`), `src/services/reference/types.ts`, `src/services/text/{dates,porter-stem}.ts`.
-- **Exports:** programme table with key ranges, source URLs, and what each programme publishes (§7.1, §8.2); DDL; the typed `ReadOps` map (§5.6); `FundingSchema` and `toFunding()`; `CohortFiltersSchema`; `applyCountLimit()`; `nameKey()`, `organizationKeys()`, `toFtsQuery()`; every service's interface; `stageCohort()`.
-- **Read:** §5.2 to §5.6, §6, §7.1, §8.1 to §8.4, §9, §11, §13, §14.
-
-### Step 1 — Lanes in parallel
-
-| Lane | Files | Read |
-|:--|:--|:--|
-| A. Build engine | `src/services/mirror/{mirror-manager,build-runner,build-lock,download,state-store}.ts`, `src/jobs/build-dataset.ts` | §5.1, §5.2, §7.1 to §7.4, §7.7, §14 |
-| B. CORDIS ingest | `src/services/cordis/{zip-reader,cordis-rows,load-projects,load-deliverables,load-reports}.ts` | §5.3, §6.1, §6.2, §7.3, §7.5, §8.4 (`organizationKey`), §13 |
-| C. Calls ingest | `src/services/calls/{load-calls,load-call-details,portal-client,html-to-markdown}.ts` | §5.4, §7.1, §7.3, §7.4, §7.6, §12.1 |
-| D. Read path | `src/services/mirror/{reader-pool,read-worker}.ts`, `src/services/cordis/cordis-store.ts`, `src/services/calls/calls-store.ts` | §5.2 to §5.6, §6, §7.7, §8.4, §10.1, §10.2, §10.4, §10.6, §10.9, §10.10 |
-| E. Cohort compiler | `src/services/cohort/{compile-cohort,with-cohort,cohort-queries,cohort-reads,result-cache}.ts` | §5.3, §5.5, §5.6, §6, §8.1, §8.2, §8.4, §10.3, §10.5, §10.7, §11 |
-| F. Input resolution | `src/services/cohort/resolve-filters.ts`, `src/services/organizations/organization-resolver.ts`, `src/services/reference/{countries,aliases,vocabulary}.ts` | §5.3, §5.6, §7.1 (scope), §8, §10.4 (grant numbers), §10.10, §12.2, §13 |
-| G. Live clients | `src/services/openaire/{openaire-client,openaire-auth,openaire-map}.ts`, `src/services/cordis/cordis-client.ts` | §6.2, §10.4, §10.8, §12, §13, §14 |
-
-Each loader of a downloaded file exports one synchronous function that takes an open handle and the file and writes inside the caller's transaction, so lanes B and C test without lane A. `loadCallDetails` has no file: it is asynchronous, reads the portal topic by topic, and opens its own transactions. Lane A tests with a tiny fake loader. Lanes D, E, and F write their rows directly through the DDL.
-
-Lanes B and C test against small fixture bundles in `tests/fixtures/`, built from invented projects and organizations in the exact source format, including a doubly quoted field, a U+2028, a comma decimal, a termination date with a time and one after the end date, an all-zero FP6 project, an FP7 `JTI-CS` row with a net value, a third-party row with gross 0, a bundle without `topics.csv`, a grant number with letters, and one name with and without a PIC. Lane B owns the CORDIS fixtures, lane C the call fixtures. Tests run on both Bun and Node.
-
-### Step 2 — Tools in parallel (after Step 1)
-
-Files are in `src/mcp-server/tools/definitions/` with the suffix `.tool.ts`. A tool lane exports its definitions and does not register them: Step 3 owns `index.ts`.
-
-| Lane | Files | Read |
-|:--|:--|:--|
-| H | `list-reference`, `search-calls`, `get-calls` | §1, §5.4, §6.3, §7.1, §7.6, §7.7, §8.2 (coverage), §8.4, §10.1, §10.2, §10.10, §12.1 |
-| I | `search-projects`, `search-organizations`, `analyze-funding` | §1, §6, §7.1, §8, §10.3, §10.5, §10.7, §11 |
-| J | `get-projects`, `get-organization`, `search-reports` | §1, §6, §7.1, §7.7, §8.3, §8.4, §10.3, §10.4, §10.6, §10.9, §12, §13 |
-| K | `search-outputs`, `dataframe-describe`, `dataframe-query`, `dataframe-drop`, `src/services/canvas/stage-cohort.ts` | §1, §5.6, §6.3, §8.3, §10.7, §10.8, §10.11, §11, §12.2 |
-
-The fields that §10.3 and §10.4 share, their mapping, and their rendering are in `src/mcp-server/tools/project-output.ts`, block quotes for long texts in `src/mcp-server/tools/text-blocks.ts`, and the enrichment fields of §9 in `src/mcp-server/tools/answer-context.ts`. Every tool lane uses them.
-
-Lane I exports `analyzeFunding({ staging })` and calls `stageCohort()` through its signature from Step 0; lane K supplies the body.
-
-### Step 3 — Integration (one builder)
-
-`definitions/index.ts` with `buildTools()`, `src/index.ts`, `src/services/start-services.ts`, `src/mcp-server/instructions.ts`, `Dockerfile`, `.mcpbignore`, `.env.example`, `server.json`, `manifest.json`, and the plugin manifests. Then one full build of all datasets on Bun and on Node, the acceptance checks, a killed parent during a load, a replacement during queries, the health check during a long query and during a build, two stdio servers on one directory, staging at its limits, and a mirror-backed tool run from an extracted `.mcpb`. **Read:** §1, §5.6, §7, §11, §14 to §16, §18.
-
-### Step 4 — Skill (one builder, after live testing)
-
-`skills/eu-research-funding-guide/SKILL.md` and the `skills` option in `src/index.ts`. **Read:** §4, §6, §8.3, §16, §17, §19, and `framework-skills/add-skill/SKILL.md`.

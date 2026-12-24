@@ -35,7 +35,7 @@
   "interface": {
     "displayName": "eu-research-funding-mcp-server",
     "shortDescription": "Find EU funding calls and research projects, total grants by recipient, and trace project outputs via MCP. STDIO or Streamable HTTP.",
-    "longDescription": "Read-only access to EU research funding with no API key. Find open and upcoming calls from the EU Funding & Tenders Portal with their deadlines, budgets, and conditions. Search projects funded from FP1 to Horizon Europe, their partners, and what each participant received, from CORDIS. Total EU contributions by country, programme, topic, or field on a stated basis, and list the publications, datasets, and software linked to a project in the OpenAIRE Graph.",
+    "longDescription": "Read-only access to EU research funding with no API key. Find open and upcoming calls from the EU Funding & Tenders Portal with their deadlines, budgets, and conditions. Search projects funded from FP1 to Horizon Europe, their partners, and the EU money committed to each participant, from CORDIS. Total EU contributions by country, programme, topic, or field on a stated basis, and list the publications, datasets, and software linked to a project in the OpenAIRE Graph.",
     "developerName": "cyanheads",
     "category": "research",
     "capabilities": [
