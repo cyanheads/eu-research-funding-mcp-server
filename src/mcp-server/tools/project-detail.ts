@@ -103,6 +103,10 @@ const DeliverablesSchema = z.object({
     .array(
       z
         .object({
+          title: z
+            .string()
+            .nullable()
+            .describe('Title. Null for all when CORDIS could not be read for them.'),
           type: z.string().nullable().describe('Type of deliverable.'),
           description: z.string().describe("The project's own description."),
           url: z.string().describe('The file.'),
@@ -419,8 +423,8 @@ function formatDeliverables(deliverables: ProjectDetail['deliverables']): string
     `### Deliverables (${formatCount(items.length)}), status ${status}`,
     items
       .map(
-        ({ description, type, url }) =>
-          `- ${type === null ? 'No type' : escapeMarkdownInline(type)}: ${escapeMarkdownInline(description)} ${markdownLink('File', url)}`,
+        ({ description, title, type, url }) =>
+          `- ${title === null ? 'No title' : escapeMarkdownInline(title)} (${type === null ? 'no type' : escapeMarkdownInline(type)}): ${escapeMarkdownInline(description)} ${markdownLink('File', url)}`,
       )
       .join('\n'),
   ];

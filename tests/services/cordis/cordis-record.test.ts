@@ -466,16 +466,14 @@ describe('the documents of a live record', () => {
     mapped(projectRecord({ relations: { associations: [HORIZON_PART, ...results] } }));
 
   it.each([
-    ['A plan', 'Tests in year two.', 'A plan: Tests in year two.'],
-    ['Field test plan', 'FIELD TEST PLAN', 'FIELD TEST PLAN'],
-    ['Field test plan', 'Field-test plan, for year two', 'Field-test plan, for year two'],
-    ['Plan', 'Planned activities of year two', 'Plan: Planned activities of year two'],
-    ['A plan', null, 'A plan'],
-    [null, 'Tests in year two.', 'Tests in year two.'],
-    ['-', '', 'No description published'],
-  ])('describes the deliverable titled %j with the text %j as %j', (title, description, text) => {
-    const { deliverables } = withResults(result('deliverable', { title, description }));
-    expect(deliverables.map((it) => it.description)).toEqual([text]);
+    ['A plan', 'Tests in year two.', 'A plan', 'Tests in year two.'],
+    ['D1.1 - A plan', 'A plan', 'D1.1 - A plan', 'A plan'],
+    ['A plan', null, 'A plan', 'No description published'],
+    [null, 'Tests in year two.', null, 'Tests in year two.'],
+    ['-', '', null, 'No description published'],
+  ])('has the deliverable %j with the text %j as %j and %j', (title, text, shown, description) => {
+    const { deliverables } = withResults(result('deliverable', { title, description: text }));
+    expect(deliverables).toMatchObject([{ title: shown, description }]);
   });
 
   it('gives the type and file of a deliverable, or the page that lists them', () => {
@@ -491,11 +489,13 @@ describe('the documents of a live record', () => {
     );
     expect(deliverables).toEqual([
       {
+        title: 'A plan for the invented field tests.',
         description: 'A plan for the invented field tests.',
         type: 'Documents, reports',
         url: 'https://ec.europa.eu/research/participants/documents/downloadPublic?documentIds=1',
       },
       {
+        title: 'A plan for the invented field tests.',
         description: 'A plan for the invented field tests.',
         type: null,
         url: 'https://cordis.europa.eu/project/id/101000001/results',

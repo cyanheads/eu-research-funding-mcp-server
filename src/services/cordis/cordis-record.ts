@@ -11,7 +11,7 @@ import { z } from '@cyanheads/mcp-ts-core';
 import { cordisProjectUrl, DOCUMENT_PROGRAMMES, shareOf } from '@/services/mirror/programmes.js';
 import { PROGRAMME_CODES, type ProgrammeCode } from '@/services/mirror/types.js';
 import { isCalendarDate } from '@/services/text/dates.js';
-import { nameKey, organizationKey, parseEuroCents } from '@/services/text/normalize.js';
+import { organizationKey, parseEuroCents } from '@/services/text/normalize.js';
 import {
   isNameOfNobody,
   NO_DESCRIPTION,
@@ -234,20 +234,14 @@ function deliverablesOf(results: Association[], projectId: string): Deliverable[
   return results
     .filter((result) => isInCollection(result, 'deliverable'))
     .sort((a, b) => Number(a.rcn) - Number(b.rcn))
-    .map(({ description, relations, title }) => {
-      const heading = published(title);
-      const text = published(description);
-      // The two often differ in punctuation alone, or the description opens with the title.
-      const isRepeated =
-        !heading || !text || `${nameKey(text)} `.startsWith(`${nameKey(heading)} `);
-      return {
-        description: isRepeated ? (text ?? heading ?? NO_DESCRIPTION) : `${heading}: ${text}`,
-        type: published(categoriesOf(relations?.categories, 'deliverableType')[0]?.title),
-        url:
-          published(relations?.associations?.find(({ physUrl }) => physUrl)?.physUrl) ??
-          `${cordisProjectUrl(projectId)}/results`,
-      };
-    });
+    .map(({ description, relations, title }) => ({
+      title: published(title),
+      description: published(description) ?? NO_DESCRIPTION,
+      type: published(categoriesOf(relations?.categories, 'deliverableType')[0]?.title),
+      url:
+        published(relations?.associations?.find(({ physUrl }) => physUrl)?.physUrl) ??
+        `${cordisProjectUrl(projectId)}/results`,
+    }));
 }
 
 /**

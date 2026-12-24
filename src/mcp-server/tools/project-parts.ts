@@ -25,6 +25,9 @@ const COPY_LIMIT_MS = 10_000;
 /** Longest a live source may take. */
 const LIVE_LIMIT_MS = 25_000;
 
+/** Longest to wait for the titles of deliverables that the local copy has without them. */
+const TITLES_LIMIT_MS = 10_000;
+
 /** Outputs listed for a project, most cited first. */
 const MOST_CITED = 5;
 
@@ -102,9 +105,13 @@ function statusOfItems(items: readonly unknown[]): PartStatus {
   return items.length > 0 ? 'ok' : 'none_published';
 }
 
-/** The live record of a project from the local copy, for documents that the copy does not have yet. */
-async function readRecord({ project }: FoundProject, call: CallScope): Promise<LiveProject | null> {
-  return await readOptional('the live record of a project', LIVE_LIMIT_MS, call, (signal) =>
+/** The live record of a project from the local copy, or null when CORDIS does not give it in time. */
+async function readRecord(
+  { project }: FoundProject,
+  limitMs: number,
+  call: CallScope,
+): Promise<LiveProject | null> {
+  return await readOptional('the live record of a project', limitMs, call, (signal) =>
     getServices().cordis.getProject(project.id, { ...call, signal }),
   );
 }
@@ -138,7 +145,10 @@ async function readDocuments(
   if (kinds.includes('deliverable')) {
     const dataset = documentsDataset('deliverable', programme);
     const missing = dataset && held.statusOf(dataset);
-    if (missing) record ??= await readRecord(found, call);
+    if (missing) record ??= await readRecord(found, LIVE_LIMIT_MS, call);
+    if (held.content.deliverables.length > 0) {
+      record ??= await readRecord(found, TITLES_LIMIT_MS, call);
+    }
     if (!dataset) {
       parts.deliverables = { status: 'not_covered', items: [], isLive: false };
     } else if (record) {

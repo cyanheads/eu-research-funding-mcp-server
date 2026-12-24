@@ -37,7 +37,7 @@ export function readDocuments(
 function readDeliverables(db: SqliteHandle, projectId: string): Deliverable[] {
   return db
     .prepare<Deliverable>(
-      `SELECT title AS description, type, url FROM doc
+      `SELECT NULL AS title, title AS description, type, url FROM doc
        WHERE project_id = ? AND kind = 'deliverable' ORDER BY pk`,
     )
     .all(projectId);

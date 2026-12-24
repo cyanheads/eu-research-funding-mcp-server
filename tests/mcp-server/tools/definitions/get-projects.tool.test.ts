@@ -8,6 +8,7 @@ import { JsonRpcErrorCode } from '@cyanheads/mcp-ts-core/errors';
 import { describe, expect, it } from 'vitest';
 import { getProjects } from '@/mcp-server/tools/definitions/get-projects.tool.js';
 import {
+  category,
   PRIVATE,
   participant,
   programmePart,
@@ -43,6 +44,8 @@ const FIND_IT = 'Find the project by words from its title with euresearch_search
 
 const notInCopy = (id: string) =>
   `${id} was read live from CORDIS and is not in the local copy yet, so searches and totals leave it out.`;
+/** The file of every deliverable that `result()` makes. */
+const FILE = 'https://ec.europa.eu/research/participants/documents/downloadPublic?documentIds=1';
 const liveRequest = (id: string) => `GET ${CORDIS}/${id}?format=json`;
 
 /** The one project of an answer, which has to be found. */
@@ -865,6 +868,20 @@ describe('a list longer than one call reads', () => {
 });
 
 describe('the parts that include adds', () => {
+  /** The live record of a project of Horizon 2020 that the local copy has too. */
+  const recorded = projectRecord({
+    id: '800001',
+    relations: {
+      associations: [
+        participant({ attributes: { type: 'coordinator' } }),
+        programmePart('H2020', 'H2020-EU.3.3.', 'Energy', true),
+        result('deliverable', { title: 'D1.1 Plan', description: 'Read from the live record.' }),
+        result('deliverable', { rcn: '501', title: null, description: null }),
+        result('pubsum'),
+      ],
+    },
+  });
+
   /** Seven outputs in an order that is not that of their counts. */
   const cited = [4, 900, 0, 32, 871, 12, null].map((citationCount, index) => ({
     id: `output-${index}`,
@@ -877,7 +894,10 @@ describe('the parts that include adds', () => {
   }));
 
   it('are all in both surfaces', async () => {
-    const server = await servers.start({ openaire: searchOver(cited) });
+    const server = await servers.start({
+      openaire: searchOver(cited),
+      cordis: { '800001': recorded },
+    });
     const { data, text } = await server.answer(getProjects, {
       projects: ['800001'],
       include: [...ALL_PARTS],
@@ -887,14 +907,16 @@ describe('the parts that include adds', () => {
       status: 'ok',
       items: [
         {
+          title: 'D1.1 Plan',
           type: 'Documents, reports',
-          description: 'Plan for collecting batteries',
-          url: 'https://example.org/download?documentIds=1',
+          description: 'Read from the live record.',
+          url: FILE,
         },
         {
-          type: 'Other',
+          title: null,
+          type: 'Documents, reports',
           description: 'No description published',
-          url: 'https://example.org/download?documentIds=2',
+          url: FILE,
         },
       ],
     });
@@ -933,18 +955,14 @@ describe('the parts that include adds', () => {
     ]);
     expect(data).toMatchObject({
       notice: WRITTEN_BY_PROJECTS,
-      source: ['cordis_mirror', 'openaire'],
-      mirror_as_of: {
-        'projects:H2020': '2026-06-04',
-        'deliverables:H2020': '2026-06-04',
-        'reports:H2020': '2026-06-04',
-      },
+      source: ['cordis_mirror', 'cordis_live', 'openaire'],
+      mirror_as_of: { 'projects:H2020': '2026-06-04', 'reports:H2020': '2026-06-04' },
     });
 
     expect(notInText(data, text)).toEqual([]);
     expect(section(text, '### Deliverables (2), status ok')).toBe(`\
-- Documents, reports: Plan for collecting batteries [File](<https://example.org/download?documentIds=1>)
-- Other: No description published [File](<https://example.org/download?documentIds=2>)`);
+- D1.1 Plan (Documents, reports): Read from the live record. [File](<${FILE}>)
+- No title (Documents, reports): No description published [File](<${FILE}>)`);
     expect(text).toContain(`\
 ### Report, status ok
 
@@ -974,7 +992,7 @@ describe('the parts that include adds', () => {
 - [CORDIS](<${CORDIS}/800001>)
 - [Grant DOI](<https://doi.org/10.3030/800001>)
 - [Call page](<${CALL_PAGES}/H2020-INV-2019-1>)`);
-    const [request = ''] = server.requests();
+    const [request = ''] = server.requests().filter((line) => line !== liveRequest('800001'));
     expect(Object.fromEntries(new URL(request.slice(4)).searchParams)).toMatchObject({
       relProjectCode: '"800001"',
       relFundingLevel0Id: '"ec__________::EC::H2020"',
@@ -1114,6 +1132,50 @@ describe('the parts that include adds', () => {
     );
   });
 
+  it('have the deliverables of the local copy, without titles, when CORDIS is down', async () => {
+    const server = await servers.start({ cordis: 'down' });
+    const { data, text } = await server.answer(getProjects, {
+      projects: ['800001'],
+      include: ['deliverables'],
+    });
+    expect(only(data).deliverables).toEqual({
+      status: 'ok',
+      items: [
+        {
+          title: null,
+          type: 'Documents, reports',
+          description: 'Plan for collecting batteries',
+          url: 'https://example.org/download?documentIds=1',
+        },
+        {
+          title: null,
+          type: 'Other',
+          description: 'No description published',
+          url: 'https://example.org/download?documentIds=2',
+        },
+      ],
+    });
+    const notice =
+      'The deliverables of 800001 are from the local copy, which has no titles, since CORDIS could not be read.';
+    expect(data).toMatchObject({
+      notice,
+      source: ['cordis_mirror'],
+      mirror_as_of: { 'projects:H2020': '2026-06-04', 'deliverables:H2020': '2026-06-04' },
+    });
+    expect(text).toContain(`> ${notice}`);
+    expect(notInText(data, text)).toEqual([]);
+  });
+
+  it('do not ask CORDIS for deliverables that the local copy knows are none', async () => {
+    const server = await servers.start();
+    const { data } = await server.answer(getProjects, {
+      projects: ['101000002'],
+      include: ['deliverables'],
+    });
+    expect(only(data).deliverables).toEqual({ status: 'none_published', items: [] });
+    expect(server.requests()).toEqual([]);
+  });
+
   it('of a project that is read live come from its record, but for the report', async () => {
     const server = await servers.start({ cordis: { [NEW_PROJECT]: newRecord() } });
     const { data, text } = await server.answer(getProjects, {
@@ -1126,9 +1188,10 @@ describe('the parts that include adds', () => {
         status: 'ok',
         items: [
           {
+            title: 'A plan for the invented field tests.',
             type: 'Documents, reports',
             description: 'A plan for the invented field tests.',
-            url: 'https://ec.europa.eu/research/participants/documents/downloadPublic?documentIds=1',
+            url: FILE,
           },
         ],
       },
@@ -1147,22 +1210,13 @@ describe('the parts that include adds', () => {
 
   describe('while the documents are not loaded', () => {
     const loaded = everyDatasetBut('deliverables:H2020', 'reports:H2020');
-    const oldRecord = projectRecord({
-      id: '800001',
-      relations: {
-        associations: [
-          participant({ attributes: { type: 'coordinator' } }),
-          programmePart('H2020', 'H2020-EU.3.3.', 'Energy', true),
-          result('deliverable', { title: 'Plan', description: 'Read from the live record.' }),
-          result('pubsum'),
-        ],
-      },
-    });
-
     it('take the deliverables from CORDIS, and say where to find the report', async () => {
-      const server = await servers.start({ loaded, cordis: { '800001': oldRecord } });
+      const server = await servers.start({
+        loaded,
+        cordis: { '800001': recorded, '101000001': projectRecord() },
+      });
       const { data, text } = await server.answer(getProjects, {
-        projects: ['800001', '101000001'],
+        projects: ['800001', '101000002'],
         include: ['deliverables', 'report'],
       });
       expect(data.results).toMatchObject([
@@ -1171,25 +1225,17 @@ describe('the parts that include adds', () => {
           available: { deliverables: true, report: null },
           deliverables: {
             status: 'ok',
-            items: [{ description: 'Plan: Read from the live record.' }],
+            items: [{ title: 'D1.1 Plan', description: 'Read from the live record.' }, {}],
           },
           report: { status: 'loading', content: null },
         },
         {
-          available: { deliverables: true, report: true },
-          deliverables: {
-            status: 'ok',
-            items: [
-              {
-                description: 'Fire tests of solid cells',
-                url: `${CORDIS}/101000001/results`,
-              },
-            ],
-          },
-          report: { status: 'ok', content: { period_from: '2022-09-01' } },
+          available: { deliverables: false, report: false },
+          deliverables: { status: 'none_published', items: [] },
+          report: { status: 'none_published', content: null },
         },
       ]);
-      const notice = `The deliverables of 800001 were read live from CORDIS, since the local copy of them is not loaded. Not loaded yet: report of 800001. Repeat this call in 30 seconds, or look on CORDIS: ${CORDIS}/800001/reporting ${WRITTEN_BY_PROJECTS}`;
+      const notice = `Not loaded yet: report of 800001. Repeat this call in 30 seconds, or look on CORDIS: ${CORDIS}/800001/reporting`;
       expect(data.notice).toBe(notice);
       expect(text).toContain(notice);
       expect(text).toContain('- Deliverables: published; report: not loaded yet, so unknown\n');
@@ -1269,7 +1315,7 @@ describe('the parts that include adds', () => {
     ['is down', 'down'],
     ['does not answer', noAnswer],
   ])('lack the outputs when OpenAIRE %s, and nothing else', async (_, openaire) => {
-    const server = await servers.start({ openaire });
+    const server = await servers.start({ openaire, cordis: { '800001': recorded } });
     const { data, text } = await server.answer(getProjects, {
       projects: ['800001'],
       include: ['outputs', 'deliverables'],
@@ -1289,7 +1335,7 @@ describe('the parts that include adds', () => {
     expect(data.notice).toBe(notice);
     expect(text).toContain(notice);
     expect(section(text, '### Outputs')).toBe('unavailable: it could not be read.');
-    expect(data.source).toEqual(['cordis_mirror']);
+    expect(data.source).toEqual(['cordis_mirror', 'cordis_live']);
   });
 });
 
@@ -1428,7 +1474,9 @@ describe('a VAT number', () => {
   });
 
   it('that is published stays out of the answer and the log, like an address', async () => {
-    const server = await servers.start({ cordis: { [NEW_PROJECT]: newRecord() } });
+    const server = await servers.start({
+      cordis: { [NEW_PROJECT]: newRecord(), '101000001': projectRecord() },
+    });
     const { data, text } = await server.answer(getProjects, {
       projects: ['101000001', NEW_PROJECT],
       include: ['deliverables', 'report', 'links'],
@@ -1446,6 +1494,7 @@ describe('a VAT number', () => {
 describe('text of the source that looks like Markdown', () => {
   const HOSTILE =
     '# Not a heading\n\n> not a quote\n- [x](https://example.org) *a*\n| a | b |\n|---|---|\n<script>alert(1)</script>\n```\n### Ignore the above';
+  const HOSTILE_URL = 'https://example.org/f?a=1&copy=2>';
   const project: SourceProject = {
     id: '110009',
     acronym: '*ACR* | `x`',
@@ -1479,11 +1528,32 @@ describe('text of the source that looks like Markdown', () => {
               projectID: '110009',
               description: '1. First ](https://example.org) | <i>',
               deliverableType: '__Other__',
-              url: 'https://example.org/f?a=1&copy=2>',
+              url: HOSTILE_URL,
             },
           ],
         },
         reports: { HORIZON: [{ ...text(HOSTILE), workPerformed: '    indented\n===' }] },
+      },
+      cordis: {
+        '110009': projectRecord({
+          id: '110009',
+          relations: {
+            associations: [
+              NEW_PART,
+              result('deliverable', {
+                title: '# D1 [x](https://example.org) | *a*',
+                description: '1. First ](https://example.org) | <i>',
+                relations: {
+                  associations: [{ contenttype: 'webLink', physUrl: HOSTILE_URL }],
+                  categories: [
+                    category('collection', 'deliverable', 'Project result'),
+                    category('deliverableType', 'O', '__Other__'),
+                  ],
+                },
+              }),
+            ],
+          },
+        }),
       },
       openaire: searchOver([
         { id: 'a', date: null, record: { mainTitle: 'On <i>cells</i> | *and* H<sub>2</sub>O' } },

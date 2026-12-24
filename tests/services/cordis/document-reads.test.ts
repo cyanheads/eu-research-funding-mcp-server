@@ -44,11 +44,13 @@ describe('the documents of a project', () => {
         project_id: '800001',
         deliverables: [
           {
+            title: null,
             description: 'Plan for collecting batteries',
             type: 'Documents, reports',
             url: 'https://example.org/download?documentIds=1',
           },
           {
+            title: null,
             description: 'No description published',
             type: 'Other',
             url: 'https://example.org/download?documentIds=2',
@@ -75,6 +77,7 @@ describe('the documents of a project', () => {
         project_id: '101000001',
         deliverables: [
           {
+            title: null,
             description: 'Fire tests of solid cells',
             type: 'Documents, reports',
             url: 'https://cordis.europa.eu/project/id/101000001/results',

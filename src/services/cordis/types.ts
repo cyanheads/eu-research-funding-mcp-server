@@ -172,8 +172,10 @@ export interface ProjectIdentity {
 }
 
 export interface Deliverable {
-  /** What the project wrote about it. The bulk file has no separate title. */
+  /** What the project wrote about it. */
   description: string;
+  /** Null when none is published, and for one from the bulk file, which has no titles. */
+  title: string | null;
   type: string | null;
   url: string;
 }

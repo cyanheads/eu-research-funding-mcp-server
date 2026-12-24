@@ -16,7 +16,12 @@ export const PRIVATE = {
   vatNumber: 'BE0999999999',
 } as const;
 
-function category(classification: string, code: string, title: string, attributes: Json = {}) {
+export function category(
+  classification: string,
+  code: string,
+  title: string,
+  attributes: Json = {},
+): Json {
   return {
     attributes: { classification, type: 'belongsTo', ...attributes },
     code,

@@ -186,9 +186,9 @@ function noticeOf(
       ),
       sayOf(
         entries,
-        ({ deliverables }, { live }) => !live && deliverables?.isLive === true,
+        ({ deliverables }) => deliverables?.status === 'ok' && !deliverables.isLive,
         (numbers) =>
-          `The deliverables of ${numbers} were read live from CORDIS, since the local copy of them is not loaded.`,
+          `The deliverables of ${numbers} are from the local copy, which has no titles, since CORDIS could not be read.`,
       ),
       documentsNotice(
         entries,
@@ -288,7 +288,7 @@ export const getProjects = tool('euresearch_get_projects', {
       .array(z.enum(PROJECT_PARTS))
       .default([])
       .describe(
-        'Parts to add. deliverables: descriptions and files (H2020, HORIZON). report: the latest report in full, which for some projects is over 200,000 characters (FP6 to HORIZON). outputs: counts, citations, and the 5 most cited (FP7 to HORIZON). links: CORDIS, grant DOI, and call page.',
+        'Parts to add. deliverables: titles, descriptions, and files (H2020, HORIZON). report: the latest report in full, which for some projects is over 200,000 characters (FP6 to HORIZON). outputs: counts, citations, and the 5 most cited (FP7 to HORIZON). links: CORDIS, grant DOI, and call page.',
       ),
     participants: z
       .enum(PARTICIPANT_CHOICES)
