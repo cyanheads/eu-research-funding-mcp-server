@@ -203,6 +203,9 @@ describe('grantNumberForms', () => {
     '101000001; DROP TABLE project',
     'https://example.org/project/id/101000001',
     'https://cordis.europa.eu/project/id/100%',
+    'https://cordis.europa.eu/project/id/%2e%2e',
+    'https://cordis.europa.eu/project/id/.',
+    '10.3030/-*-',
     '10.5555/101000001x y',
   ])('gives none for %j', (value) => {
     expect(grantNumberForms(value)).toEqual([]);

@@ -170,7 +170,7 @@ export function vatKey(vat: string): string {
 
 const GRANT_DOI = /^(?:(?:https?:\/\/)?(?:dx\.)?doi\.org\/|doi:\s*)?10\.3030\/([^?#]+)/i;
 const PROJECT_URL = /^(?:https?:\/\/)?cordis\.europa\.eu\/project\/id\/([^/?#]+)/i;
-const GRANT_NUMBER = /^[A-Za-z0-9._\-*+/]{1,26}$/;
+const GRANT_NUMBER = /^(?=.*[A-Za-z0-9])[A-Za-z0-9._\-*+/]{1,26}$/;
 
 /** A part of a URL with its `%` escapes read, or as it stands when they cannot be. */
 export function decodePercent(text: string): string {
@@ -190,8 +190,9 @@ export function decodePercent(text: string): string {
  *
  * Accepts a bare number, a grant DOI (`10.3030/...`, also as a URL), and a CORDIS project URL, with
  * quotes around it and with any kind of dash. Empty when the value does not look like a grant
- * number: over 26 characters, a character other than letters, digits, and `. _ - * + /`, or a bare
- * value without a digit. Four projects have such a number, but it is far more often an acronym.
+ * number: over 26 characters, a character other than letters, digits, and `. _ - * + /`, no letter
+ * or digit at all, or a bare value without a digit. Four projects have a number without one, but it
+ * is far more often an acronym.
  */
 export function grantNumberForms(value: string): string[] {
   const text = plainCode(value);
@@ -209,14 +210,14 @@ export function grantNumberForms(value: string): string[] {
 
 /**
  * Amount in euros as integer cents. Takes a comma or a point as the decimal mark and rounds half a
- * cent up. Null for blank text. Throws `ValidationError` for anything else that is not a plain
- * decimal number, such as a sign or a thousands separator.
+ * cent up. Null for blank text. Throws `ValidationError`, without the text, for anything else that is
+ * not a plain decimal number, such as a sign or a thousands separator.
  */
 export function parseEuroCents(value: string): number | null {
   const text = value.trim();
   if (text === '') return null;
   const match = /^(\d+)(?:[.,](\d+))?$/.exec(text);
-  if (!match) throw validationError(`"${text}" is not an amount in euros.`);
+  if (!match) throw validationError('A value is not an amount in euros.');
   const [, whole = '', fraction = ''] = match;
   const cents = Number(whole + fraction.slice(0, 2).padEnd(2, '0'));
   const roundUp = (fraction[2] ?? '0') >= '5';
