@@ -65,7 +65,7 @@ interface Search {
   request: LiveRequest;
 }
 
-export interface OpenAireClientOptions {
+interface OpenAireClientOptions {
   /** Null to send requests without credentials. */
   readonly auth: OpenAireAuth | null;
 }

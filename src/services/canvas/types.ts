@@ -63,7 +63,7 @@ export interface StagedParticipationRow {
 }
 
 /** A column with what it means, for the description of a staged table. */
-export interface StagedColumn extends ColumnSchema {
+interface StagedColumn extends ColumnSchema {
   meaning: string;
 }
 
@@ -78,7 +78,7 @@ function columns<Row>(definition: ColumnsOf<Row>): readonly StagedColumn[] {
 }
 
 /** Columns of `projects`: one row per project counted. */
-export const STAGED_PROJECT_COLUMNS = columns<StagedProjectRow>({
+const STAGED_PROJECT_COLUMNS = columns<StagedProjectRow>({
   project_id: { type: 'VARCHAR', nullable: false, meaning: 'Grant number' },
   acronym: { type: 'VARCHAR', meaning: 'Acronym' },
   title: { type: 'VARCHAR', nullable: false, meaning: 'Title' },
@@ -114,7 +114,7 @@ export const STAGED_PROJECT_COLUMNS = columns<StagedProjectRow>({
 });
 
 /** Columns of `participations`: one row per participation counted. */
-export const STAGED_PARTICIPATION_COLUMNS = columns<StagedParticipationRow>({
+const STAGED_PARTICIPATION_COLUMNS = columns<StagedParticipationRow>({
   project_id: { type: 'VARCHAR', nullable: false, meaning: 'Grant number, to join to projects' },
   pic: { type: 'VARCHAR', meaning: 'Organization identifier; mostly null before FP7' },
   organization: {

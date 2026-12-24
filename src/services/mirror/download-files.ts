@@ -7,6 +7,7 @@
 import { readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { z } from '@cyanheads/mcp-ts-core';
+import { errorCode } from './build-failure.js';
 import type { Dataset } from './programmes.js';
 import type { SourceVersion } from './types.js';
 
@@ -44,11 +45,11 @@ export interface DownloadFiles {
 }
 
 /** Null when the file does not exist. */
-async function unlessMissing<T>(read: Promise<T>): Promise<T | null> {
+export async function unlessMissing<T>(read: Promise<T>): Promise<T | null> {
   try {
     return await read;
   } catch (error) {
-    if (error instanceof Error && 'code' in error && error.code === 'ENOENT') return null;
+    if (errorCode(error) === 'ENOENT') return null;
     throw error;
   }
 }
@@ -63,7 +64,7 @@ function parseNote(text: string): FileNote | null {
 }
 
 /** The files of a dataset with a single source file. */
-export function downloadFiles(directory: string, url: string): DownloadFiles {
+function downloadFiles(directory: string, url: string): DownloadFiles {
   const finishedPath = path.join(directory, path.posix.basename(new URL(url).pathname));
   const partialPath = `${finishedPath}.part`;
   const notePath = `${finishedPath}.note`;

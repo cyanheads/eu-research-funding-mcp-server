@@ -27,7 +27,7 @@ import type {
 // --- Input ---
 
 /** Largest set of projects one filter can name. */
-export const MAX_NAMED_PROJECTS = 500;
+const MAX_NAMED_PROJECTS = 500;
 
 /**
  * Makes blank text count as an input that was left out, which is how some clients send an unset

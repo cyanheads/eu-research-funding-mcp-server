@@ -11,7 +11,7 @@ import { getCanvas, leaveHintToTool } from '@/services/canvas/canvas-accessor.js
 import { CONTEXT_FIELDS, CONTEXT_TRAILER } from '../answer-context.js';
 import { applyCountLimit } from '../count-limit.js';
 import { markdownTable } from '../markdown-table.js';
-import { formatCount } from '../money.js';
+import { countOf, formatCount } from '../money.js';
 import { joinNotices } from '../notices.js';
 
 const MAX_ROWS = 1_000;
@@ -184,7 +184,7 @@ export const dataframeQuery = tool('euresearch_dataframe_query', {
     {
       reason: 'limit_above_cap',
       code: JsonRpcErrorCode.ValidationError,
-      when: 'Clamping is off and a count is above the cap.',
+      when: 'A count is above its cap, on a server set to refuse it rather than lower it.',
       retryable: false,
       thrownBy: 'service',
       recovery: 'Lower the value to the cap named in this message.',
@@ -243,7 +243,7 @@ export const dataframeQuery = tool('euresearch_dataframe_query', {
     {
       type: 'text',
       text: [
-        `**${formatCount(row_count)} ${row_count === 1 ? 'row' : 'rows'}.** Truncated: ${truncated ? 'yes' : 'no'}.`,
+        `**${countOf(row_count, 'row', 'rows')}.** Truncated: ${truncated ? 'yes' : 'no'}.`,
         rows.length === 0
           ? `Columns: ${columns.map(formatValue).join(', ')}`
           : markdownTable(

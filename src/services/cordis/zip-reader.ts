@@ -9,7 +9,7 @@ import { notFound } from '@cyanheads/mcp-ts-core/errors';
 import { corruptDownload, unexpectedFormat } from './load-errors.js';
 
 /** Largest archive this reader accepts. Sizes are decompressed bytes. */
-export const ZIP_LIMITS = {
+const ZIP_LIMITS = {
   archiveBytes: 2 * 1024 ** 3,
   entries: 65_535,
   entryBytes: 1024 ** 3,

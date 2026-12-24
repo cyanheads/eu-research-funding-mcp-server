@@ -4,9 +4,7 @@
  */
 
 import type { Column } from './markdown-table.js';
-import { type Funding, formatCount, formatEuros } from './money.js';
-
-const inEuros = (euros: number | null) => (euros === null ? null : formatEuros(euros));
+import { type Funding, formatCount, formatEurosCell } from './money.js';
 
 /**
  * Every field of the {@link Funding} of each row. The parts of a mixed sum and the CORDIS columns
@@ -19,7 +17,7 @@ export function fundingColumns<Row>(
   const amount = (header: string, read: (funding: Funding) => number | null): Column<Row> => ({
     header,
     align: 'right',
-    cell: (row) => inEuros(read(fundingOf(row))),
+    cell: (row) => formatEurosCell(read(fundingOf(row))),
   });
   const hasParts = rows.some((row) => {
     const { gross_part_eur, net_part_eur } = fundingOf(row);
@@ -29,7 +27,7 @@ export function fundingColumns<Row>(
   const part = (header: string, read: (funding: Funding) => number | null): Column<Row> => ({
     header,
     align: 'right',
-    cell: (row) => inEuros(read(fundingOf(row))) ?? '',
+    cell: (row) => formatEurosCell(read(fundingOf(row))) ?? '',
   });
   const isShare = rows.some((row) => fundingOf(row).published_columns !== null);
   return [

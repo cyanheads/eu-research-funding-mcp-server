@@ -46,6 +46,15 @@ export const POLICY_PRIORITIES = [
 ] as const;
 export type PolicyPriority = (typeof POLICY_PRIORITIES)[number];
 
+/** CORDIS's name for each: the category code in a live record, and the column of the bulk table. */
+export const CORDIS_PRIORITY_NAMES = {
+  ai: 'ai',
+  biodiversity: 'biodiversity',
+  clean_air: 'cleanAir',
+  climate: 'climate',
+  digital_agenda: 'digitalAgenda',
+} as const satisfies Record<PolicyPriority, string>;
+
 /** A code with its published title. The title is null where the programme publishes none. */
 export interface CodeTitle {
   code: string;
@@ -56,6 +65,14 @@ export interface ProjectDates {
   end_date: string | null;
   start_date: string | null;
   termination_date: string | null;
+}
+
+/** Whether a project was terminated on or before the day it was to start. */
+export function neverStarted({
+  start_date,
+  termination_date,
+}: Pick<ProjectDates, 'start_date' | 'termination_date'>): boolean {
+  return Boolean(start_date && termination_date && termination_date <= start_date);
 }
 
 /**

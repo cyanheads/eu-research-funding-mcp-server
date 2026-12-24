@@ -6,6 +6,7 @@
 
 import { z } from '@cyanheads/mcp-ts-core';
 import { type FundingSums, MONEY_BASES, type MoneyBasis } from '@/services/mirror/types.js';
+import { centsToEuros } from '@/services/text/amounts.js';
 
 /** Basis of an amount, as tools return it beside every amount of a participant. */
 export const MoneyBasisSchema = z
@@ -51,11 +52,6 @@ export const FundingSchema = z.object({
 });
 
 export type Funding = z.infer<typeof FundingSchema>;
-
-/** Integer cents as euros. Null stays null. */
-export function centsToEuros(cents: number | null): number | null {
-  return cents === null ? null : cents / 100;
-}
 
 /** The basis and the parts, read off the rows that contributed an amount. */
 function basisOf(sums: FundingSums): { basis: MoneyBasis; cents: number | null } {
@@ -112,6 +108,11 @@ export function countOf(count: number, one: string, many: string): string {
 /** An amount for text, such as `€636,628.44`, or `missing` for null. */
 export function formatEuros(euros: number | null, missing = 'not published'): string {
   return euros === null ? missing : `€${EUROS.format(euros)}`;
+}
+
+/** {@link formatEuros} for a table cell, where null stays null. */
+export function formatEurosCell(euros: number | null): string | null {
+  return euros === null ? null : formatEuros(euros);
 }
 
 /** Every field of a {@link Funding} on one line of Markdown, for `format()`. */

@@ -4,7 +4,7 @@
  */
 
 import type { SqliteHandle } from '@cyanheads/mcp-ts-core/mirror';
-import { cordisProjectUrl, documentKey } from '@/services/mirror/programmes.js';
+import { cordisResultsUrl, documentKey } from '@/services/mirror/programmes.js';
 import type { LoadResult, ProgrammeCode } from '@/services/mirror/types.js';
 import { searchForm } from '@/services/text/normalize.js';
 import { deleteDocuments } from './delete-documents.js';
@@ -50,7 +50,7 @@ export function loadDeliverables(
         projectId,
         row.text('deliverableType'),
         description ?? NO_DESCRIPTION,
-        row.text('url') ?? `${cordisProjectUrl(projectId)}/results`,
+        row.text('url') ?? cordisResultsUrl(projectId),
       );
       if (description) insertSearchText.run(pk, searchForm(description));
     }

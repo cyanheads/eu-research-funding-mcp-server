@@ -1,12 +1,17 @@
 /**
- * @fileoverview Checks amounts of money that a caller typed.
+ * @fileoverview Amounts of money: cents as euros, and the check of a range that a caller typed.
  * @module services/text/amounts
  */
 
 import { validationError } from '@cyanheads/mcp-ts-core/errors';
 
+/** Integer cents as euros. Null stays null. */
+export function centsToEuros(cents: number | null): number | null {
+  return cents === null ? null : cents / 100;
+}
+
 /** One end of a range of amounts: its input name and what the caller sent. */
-export interface AmountInput {
+interface AmountInput {
   field: string;
   value: number | undefined;
 }

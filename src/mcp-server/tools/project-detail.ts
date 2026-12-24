@@ -9,18 +9,27 @@ import { escapeMarkdownInline, markdownLink } from '@cyanheads/mcp-ts-core/utils
 import type { CodeTitle, ProjectParticipant, ProjectReport } from '@/services/cordis/types.js';
 import { portalTopicUrl } from '@/services/mirror/programmes.js';
 import { PRODUCT_TYPES, type Product } from '@/services/openaire/types.js';
+import { centsToEuros } from '@/services/text/amounts.js';
 import { type Column, markdownTable } from './markdown-table.js';
-import { centsToEuros, countOf, formatCount, formatEuros } from './money.js';
+import { countOf, formatCount, formatEurosCell } from './money.js';
 import { toPlainLine } from './plain-text.js';
-import { formatTotalCitations, TOTAL_CITATIONS } from './product-output.js';
+import {
+  CountsByTypeSchema,
+  formatCountsByType,
+  formatTotalCitations,
+  TOTAL_CITATIONS,
+} from './product-output.js';
 import type { FoundProject } from './project-lookup.js';
 import {
+  ACTIVITY_TYPE_MEANINGS,
+  CodeTitleSchema,
   formatCodeTitle,
   formatFlag,
   formatProjectFacts,
   formatProjectHeading,
   formatText,
   ProjectFactsSchema,
+  ROLE_MEANINGS,
   toProjectFacts,
 } from './project-output.js';
 import {
@@ -33,14 +42,9 @@ import { quotePlainText } from './text-blocks.js';
 
 /** Which participants a project is returned with. */
 export const PARTICIPANT_CHOICES = ['all', 'coordinator'] as const;
-export type ParticipantChoice = (typeof PARTICIPANT_CHOICES)[number];
+type ParticipantChoice = (typeof PARTICIPANT_CHOICES)[number];
 
 // --- Schemas ---
-
-const CodeTitleFields = {
-  code: z.string().describe('Code as published.'),
-  title: z.string().nullable().describe('Published title.'),
-};
 
 const ParticipantSchema = z
   .object({
@@ -55,17 +59,8 @@ const ParticipantSchema = z
     country: z.string().nullable().describe('EU country code: EL is Greece, UK is Britain.'),
     city: z.string().nullable().describe('City.'),
     nuts: z.string().nullable().describe('NUTS code of the region.'),
-    role: z
-      .string()
-      .describe(
-        'coordinator, participant, thirdParty (linked to a participant), associatedPartner (takes part without EU money of its own), partner, or internationalPartner.',
-      ),
-    activity_type: z
-      .string()
-      .nullable()
-      .describe(
-        'HES: higher education. REC: research organization. PRC: private company. PUB: public body. OTH: other.',
-      ),
+    role: z.string().describe(ROLE_MEANINGS),
+    activity_type: z.string().nullable().describe(ACTIVITY_TYPE_MEANINGS),
     sme: z.boolean().nullable().describe('Whether it is a small or medium-sized enterprise.'),
     website: z.string().nullable().describe('Website.'),
     net_eu_contribution_eur: z
@@ -141,15 +136,7 @@ const ReportSchema = z.object({
 const OutputsSchema = z.object({
   status: PartStatusSchema,
   total: z.number().nullable().describe('Outputs that OpenAIRE links to the project.'),
-  counts_by_type: z
-    .object({
-      publication: z.number().describe('Publications.'),
-      dataset: z.number().describe('Datasets.'),
-      software: z.number().describe('Software.'),
-      other: z.number().describe('Other outputs.'),
-    })
-    .nullable()
-    .describe('The same outputs by type.'),
+  counts_by_type: CountsByTypeSchema.nullable().describe('The same outputs by type.'),
   total_citations: z.number().nullable().describe(TOTAL_CITATIONS),
   most_cited: z
     .array(
@@ -194,14 +181,14 @@ export const PROJECT_DETAIL_FIELDS = {
     .array(
       z
         .object({
-          ...CodeTitleFields,
+          ...CodeTitleSchema.shape,
           is_main: z.boolean().describe('Whether it is the part in programme_part.'),
         })
         .describe('A part of the programme.'),
     )
     .describe('Every part of the programme it is filed under.'),
   topics: z
-    .array(z.object(CodeTitleFields).describe('A call topic.'))
+    .array(z.object(CodeTitleSchema.shape).describe('A call topic.'))
     .describe('Every call topic it is filed under.'),
   policy_priorities: z
     .array(
@@ -236,7 +223,7 @@ export const PROJECT_DETAIL_FIELDS = {
 };
 
 const ProjectDetailSchema = z.object(PROJECT_DETAIL_FIELDS);
-export type ProjectDetail = z.infer<typeof ProjectDetailSchema>;
+type ProjectDetail = z.infer<typeof ProjectDetailSchema>;
 
 // --- Mapping ---
 
@@ -359,17 +346,17 @@ const PARTICIPANT_COLUMNS: readonly Column<Participant>[] = [
   {
     header: 'Net EU money',
     align: 'right',
-    cell: ({ net_eu_contribution_eur: euros }) => (euros === null ? null : formatEuros(euros)),
+    cell: ({ net_eu_contribution_eur }) => formatEurosCell(net_eu_contribution_eur),
   },
   {
     header: 'Gross EU money',
     align: 'right',
-    cell: ({ gross_eu_contribution_eur: euros }) => (euros === null ? null : formatEuros(euros)),
+    cell: ({ gross_eu_contribution_eur }) => formatEurosCell(gross_eu_contribution_eur),
   },
   {
     header: 'Total cost',
     align: 'right',
-    cell: ({ total_cost_eur: euros }) => (euros === null ? null : formatEuros(euros)),
+    cell: ({ total_cost_eur }) => formatEurosCell(total_cost_eur),
   },
   {
     header: 'Participation ended',
@@ -474,7 +461,7 @@ function formatOutputs(outputs: ProjectDetail['outputs']): string[] {
   }
   return [
     `### Outputs in OpenAIRE (${formatCount(total)}), status ${status}`,
-    `${countOf(counts.publication, 'publication', 'publications')}, ${countOf(counts.dataset, 'dataset', 'datasets')}, ${formatCount(counts.software)} software, ${formatCount(counts.other)} other. ${formatTotalCitations(total_citations)} ${most_cited.length > 0 ? 'Most cited:' : 'None of the most cited has a record that can be shown.'}`,
+    `${formatCountsByType(counts)}. ${formatTotalCitations(total_citations)} ${most_cited.length > 0 ? 'Most cited:' : 'None of the most cited has a record that can be shown.'}`,
     ...(most_cited.length > 0 ? [most_cited.map(formatCitedOutput).join('\n')] : []),
   ];
 }

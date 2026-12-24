@@ -16,7 +16,7 @@ import { PARTICIPANT_ORDER } from './project-records.js';
 import { readCallTopics } from './project-topics.js';
 import { loadScienceFields } from './science-fields.js';
 import { hasTable, readTable } from './source-table.js';
-import type { PolicyPriority } from './types.js';
+import { CORDIS_PRIORITY_NAMES, neverStarted } from './types.js';
 import { openZip, type ZipArchive } from './zip-reader.js';
 
 const PROJECT_TABLE = 'project.csv';
@@ -42,15 +42,6 @@ const PROJECT_COLUMNS = [
 ] as const;
 
 const PRIORITY_TABLE = 'policyPriorities.csv';
-
-/** Column of each policy priority. */
-const PRIORITY_COLUMNS = {
-  ai: 'ai',
-  biodiversity: 'biodiversity',
-  clean_air: 'cleanAir',
-  climate: 'climate',
-  digital_agenda: 'digitalAgenda',
-} as const satisfies Record<PolicyPriority, string>;
 
 /**
  * Loads the bundle `cordis-<programme>projects-csv.zip` in place of every row of the programme, and
@@ -179,7 +170,6 @@ function insertProjects(
     const signedDate = row.date('ecSignatureDate');
     const masterCall = row.text('masterCall');
     const subCall = row.text('subCall');
-    const neverStarted = startDate && terminationDate && terminationDate <= startDate;
 
     insertProject.run(
       pk,
@@ -201,7 +191,7 @@ function insertProjects(
       masterCall,
       subCall,
       ownParts.find((part) => part.isMain)?.code ?? null,
-      neverStarted ? 1 : 0,
+      neverStarted({ start_date: startDate, termination_date: terminationDate }) ? 1 : 0,
       row.text('grantDoi'),
       row.date('contentUpdateDate'),
       acronym && (acronymKey(acronym) || null),
@@ -252,14 +242,14 @@ function insertPriorities(
   const insert = db.prepare(
     'INSERT INTO project_priority (project_pk, priority, weight) VALUES (?, ?, ?)',
   );
-  const columns = ['projectID', ...Object.values(PRIORITY_COLUMNS)] as const;
+  const columns = ['projectID', ...Object.values(CORDIS_PRIORITY_NAMES)] as const;
   for (const row of readTable(zip, PRIORITY_TABLE, columns)) {
     const id = row.required('projectID');
     const pk = projectPks.get(id);
     if (pk === undefined) {
       throw row.unexpected('projectID', `is ${id}, which ${PROJECT_TABLE} does not have`);
     }
-    for (const [priority, column] of Object.entries(PRIORITY_COLUMNS)) {
+    for (const [priority, column] of Object.entries(CORDIS_PRIORITY_NAMES)) {
       const weight = row.integer(column);
       if (weight !== null) insert.run(pk, priority, weight);
     }

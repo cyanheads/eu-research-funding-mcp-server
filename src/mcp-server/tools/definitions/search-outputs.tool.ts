@@ -24,7 +24,7 @@ import { parseQuery } from '@/services/text/fts-query.js';
 import { CONTEXT_FIELDS, CONTEXT_TRAILER, type Source } from '../answer-context.js';
 import { applyCountLimit, applyListLimit } from '../count-limit.js';
 import { countOf } from '../money.js';
-import { joinNotices } from '../notices.js';
+import { joinNotices, SHARED_OUTPUT_NOTICE } from '../notices.js';
 import { parseOrcid } from '../orcid.js';
 import { type Affiliation, resolveAffiliation } from '../product-affiliation.js';
 import {
@@ -138,7 +138,7 @@ export const searchOutputs = tool('euresearch_search_outputs', {
       .optional()
       .describe('true: peer reviewed. false: not peer reviewed, or no source says.'),
     citation_class: blankAsUnset(z.enum(CITATION_CLASSES).optional()).describe(
-      'Rank by citations in OpenAIRE: top_0_01 is the top 0.01%, top_10 the top 10%, average the rest. Exactly this class, so top_1 leaves out top_0_1 and top_0_01.',
+      'Only outputs of this citation class in OpenAIRE: top_0_01 is the top 0.01%, top_10 the top 10%, average the rest. Exactly this class, so top_1 leaves out top_0_1 and top_0_01.',
     ),
     sdg: z
       .number()
@@ -233,7 +233,7 @@ export const searchOutputs = tool('euresearch_search_outputs', {
     {
       reason: 'ambiguous_organization',
       code: JsonRpcErrorCode.ValidationError,
-      when: 'A name matches several organizations. candidates lists them, also in the message.',
+      when: 'A name matches several organizations. candidates lists them, as does the message.',
       retryable: false,
       thrownBy: 'service',
       recovery: 'Repeat the call with the select value of the organization you mean.',
@@ -300,7 +300,7 @@ export const searchOutputs = tool('euresearch_search_outputs', {
     {
       reason: 'limit_above_cap',
       code: JsonRpcErrorCode.ValidationError,
-      when: 'Clamping is off and a count is above the cap.',
+      when: 'A count is above its cap, on a server set to refuse it rather than lower it.',
       retryable: false,
       thrownBy: 'service',
       recovery: 'Lower the value to the cap named in this message.',
@@ -399,9 +399,7 @@ export const searchOutputs = tool('euresearch_search_outputs', {
           affiliation && affiliationNotice(affiliation),
           projectsWithoutNotice(page, projects, cursor),
           citationOrderNotice(page, query),
-          total > 0 && (projects.length > 0 || affiliation)
-            ? 'An output can belong to several projects, so counts do not add up across projects.'
-            : null,
+          total > 0 && (projects.length > 0 || affiliation) ? SHARED_OUTPUT_NOTICE : null,
         ],
         zeroHits: total === 0 ? await zeroHitNotice(query, projects, affiliation, call) : null,
       }),

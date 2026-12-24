@@ -28,7 +28,7 @@ import { type Download, downloadSource, removeDownload } from '@/services/mirror
 import { removeOldVersions } from '@/services/mirror/mirror-directory.js';
 import { type MirrorPaths, mirrorPaths } from '@/services/mirror/paths.js';
 import { type Dataset, findDataset } from '@/services/mirror/programmes.js';
-import { CALLS_DDL, CORDIS_DDL, fileRevision } from '@/services/mirror/schema.js';
+import { CALLS_DDL, CORDIS_DDL, fileRevision, hasLoadedTable } from '@/services/mirror/schema.js';
 import { withStateStore } from '@/services/mirror/state-store.js';
 import type {
   BuildLog,
@@ -78,9 +78,7 @@ async function loadedVersion(build: Build, id: DatasetId): Promise<SourceVersion
   const { dataset, paths } = build;
   if (!existsSync(paths[dataset.file])) return null;
   return await withDataFile(build, (db) => {
-    // The first load creates the tables, so the file of one that did not finish has none.
-    const hasTable = db.prepare("SELECT 1 FROM sqlite_schema WHERE name = 'loaded'").get();
-    if (!hasTable) return null;
+    if (!hasLoadedTable(db)) return null;
     const row = db
       .prepare<SourceVersion>(
         'SELECT source_etag AS etag, source_last_modified AS last_modified FROM loaded WHERE dataset = ?',

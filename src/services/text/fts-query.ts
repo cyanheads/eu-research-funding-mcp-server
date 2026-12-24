@@ -11,7 +11,7 @@ import { cityWords } from './city-names.js';
 import { organizationKeys, searchForm, straightenQuotes, withoutDigraphs } from './normalize.js';
 
 /** Longest query, in characters. */
-export const MAX_QUERY_CHARS = 500;
+const MAX_QUERY_CHARS = 500;
 
 /** Most terms in a query. A phrase is one term. */
 export const MAX_QUERY_TERMS = 32;

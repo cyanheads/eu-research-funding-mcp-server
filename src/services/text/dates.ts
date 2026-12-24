@@ -44,7 +44,7 @@ export function parseDateInput(text: string, edge: 'start' | 'end', field: strin
 }
 
 /** One end of a date range: its input name and what the caller sent. Blank text means unset. */
-export interface DateInput {
+interface DateInput {
   field: string;
   value: string | undefined;
 }

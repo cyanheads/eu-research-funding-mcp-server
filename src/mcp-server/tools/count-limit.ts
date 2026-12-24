@@ -7,14 +7,14 @@ import { validationError } from '@cyanheads/mcp-ts-core/errors';
 import { getServerConfig } from '@/config/server-config.js';
 
 /** A count to use, and what to tell the caller when it is not the one they sent. */
-export interface AppliedLimit {
+interface AppliedLimit {
   limit: number;
   /** Null when the count was used as sent. */
   notice: string | null;
 }
 
 /** The entries of a list input that one call reads. */
-export interface AppliedList<T> {
+interface AppliedList<T> {
   /** Entries past the cap, in order, for the caller to send again. */
   deferred: T[];
   /** Null when every entry is read. */

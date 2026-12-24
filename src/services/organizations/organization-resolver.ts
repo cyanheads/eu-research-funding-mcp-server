@@ -4,8 +4,8 @@
  * @module services/organizations/organization-resolver
  */
 
-import { serviceUnavailable } from '@cyanheads/mcp-ts-core/errors';
 import type { SqliteHandle, SqlValue } from '@cyanheads/mcp-ts-core/mirror';
+import { assertSameCopy, onOneCopy } from '@/services/mirror/one-copy.js';
 import type { ReaderPool } from '@/services/mirror/read-ops.js';
 import type { CallScope } from '@/services/mirror/types.js';
 import type { OpenAireClient, OpenAireOrganization } from '@/services/openaire/types.js';
@@ -19,13 +19,10 @@ import type {
   ResolvedOrganizations,
 } from './types.js';
 
-export interface OrganizationResolverOptions {
+interface OrganizationResolverOptions {
   readonly openaire: OpenAireClient;
   readonly reader: ReaderPool;
 }
-
-/** The local copy was replaced between two reads, so their keys do not belong together. */
-class CopyChanged extends Error {}
 
 /** Creates the resolver. It keeps no state of its own. */
 export function createOrganizationResolver({
@@ -41,7 +38,7 @@ export function createOrganizationResolver({
     const lookUp = async (lookups: OrganizationLookup[]) => {
       const answer = await reader.read('cordis.lookupOrganizations', { lookups }, call.signal);
       revision ??= answer.revision;
-      if (answer.revision !== revision) throw new CopyChanged();
+      assertSameCopy(answer, revision);
       return answer.matches;
     };
     const searches = new Map<string, Promise<OrganizationResolution>>();
@@ -58,21 +55,9 @@ export function createOrganizationResolver({
   }
 
   return {
-    async resolve(inputs, call) {
+    resolve(inputs, call) {
       const client = rememberingClient(openaire);
-      try {
-        return await resolveAll(inputs, call, client);
-      } catch (error) {
-        if (!(error instanceof CopyChanged)) throw error;
-      }
-      try {
-        return await resolveAll(inputs, call, client);
-      } catch (error) {
-        if (!(error instanceof CopyChanged)) throw error;
-        throw serviceUnavailable('The local copy was replaced while this call read it.', {
-          reason: 'mirror_building',
-        });
-      }
+      return onOneCopy(() => resolveAll(inputs, call, client));
     },
   };
 }

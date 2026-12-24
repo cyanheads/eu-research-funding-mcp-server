@@ -9,7 +9,7 @@ import type { SqliteHandle } from '@cyanheads/mcp-ts-core/mirror';
 import type { VocabularyMatch } from '@/services/cohort/types.js';
 import { isPartBelow, partKey } from '@/services/cordis/part-tree.js';
 import type { ProgrammeCode } from '@/services/mirror/types.js';
-import { codeKey, nameKey } from '@/services/text/normalize.js';
+import { codeKey, holdsWords, nameKey } from '@/services/text/normalize.js';
 import { findProgramme, partCodesOfAlias, schemeAlias } from './aliases.js';
 import { closestValues } from './suggestions.js';
 
@@ -102,11 +102,6 @@ function schemeKey(code: string): string {
   return codeKey(code).replaceAll(' ', '-');
 }
 
-/** Whether a code has these words in a row, so that `MSCA-PF` is in `HORIZON-TMA-MSCA-PF-EF`. */
-function hasWords(key: string, words: string): boolean {
-  return `-${key}-`.includes(`-${words}-`);
-}
-
 function lastWord(key: string): string {
   return key.slice(key.lastIndexOf('-') + 1);
 }
@@ -121,13 +116,14 @@ function schemeTests(text: string): ((key: string) => boolean)[] {
       (key) =>
         listed.includes(key) ||
         listed.includes(lastWord(key)) ||
-        (word !== undefined && hasWords(key, word)),
+        (word !== undefined && holdsWords(key, word, '-')),
     ];
   }
   const typed = schemeKey(text);
   return [
     (key) => (typed.includes('-') ? key : lastWord(key)) === typed,
-    (key) => hasWords(key, typed),
+    // Such as `MSCA-PF` in `HORIZON-TMA-MSCA-PF-EF`.
+    (key) => holdsWords(key, typed, '-'),
   ];
 }
 

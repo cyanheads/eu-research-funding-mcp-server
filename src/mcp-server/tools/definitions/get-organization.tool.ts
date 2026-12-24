@@ -5,17 +5,11 @@
 
 import { tool, z } from '@cyanheads/mcp-ts-core';
 import { JsonRpcErrorCode } from '@cyanheads/mcp-ts-core/errors';
-import { escapeMarkdownInline, markdown, markdownLink } from '@cyanheads/mcp-ts-core/utils';
+import { escapeMarkdownInline, markdownLink } from '@cyanheads/mcp-ts-core/utils';
 import type { OrganizationProfile } from '@/services/cordis/types.js';
 import { assertSameCopy, onOneCopy } from '@/services/mirror/one-copy.js';
-import { projectProgrammes, projectsDataset, shareBasis } from '@/services/mirror/programmes.js';
-import {
-  type CallScope,
-  type DatasetId,
-  type DatasetNeed,
-  type EnsuredDatasets,
-  PROGRAMME_CODES,
-} from '@/services/mirror/types.js';
+import { PROJECT_DATASETS, projectProgrammes, shareBasis } from '@/services/mirror/programmes.js';
+import type { CallScope, DatasetNeed, EnsuredDatasets } from '@/services/mirror/types.js';
 import { hasNoPic, NONE_WITH_PIC } from '@/services/organizations/organization-errors.js';
 import { parseOrganizationInput } from '@/services/organizations/organization-input.js';
 import {
@@ -26,35 +20,38 @@ import {
   organizationSelect,
 } from '@/services/organizations/types.js';
 import { getServices, startCall } from '@/services/services.js';
+import { centsToEuros } from '@/services/text/amounts.js';
 import { CONTEXT_FIELDS, CONTEXT_TRAILER, type Source } from '../answer-context.js';
+import { moneyNotices } from '../cohort-figures.js';
 import { fundingColumns } from '../funding-table.js';
 import { markdownTable } from '../markdown-table.js';
 import {
-  centsToEuros,
   countOf,
   FundingSchema,
   formatCount,
-  formatEuros,
+  formatEurosCell,
   formatFunding,
   MoneyBasisSchema,
   toFunding,
 } from '../money.js';
 import {
-  amountCoverageNotice,
   joinedByNameNotice,
   joinNotices,
   listInWords,
-  MIXED_BASIS_NOTICE,
   mirrorAsOf,
   pendingScopeNotice,
 } from '../notices.js';
 import { type OrganizationLinks, readOrganizationLinks } from '../organization-links.js';
-import { formatFlag, formatText } from '../project-output.js';
+import {
+  ACTIVITY_TYPE_MEANINGS,
+  formatFlag,
+  formatText,
+  ROLE_MEANINGS,
+} from '../project-output.js';
+import { inCode } from '../text-blocks.js';
 
 const LATEST_PROJECTS = 10;
 const TOP_PARTNERS = 10;
-
-const PROJECT_DATASETS: readonly DatasetId[] = PROGRAMME_CODES.map(projectsDataset);
 
 // --- Output ---
 
@@ -78,12 +75,7 @@ const ProfileSchema = z.object({
   short_name: z.string().nullable().describe('Short name.'),
   city: z.string().nullable().describe('City.'),
   nuts: z.string().nullable().describe('NUTS code of the region.'),
-  activity_type: z
-    .string()
-    .nullable()
-    .describe(
-      'HES: higher education. REC: research organization. PRC: private company. PUB: public body. OTH: other.',
-    ),
+  activity_type: z.string().nullable().describe(ACTIVITY_TYPE_MEANINGS),
   sme: z.boolean().nullable().describe('Whether it is a small or medium-sized enterprise.'),
   website: z.string().nullable().describe('Website.'),
   project_count: z.number().describe('Projects it takes part in, each counted once.'),
@@ -115,11 +107,7 @@ const ProfileSchema = z.object({
     .array(
       z
         .object({
-          role: z
-            .string()
-            .describe(
-              'coordinator, participant, thirdParty (linked to a participant), associatedPartner (takes part without EU money of its own), partner, or internationalPartner.',
-            ),
+          role: z.string().describe(ROLE_MEANINGS),
           projects: z
             .number()
             .describe('Projects with this role. One with two roles counts under both.'),
@@ -371,8 +359,6 @@ function guidanceFor(input: string, resolution: OrganizationResolution): string 
 
 // --- Text ---
 
-const inCode = (text: string) => markdown().inlineCode(text).build();
-
 /** What to pass back, what it stands for, and a count. A `select` without a PIC is name and country. */
 function formatOrganization(
   { country, name, pic, select }: z.infer<typeof NamedOrganizationSchema>,
@@ -388,8 +374,6 @@ function formatOrganization(
 function formatCandidate(candidate: OrganizationCandidate): string {
   return formatOrganization(candidate, countOf(candidate.project_count, 'project', 'projects'));
 }
-
-const inEuros = (euros: number | null) => (euros === null ? null : formatEuros(euros));
 
 function section(title: string, lines: string | readonly string[]): string[] {
   const body = typeof lines === 'string' ? lines : lines.join('\n');
@@ -479,7 +463,7 @@ function formatProfile(profile: Profile): string {
           {
             header: 'Its EU contribution',
             align: 'right',
-            cell: ({ eu_contribution_eur }) => inEuros(eu_contribution_eur),
+            cell: ({ eu_contribution_eur }) => formatEurosCell(eu_contribution_eur),
           },
           { header: 'Basis', cell: ({ money_basis }) => money_basis },
           { header: 'Title', cell: ({ title }) => escapeMarkdownInline(title) },
@@ -556,7 +540,7 @@ export const getOrganization = tool('euresearch_get_organization', {
     {
       reason: 'mirror_unavailable',
       code: JsonRpcErrorCode.ConfigurationError,
-      when: 'The SQLite driver or mirror directory cannot be used.',
+      when: 'This server cannot keep a local copy.',
       retryable: false,
       thrownBy: 'service',
       recovery:
@@ -565,7 +549,7 @@ export const getOrganization = tool('euresearch_get_organization', {
     {
       reason: 'openaire_unavailable',
       code: JsonRpcErrorCode.ServiceUnavailable,
-      when: 'A ROR ID was sent and OpenAIRE, which resolves it, could not be read.',
+      when: 'A ROR ID was given and OpenAIRE, which resolves it, cannot be read.',
       retryable: true,
       thrownBy: 'service',
       recovery: 'Name the organization by its legal name or PIC instead of the ROR ID.',
@@ -600,10 +584,7 @@ export const getOrganization = tool('euresearch_get_organization', {
         ],
         ...(profile &&
           reads && {
-            money: [
-              amountCoverageNotice('share', reads.profile.coverage),
-              profile.funding.money_basis === 'mixed' ? MIXED_BASIS_NOTICE : null,
-            ],
+            money: moneyNotices('share', reads.profile.coverage, [profile.funding]),
             filters: profileNotices(profile, reads),
           }),
       }),

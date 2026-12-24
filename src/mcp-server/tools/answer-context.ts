@@ -30,7 +30,9 @@ export const CONTEXT_FIELDS = {
     .describe('What each filter became, defaults included, by input name.'),
   mirror_as_of: z
     .record(z.string(), z.string())
-    .describe('Date of the source file behind each dataset used.'),
+    .describe(
+      'Date of the source file behind each dataset used, or the day it was loaded where there is no single file.',
+    ),
   programmes_covered: z
     .array(z.string())
     .describe('Framework programmes that are counted. Others are not in this answer.'),

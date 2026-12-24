@@ -28,7 +28,7 @@ afterEach(() => {
 const NEXT_STEP =
   'Call euresearch_dataframe_describe with this canvas_id for the columns, then euresearch_dataframe_query to run SQL.';
 const FILTERED =
-  'The table participations holds only the rows that meet the participant filters. For partner networks, choose the projects with with_organizations or with_countries instead, which keep every participant.';
+  'The table participations holds only the rows that meet the participant filters, not whole consortia. To see the partners too, stage again and choose the projects with with_organizations or with_countries, which keep every participant.';
 const INCOMPLETE =
   'Tables are missing on this canvas. Either they are being staged right now, and this call shows them when repeated in a few seconds, or staging failed, and euresearch_analyze_funding with stage set to true and this canvas_id stages them again.';
 

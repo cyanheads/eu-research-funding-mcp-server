@@ -27,7 +27,7 @@ export interface DocumentScope {
 }
 
 /** The documents that a search reads, and those that it would read once they are loaded. */
-export interface CoveredDocuments extends Pick<EnsuredDatasets, 'loaded' | 'pending'> {
+interface CoveredDocuments extends Pick<EnsuredDatasets, 'loaded' | 'pending'> {
   /** Grant numbers of projects for whose programme CORDIS publishes no document of these kinds. */
   uncovered: string[];
 }

@@ -5,7 +5,7 @@
 
 import { existsSync } from 'node:fs';
 import { openSqliteHandle, type SqliteHandle } from '@cyanheads/mcp-ts-core/mirror';
-import { DAMAGED_COPY, errorCode, isDamaged } from './build-failure.js';
+import { DAMAGED_COPY, isBusy, isDamaged } from './build-failure.js';
 import { mirrorUnavailable } from './mirror-errors.js';
 import type { ReaderWorkerData } from './read-protocol.js';
 import type { MirrorFile } from './types.js';
@@ -51,7 +51,7 @@ async function openForReading(path: string): Promise<SqliteHandle> {
     db.exec(READER_PRAGMAS);
     return db;
   } catch (error) {
-    if (errorCode(error)?.startsWith('SQLITE_BUSY')) throw error;
+    if (isBusy(error)) throw error;
     const message = isDamaged(error)
       ? DAMAGED_COPY
       : 'The local copy cannot be opened on this server.';

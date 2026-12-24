@@ -7,8 +7,8 @@
 import { tool, z } from '@cyanheads/mcp-ts-core';
 import { JsonRpcErrorCode } from '@cyanheads/mcp-ts-core/errors';
 import { escapeMarkdownInline } from '@cyanheads/mcp-ts-core/utils';
-import { projectProgrammes, projectsDataset } from '@/services/mirror/programmes.js';
-import { type CallScope, type LoadedDataset, PROGRAMME_CODES } from '@/services/mirror/types.js';
+import { PROJECT_DATASETS, projectProgrammes } from '@/services/mirror/programmes.js';
+import type { CallScope, LoadedDataset } from '@/services/mirror/types.js';
 import { findCountry } from '@/services/reference/countries.js';
 import { pageOfEntries } from '@/services/reference/reference-page.js';
 import { STATIC_LISTS } from '@/services/reference/static-lists.js';
@@ -90,10 +90,7 @@ async function readProjectCodes(
   call: CallScope,
 ): Promise<TopicPage> {
   const { mirror, reader } = getServices();
-  const { loaded, pending } = await mirror.ensure(
-    { any: PROGRAMME_CODES.map(projectsDataset) },
-    call,
-  );
+  const { loaded, pending } = await mirror.ensure({ any: PROJECT_DATASETS }, call);
   const page = await reader.read('cordis.reference', { ...args, topic }, call.signal);
   return {
     ...page,
@@ -224,7 +221,7 @@ export const listReference = tool('euresearch_list_reference', {
     {
       reason: 'mirror_unavailable',
       code: JsonRpcErrorCode.ConfigurationError,
-      when: 'The SQLite driver or mirror directory cannot be used.',
+      when: 'This server cannot keep a local copy.',
       retryable: false,
       recovery:
         'This server has no local copy, and only its operator can fix that. Use euresearch_get_projects with a grant number, euresearch_get_calls with a topic code, or euresearch_search_outputs.',
@@ -232,7 +229,7 @@ export const listReference = tool('euresearch_list_reference', {
     {
       reason: 'limit_above_cap',
       code: JsonRpcErrorCode.ValidationError,
-      when: 'Clamping is off and a count is above the cap.',
+      when: 'A count is above its cap, on a server set to refuse it rather than lower it.',
       retryable: false,
       recovery: 'Lower the value to the cap named in this message.',
     },

@@ -33,6 +33,16 @@ const XML_ESCAPES: Readonly<Record<string, string>> = {
   quot: '"',
 };
 
+/** The values that are published, sorted, each once. */
+export function sortedUnique(values: readonly (string | null)[]): string[] {
+  return [...new Set(values)].filter((value) => value !== null).sort();
+}
+
+/** A participant's PIC, which has nine digits. Null for any other organization ID, or for none. */
+export function publishedPic(value: string | null | undefined): string | null {
+  return value && /^\d{9}$/.test(value) ? value : null;
+}
+
 /**
  * Published text without white space at its ends. Null when the source publishes none: a blank, a
  * text without a letter or digit such as `-`, or one that says so, such as `N/A`.

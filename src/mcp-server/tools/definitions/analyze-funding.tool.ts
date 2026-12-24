@@ -6,7 +6,7 @@
 import { tool, z } from '@cyanheads/mcp-ts-core';
 import { CanvasIdSchema } from '@cyanheads/mcp-ts-core/canvas';
 import { JsonRpcErrorCode } from '@cyanheads/mcp-ts-core/errors';
-import { escapeMarkdownInline, markdown } from '@cyanheads/mcp-ts-core/utils';
+import { escapeMarkdownInline } from '@cyanheads/mcp-ts-core/utils';
 import { stageCohort } from '@/services/canvas/stage-cohort.js';
 import { isOverlappingKey, isParticipantKey } from '@/services/cohort/group-keys.js';
 import {
@@ -22,6 +22,7 @@ import {
 } from '@/services/cohort/types.js';
 import { PUBLISHED_VALUES, programmesWithout } from '@/services/mirror/programmes.js';
 import { startCall } from '@/services/services.js';
+import { centsToEuros } from '@/services/text/amounts.js';
 import { CONTEXT_FIELDS, CONTEXT_TRAILER } from '../answer-context.js';
 import {
   answerFromCohort,
@@ -40,7 +41,6 @@ import { applyCountLimit, applyOffset, nextOffset } from '../count-limit.js';
 import { fundingColumns } from '../funding-table.js';
 import { type Column, markdownTable } from '../markdown-table.js';
 import {
-  centsToEuros,
   countOf,
   FundingSchema,
   formatCount,
@@ -48,8 +48,14 @@ import {
   formatFunding,
   toFunding,
 } from '../money.js';
-import { COVERAGE_THRESHOLD, listInWords, offsetPastEndNotice } from '../notices.js';
+import {
+  COVERAGE_THRESHOLD,
+  FILTERED_PARTICIPATIONS_NOTICE,
+  listInWords,
+  offsetPastEndNotice,
+} from '../notices.js';
 import { formatPage, PAGE_FIELDS } from '../page-output.js';
+import { inCode } from '../text-blocks.js';
 
 const MAX_GROUPS = 500;
 
@@ -184,9 +190,7 @@ function stagingNotice(
       : 'Nothing was staged. canvas_id has an effect only with stage set to true.';
   }
   if (projects === 0) return 'Nothing was staged, since no project is counted.';
-  return cohort.participant === null
-    ? null
-    : 'The table participations holds only the rows that meet the participant filters. For partner networks, choose the projects with with_organizations or with_countries instead, which keep every participant.';
+  return cohort.participant === null ? null : FILTERED_PARTICIPATIONS_NOTICE;
 }
 
 // --- Notices ---
@@ -252,8 +256,6 @@ function thinGroupsNotice(groups: readonly Group[]): string | null {
 
 /** Every digit that `share_of_total` has. */
 const PERCENT = new Intl.NumberFormat('en', { style: 'percent', maximumFractionDigits: 12 });
-
-const inCode = (text: string) => markdown().inlineCode(text).build();
 
 function formatKey({ code, label }: Group['key'][number]): string {
   const name = escapeMarkdownInline(label);
@@ -406,7 +408,7 @@ export const analyzeFunding = ({ staging }: { staging: boolean }) =>
       {
         reason: 'mirror_unavailable',
         code: JsonRpcErrorCode.ConfigurationError,
-        when: 'The SQLite driver or mirror directory cannot be used.',
+        when: 'This server cannot keep a local copy.',
         retryable: false,
         thrownBy: 'service',
         recovery:
@@ -477,7 +479,7 @@ export const analyzeFunding = ({ staging }: { staging: boolean }) =>
       {
         reason: 'limit_above_cap',
         code: JsonRpcErrorCode.ValidationError,
-        when: 'Clamping is off and a count is above the cap.',
+        when: 'A count is above its cap, on a server set to refuse it rather than lower it.',
         retryable: false,
         thrownBy: 'service',
         recovery: 'Lower the value to the cap named in this message.',

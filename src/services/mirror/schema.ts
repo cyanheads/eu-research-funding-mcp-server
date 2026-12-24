@@ -350,6 +350,17 @@ CREATE TABLE IF NOT EXISTS meta (
 ) STRICT;
 `;
 
+/**
+ * Whether a data file has its `loaded` table. A load creates the tables in its own transaction, so
+ * until the first one commits there are none.
+ */
+export function hasLoadedTable(db: SqliteHandle): boolean {
+  const table = db
+    .prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'loaded'")
+    .get();
+  return table !== undefined;
+}
+
 /** Revision of a data file: the highest in its `loaded` table, or 0 before the first load. */
 export function fileRevision(db: SqliteHandle): number {
   const row = db

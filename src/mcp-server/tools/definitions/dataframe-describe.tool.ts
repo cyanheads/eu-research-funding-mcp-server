@@ -13,8 +13,8 @@ import { readStagedContext } from '@/services/canvas/staged-context.js';
 import { MONEY_NOTE, STAGED_TABLES, type StagedTableName } from '@/services/canvas/types.js';
 import { CONTEXT_FIELDS, CONTEXT_TRAILER } from '../answer-context.js';
 import { markdownTable } from '../markdown-table.js';
-import { formatCount } from '../money.js';
-import { joinNotices, mirrorAsOf } from '../notices.js';
+import { countOf } from '../money.js';
+import { FILTERED_PARTICIPATIONS_NOTICE, joinNotices, mirrorAsOf } from '../notices.js';
 
 const TABLE_NAMES = Object.keys(STAGED_TABLES) as StagedTableName[];
 
@@ -41,12 +41,9 @@ type Table = z.infer<typeof TableSchema>;
 const INCOMPLETE_NOTICE =
   'Tables are missing on this canvas. Either they are being staged right now, and this call shows them when repeated in a few seconds, or staging failed, and euresearch_analyze_funding with stage set to true and this canvas_id stages them again.';
 
-const FILTERED_PARTICIPATIONS_NOTICE =
-  'The table participations holds only the rows that meet the participant filters, not whole consortia. To see the partners too, stage again and choose the projects with with_organizations or with_countries, which keep every participant.';
-
 function formatTable({ columns, name, row_count }: Table): string {
   return [
-    `### ${name} (${formatCount(row_count)} ${row_count === 1 ? 'row' : 'rows'})`,
+    `### ${name} (${countOf(row_count, 'row', 'rows')})`,
     markdownTable(
       [
         { header: 'Column', cell: (column) => escapeMarkdownInline(column.name) },

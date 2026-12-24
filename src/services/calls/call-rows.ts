@@ -61,7 +61,7 @@ export interface StoredCallRow extends CallSummaryRow {
 }
 
 /** Reads a JSON column. The loader wrote it from a list of the same type. */
-function listOf<T>(json: string): T[] {
+export function listOf<T>(json: string): T[] {
   return JSON.parse(json) as T[];
 }
 

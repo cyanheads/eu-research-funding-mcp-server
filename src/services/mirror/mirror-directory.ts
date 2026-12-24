@@ -13,6 +13,7 @@ import path from 'node:path';
 import { openSqliteHandle } from '@cyanheads/mcp-ts-core/mirror';
 import { errorCode } from './build-failure.js';
 import { removeDownload } from './download.js';
+import { unlessMissing } from './download-files.js';
 import { type MirrorPaths, versionOfDirName } from './paths.js';
 import { DATASETS } from './programmes.js';
 import type { BuildLog } from './types.js';
@@ -38,12 +39,7 @@ async function versionDirectories(parent: string): Promise<string[]> {
 
 /** Size of a file in bytes. 0 when it was deleted in the meantime. */
 async function fileSize(filePath: string): Promise<number> {
-  try {
-    return (await stat(filePath)).size;
-  } catch (error) {
-    if (errorCode(error) === 'ENOENT') return 0;
-    throw error;
-  }
+  return (await unlessMissing(stat(filePath)))?.size ?? 0;
 }
 
 /** Bytes that the copies and downloads of all schema versions take. */

@@ -4,7 +4,7 @@
  * @module services/text/topic-code
  */
 
-import { codeKey } from './normalize.js';
+import { codeKey, decodePercent } from './normalize.js';
 
 /** Characters of the codes on the portal. A few end in a hyphen, and a few have no digit. */
 const CODE = /^[A-Z0-9][A-Z0-9.-]*$/;
@@ -27,16 +27,6 @@ function bareCode(text: string): string {
     .replace(/\.(?:HTML?|JSON)$/, '');
 }
 
-function decode(text: string): string {
-  try {
-    return decodeURIComponent(text);
-  } catch (error) {
-    // A stray `%`. No code holds one, so the text fails the test for a code.
-    if (error instanceof URIError) return text;
-    throw error;
-  }
-}
-
 /** The text as a portal address, with or without its scheme, or null for anything else. */
 function portalAddress(text: string): URL | null {
   const address = /^(?:[\w-]+\.)*ec\.europa\.eu\//i.test(text) ? `https://${text}` : text;
@@ -47,7 +37,7 @@ function portalAddress(text: string): URL | null {
 
 /** The code in the path, the query, or the `;name=value` parts of an address. */
 function codeInAddress(url: URL): string | null {
-  const parts = `${url.pathname}/${url.search}/${url.hash}`.split(/[/;?&#=]/).map(decode);
+  const parts = `${url.pathname}/${url.search}/${url.hash}`.split(/[/;?&#=]/).map(decodePercent);
   const named = parts.find((_, at) => BEFORE_CODE.test(parts[at - 1] ?? ''));
   if (named && CODE.test(bareCode(named))) return bareCode(named);
   return parts.map(bareCode).findLast(isUnmistakable) ?? null;

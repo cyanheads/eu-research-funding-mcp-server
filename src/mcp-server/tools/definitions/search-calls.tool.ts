@@ -15,11 +15,11 @@ import {
   type CallSort,
   type CallStatus,
 } from '@/services/calls/types.js';
-import { blankAsUnset } from '@/services/cohort/types.js';
+import { type AppliedFilters, blankAsUnset } from '@/services/cohort/types.js';
 import { getServices, startCall } from '@/services/services.js';
 import { assertAmountRange } from '@/services/text/amounts.js';
 import { brusselsDate, parseDateRange } from '@/services/text/dates.js';
-import { toFtsQuery } from '@/services/text/fts-query.js';
+import { parseQuery } from '@/services/text/fts-query.js';
 import { readCodeStart } from '@/services/text/topic-code.js';
 import { CONTEXT_FIELDS, CONTEXT_TRAILER } from '../answer-context.js';
 import {
@@ -31,7 +31,7 @@ import {
 } from '../call-output.js';
 import { applyCountLimit, applyOffset, nextOffset } from '../count-limit.js';
 import { readFundedTopics } from '../funded-topics.js';
-import { formatCount } from '../money.js';
+import { countOf, formatCount } from '../money.js';
 import { joinNotices, mirrorAsOf, offsetPastEndNotice } from '../notices.js';
 import { formatPage, PAGE_FIELDS } from '../page-output.js';
 import { quotePlainText } from '../text-blocks.js';
@@ -54,7 +54,7 @@ const CallSchema = CallFactsSchema.extend({
     .number()
     .nullable()
     .describe(
-      'CORDIS projects funded under this topic so far. Null when CORDIS does not cover the programme or its copy is not ready.',
+      'CORDIS projects funded under this topic so far. Null when CORDIS does not cover the programme or the local copy of its projects is not ready.',
     ),
 });
 
@@ -70,7 +70,7 @@ function defaultSort({ query, statuses }: Sort): CallSort {
 function describeFilters(
   args: CallSearchArgs,
   { action_types, programmes }: CallSearchValue['applied'],
-): Record<string, string | string[]> {
+): AppliedFilters {
   const euros = (amount: number | null) => (amount === null ? null : String(amount));
   const applied = {
     query: args.query,
@@ -114,10 +114,7 @@ function zeroHitNotice(
   const without = relax && inputsOf(relax, args);
   const advice = () => {
     if (closed_matches > 0) {
-      const closed =
-        closed_matches === 1
-          ? '1 closed call does'
-          : `${formatCount(closed_matches)} closed calls do`;
+      const closed = countOf(closed_matches, 'closed call does', 'closed calls do');
       return `${closed}; many calls return each year. Repeat with status closed${without ? `, or drop ${without}` : ''}.`;
     }
     if (without) return `Drop ${without} to get results.`;
@@ -294,7 +291,7 @@ export const searchCalls = tool('euresearch_search_calls', {
     {
       reason: 'mirror_unavailable',
       code: JsonRpcErrorCode.ConfigurationError,
-      when: 'The SQLite driver or mirror directory cannot be used.',
+      when: 'This server cannot keep a local copy.',
       retryable: false,
       recovery:
         'This server has no local copy, and only its operator can fix that. Use euresearch_get_projects with a grant number, euresearch_get_calls with a topic code, or euresearch_search_outputs.',
@@ -340,7 +337,7 @@ export const searchCalls = tool('euresearch_search_calls', {
     {
       reason: 'limit_above_cap',
       code: JsonRpcErrorCode.ValidationError,
-      when: 'Clamping is off and a count is above the cap.',
+      when: 'A count is above its cap, on a server set to refuse it rather than lower it.',
       retryable: false,
       recovery: 'Lower the value to the cap named in this message.',
     },
@@ -359,7 +356,7 @@ export const searchCalls = tool('euresearch_search_calls', {
     );
     const query = input.query?.trim() || null;
     // A query that cannot be searched for fails here, before anything is waited for.
-    if (query !== null) toFtsQuery(query);
+    if (query !== null) parseQuery(query);
     const programmes = input.programmes?.filter((programme) => programme.trim() !== '') ?? [];
     const statuses = input.status.length > 0 ? [...new Set(input.status)] : [...STILL_TO_APPLY];
     const args: CallSearchArgs = {

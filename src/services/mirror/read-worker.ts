@@ -37,7 +37,7 @@ import {
   type ReadReply,
   type ReadRequest,
 } from './read-protocol.js';
-import { fileRevision } from './schema.js';
+import { fileRevision, hasLoadedTable } from './schema.js';
 import type { MirrorFile } from './types.js';
 
 type ReadHandlers = {
@@ -49,7 +49,7 @@ type RowHandlers = {
 };
 
 /** The function behind each read. `db` is an open handle on the file that the operation's name starts with. */
-export const READ_HANDLERS: ReadHandlers = {
+const READ_HANDLERS: ReadHandlers = {
   'calls.get': (db, args) => createCallsStore(db).get(args),
   'calls.loaded': (db) => createCallsStore(db).loaded(),
   'calls.reference': (db, args) => createCallsStore(db).reference(args),
@@ -70,7 +70,7 @@ export const READ_HANDLERS: ReadHandlers = {
 };
 
 /** The function behind each read that yields rows in batches. */
-export const ROW_HANDLERS: RowHandlers = {
+const ROW_HANDLERS: RowHandlers = {
   'cordis.participationRows': participationRows,
   'cordis.projectRows': projectRows,
 };
@@ -80,15 +80,9 @@ function fileOf(op: ReadOpName | RowOpName): MirrorFile {
   return op.startsWith('calls.') ? 'calls' : 'cordis';
 }
 
-/**
- * Revision of a file, or 0 for one that no load has finished in. A load creates the tables in its own
- * transaction, so until the first one commits there are none.
- */
+/** Revision of a file, or 0 for one that no load has finished in. */
 function loadedRevision(db: SqliteHandle): number {
-  const table = db
-    .prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'loaded'")
-    .get();
-  return table ? fileRevision(db) : 0;
+  return hasLoadedTable(db) ? fileRevision(db) : 0;
 }
 
 /** The error of a read of a file that no load has finished in. */

@@ -6,7 +6,7 @@
 import { tool, z } from '@cyanheads/mcp-ts-core';
 import { JsonRpcErrorCode } from '@cyanheads/mcp-ts-core/errors';
 import { escapeMarkdownInline, markdownLink } from '@cyanheads/mcp-ts-core/utils';
-import { blankAsUnset } from '@/services/cohort/types.js';
+import { type AppliedFilters, blankAsUnset } from '@/services/cohort/types.js';
 import type { DocumentSearchArgs } from '@/services/cordis/types.js';
 import { DATASETS } from '@/services/mirror/programmes.js';
 import {
@@ -18,7 +18,7 @@ import {
 } from '@/services/mirror/types.js';
 import { resolveProgrammes } from '@/services/reference/aliases.js';
 import { getServices, startCall } from '@/services/services.js';
-import { toFtsQuery } from '@/services/text/fts-query.js';
+import { parseQuery } from '@/services/text/fts-query.js';
 import { grantNumberForms } from '@/services/text/normalize.js';
 import { CONTEXT_FIELDS, CONTEXT_TRAILER } from '../answer-context.js';
 import { applyCountLimit, applyListLimit, applyOffset, nextOffset } from '../count-limit.js';
@@ -28,7 +28,7 @@ import {
   narrowsProgrammes,
   programmesWithoutDocuments,
 } from '../document-scope.js';
-import { formatCount } from '../money.js';
+import { countOf } from '../money.js';
 import { joinNotices, listInWords, mirrorAsOf, offsetPastEndNotice } from '../notices.js';
 import { formatPage, PAGE_FIELDS } from '../page-output.js';
 import { formatText } from '../project-output.js';
@@ -181,7 +181,7 @@ async function zeroHitNotice(
     );
     const types = [...new Set(untyped.documents.flatMap(({ type }) => type ?? []))];
     if (types.length > 0) {
-      return `No match has the type ${deliverable_type}. ${formatCount(untyped.total)} ${untyped.total === 1 ? 'deliverable matches' : 'deliverables match'} without deliverable_type, with types such as: ${types.join('; ')}.`;
+      return `No match has the type ${deliverable_type}. ${countOf(untyped.total, 'deliverable matches', 'deliverables match')} without deliverable_type, with types such as: ${types.join('; ')}.`;
     }
   }
   if (query === null) return null;
@@ -210,7 +210,7 @@ function formatReport(report: Report): string {
 export const searchReports = tool('euresearch_search_reports', {
   title: 'Search EU project deliverables and reports',
   description:
-    "Search what EU-funded projects reported on CORDIS: descriptions of their deliverables (H2020, Horizon Europe) and the text of their report summaries (FP6 to Horizon Europe). Use it for results, methods, demonstrations, and data that may never have become a paper, or, with projects and no query, to list a project's deliverables and report. Returns a passage around the match and a link. The texts are the projects' own words, not independently checked. Read a report in full with euresearch_get_projects and include report. For publications, datasets, and software use euresearch_search_outputs, and to find projects by their objective use euresearch_search_projects.",
+    "Search what EU-funded projects reported on CORDIS: descriptions of their deliverables (H2020, Horizon Europe) and the text of their report summaries (FP6 to Horizon Europe). Use it for results, methods, demonstrations, and data that may never have become a paper, or, with projects and no query, to list a project's deliverables and report. Returns a link for each, and for a report a passage around the match. The texts are the projects' own words, not independently checked. Read a report in full with euresearch_get_projects and include report. For publications, datasets, and software use euresearch_search_outputs, and to find projects by their objective use euresearch_search_projects.",
   annotations: { readOnlyHint: true, openWorldHint: false },
   input: z.object({
     query: z
@@ -299,7 +299,7 @@ export const searchReports = tool('euresearch_search_reports', {
     {
       reason: 'mirror_unavailable',
       code: JsonRpcErrorCode.ConfigurationError,
-      when: 'The SQLite driver or mirror directory cannot be used.',
+      when: 'This server cannot keep a local copy.',
       retryable: false,
       thrownBy: 'service',
       recovery:
@@ -334,7 +334,7 @@ export const searchReports = tool('euresearch_search_reports', {
     {
       reason: 'limit_above_cap',
       code: JsonRpcErrorCode.ValidationError,
-      when: 'Clamping is off and a count is above the cap.',
+      when: 'A count is above its cap, on a server set to refuse it rather than lower it.',
       retryable: false,
       thrownBy: 'service',
       recovery: 'Lower the value to the cap named in this message.',
@@ -349,7 +349,7 @@ export const searchReports = tool('euresearch_search_reports', {
       throw ctx.fail('missing_scope', 'Neither query nor projects is given.');
     }
     // A query that cannot be searched for fails here, before anything is waited for.
-    if (query !== null) toFtsQuery(query);
+    if (query !== null) parseQuery(query);
     const { limit, notice: limitNotice } = applyCountLimit(input.limit, MAX_REPORTS);
     const { deferred, notice: listNotice, read } = applyListLimit(given, MAX_PROJECTS, 'projects');
     const type = input.deliverable_type?.trim() || null;
@@ -382,7 +382,7 @@ export const searchReports = tool('euresearch_search_reports', {
         ? await getServices().reader.read('cordis.searchDocuments', args, call.signal)
         : { documents: [], total: 0 };
 
-    const applied: Record<string, string | string[]> = {
+    const applied: AppliedFilters = {
       ...(query !== null && { query }),
       ...(read.length > 0 && { projects: read }),
       ...(scope.kinds.length > 0 && { kind: [...scope.kinds] }),

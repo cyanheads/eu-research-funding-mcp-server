@@ -1,5 +1,5 @@
 /**
- * @fileoverview The fixed reference lists, and the lookup of filter values in the local copy.
+ * @fileoverview The lookup of filter values in the local copy.
  * @module services/reference/vocabulary
  */
 
@@ -14,20 +14,10 @@ import { programmeKeyRange } from '@/services/mirror/programmes.js';
 import type { ProgrammeCode } from '@/services/mirror/types.js';
 import { cityNames, isCityNamed } from '@/services/text/city-names.js';
 import { toFtsQuery } from '@/services/text/fts-query.js';
-import { codeKey, grantNumberForms } from '@/services/text/normalize.js';
+import { codeKey, grantNumberForms, LAST_CHARACTER } from '@/services/text/normalize.js';
 import { readCodeStart } from '@/services/text/topic-code.js';
 import { findFieldsOfScience, findFundingSchemes, findProgrammePart } from './code-lookups.js';
-import { STATIC_LISTS } from './static-lists.js';
 import { closestValues } from './suggestions.js';
-import type { ReferenceEntry, StaticReferenceTopic } from './types.js';
-
-/** Rows of a fixed list, in display order. `count` is null throughout. */
-export function staticReference(topic: StaticReferenceTopic): readonly ReferenceEntry[] {
-  return STATIC_LISTS[topic];
-}
-
-/** Sorts after every text that starts with the one in front of it. */
-const LAST_CHARACTER = '\u{10FFFF}';
 
 /** Finds each project under the first spelling of its number that exists. */
 function findProjects(

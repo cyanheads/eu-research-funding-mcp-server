@@ -15,7 +15,7 @@ import {
 } from './read-protocol.js';
 
 /** Longest a reader may take over one request, in milliseconds. The time a new worker needs to start counts. */
-export const READ_DEADLINE_MS = 30_000;
+const READ_DEADLINE_MS = 30_000;
 
 /** Runs the reads it is asked for. */
 export interface Reader {

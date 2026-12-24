@@ -7,7 +7,7 @@ import type { SqliteHandle } from '@cyanheads/mcp-ts-core/mirror';
 import { readLoadedDatasets } from '@/services/mirror/loaded-datasets.js';
 import { pageOfEntries } from '@/services/reference/reference-page.js';
 import type { ReferenceEntry } from '@/services/reference/types.js';
-import { codeKey } from '@/services/text/normalize.js';
+import { codeKey, LAST_CHARACTER } from '@/services/text/normalize.js';
 import { STORED_CALL_COLUMNS, type StoredCallRow, toStoredCall } from './call-rows.js';
 import { searchCalls } from './call-search.js';
 import type { CallsStore, CallUpdate, StoredCallLookup } from './types.js';
@@ -66,7 +66,7 @@ function nearestTopics(db: SqliteHandle, key: string): string[] {
       `SELECT topic FROM call_topic WHERE topic_key >= ? AND topic_key < ?
        ORDER BY status = 'closed', opens DESC, topic LIMIT ?`,
     )
-    .all(start, `${start}\u{10ffff}`, NEAREST_TOPICS)
+    .all(start, start + LAST_CHARACTER, NEAREST_TOPICS)
     .map(({ topic }) => topic);
 }
 

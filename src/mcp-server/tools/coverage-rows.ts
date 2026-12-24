@@ -35,7 +35,7 @@ export const DATASET_STATES = [
 ] as const;
 export type DatasetState = (typeof DATASET_STATES)[number];
 
-export interface CoverageRow extends ReferenceEntry {
+interface CoverageRow extends ReferenceEntry {
   /** Null for a row that is no dataset. */
   status: DatasetState | null;
 }

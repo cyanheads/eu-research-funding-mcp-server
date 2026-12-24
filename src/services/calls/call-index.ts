@@ -8,7 +8,7 @@ import type { SqliteHandle } from '@cyanheads/mcp-ts-core/mirror';
 import { searchForm } from '@/services/text/normalize.js';
 import { markdownToText } from './call-text.js';
 
-export interface CallIndexRow {
+interface CallIndexRow {
   call_title: string;
   /** Markdown, or null without a detail. Its words are indexed, not its link addresses. */
   description: string | null;

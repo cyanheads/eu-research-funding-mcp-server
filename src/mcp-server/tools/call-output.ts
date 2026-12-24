@@ -9,7 +9,7 @@ import { escapeMarkdownInline, markdownLink } from '@cyanheads/mcp-ts-core/utils
 import { CALL_STAGES, CALL_STATUSES, type CallSummary } from '@/services/calls/types.js';
 import { portalTopicUrl } from '@/services/mirror/programmes.js';
 import { formatCount, formatEuros } from './money.js';
-import { formatText } from './project-output.js';
+import { formatList, formatText } from './project-output.js';
 
 /** Fields that every call a tool returns has. A tool adds its own with `.extend()`. */
 export const CallFactsSchema = z.object({
@@ -67,7 +67,7 @@ export const CallFactsSchema = z.object({
   portal_url: z.string().describe('Page of the topic on the EU Funding & Tenders Portal.'),
 });
 
-export type CallFacts = z.infer<typeof CallFactsSchema>;
+type CallFacts = z.infer<typeof CallFactsSchema>;
 
 /** What the call list always has and a live record can lack. */
 type Omissible = 'call_code' | 'call_title' | 'programme' | 'programme_name' | 'status' | 'title';
@@ -139,7 +139,7 @@ export function formatCallFacts(call: CallFacts): string[] {
     `- Status: ${call.status ?? 'not published'}; ${formatDeadlines(call)}; opening day ${call.opens ?? 'not published'}; stages: ${call.stages ?? 'not known'}`,
     `- Budget: ${formatEuros(call.budget_eur, 'not given')}${shared}; grants expected: ${grants}; EU contribution per grant: ${formatGrantSize(call.grant_size_eur)}`,
     `- Programme: ${formatNamed(call.programme, call.programme_name)}; call: ${formatNamed(call.call_code, call.call_title)}`,
-    `- Types of action: ${call.action_types.map(escapeMarkdownInline).join(', ') || 'none listed'}`,
+    `- Types of action: ${formatList(call.action_types, 'none listed')}`,
     `- ${markdownLink('Portal page', call.portal_url)}`,
   ];
 }

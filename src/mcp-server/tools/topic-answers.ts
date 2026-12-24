@@ -19,7 +19,7 @@ import { readOptional } from './optional-read.js';
 const COPY_LIMIT_MS = 10_000;
 
 /** A call from either source, with every field that an answer can show. */
-export type CallRecord = CallSource &
+type CallRecord = CallSource &
   Pick<
     StoredCall,
     | 'budget'
@@ -46,7 +46,7 @@ export type TopicAnswer = { requested: string } & (
   | { guidance: string; nearest: string[]; outcome: 'not_found' | 'unavailable' }
 );
 
-export interface TopicAnswers {
+interface TopicAnswers {
   answers: TopicAnswer[];
   /** Datasets of the local copy that were read. */
   datasets: LoadedDataset[];

@@ -8,14 +8,11 @@ import { z } from '@cyanheads/mcp-ts-core';
 import type { BuildExit } from './build-runner.js';
 import type { BuildLog, DatasetId } from './types.js';
 
-/** Exit code of a job that found the build lock taken. */
-export const LOCK_BUSY_EXIT_CODE = 75;
-
 /** Exit code of a job process for each way a build ends. */
 export const EXIT_CODES = {
   finished: 0,
   failed: 1,
-  lock_busy: LOCK_BUSY_EXIT_CODE,
+  lock_busy: 75,
 } as const satisfies Record<BuildExit, number>;
 
 /** One log record of a job. A job process writes each as a line of JSON to stderr. */

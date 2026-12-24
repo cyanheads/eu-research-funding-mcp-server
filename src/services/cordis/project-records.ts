@@ -9,6 +9,7 @@ import { readLoadedDatasets } from '@/services/mirror/loaded-datasets.js';
 import { documentsDataset } from '@/services/mirror/programmes.js';
 import type { DatasetId, DocKind, ProgrammeCode } from '@/services/mirror/types.js';
 import { acronymKeys, codeKey, grantNumberForms, nameKey } from '@/services/text/normalize.js';
+import { sortedUnique } from './source-text.js';
 import {
   type CodeTitle,
   POLICY_PRIORITIES,
@@ -83,9 +84,13 @@ function findByAcronym(db: SqliteHandle, acronym: string): AcronymRow[] {
   return best.find((projects) => projects.length > 0)?.slice(0, MAX_CANDIDATES) ?? [];
 }
 
+function loadedIds(db: SqliteHandle): Set<DatasetId> {
+  return new Set(readLoadedDatasets(db).map(({ dataset }) => dataset));
+}
+
 /** Answers `CordisStore.getProjects`. */
 export function lookUpProjects(db: SqliteHandle, values: readonly string[]): ProjectLookup[] {
-  const loaded = new Set(readLoadedDatasets(db).map(({ dataset }) => dataset));
+  const loaded = loadedIds(db);
   return values.map((requested) => {
     const numbered = findByNumber(db, requested);
     const named = numbered ? [] : findByAcronym(db, requested.trim().normalize('NFC'));
@@ -194,10 +199,6 @@ function hasDocuments(
   return found !== undefined;
 }
 
-function sortedUnique(values: readonly (string | null)[]): string[] {
-  return [...new Set(values)].filter((value) => value !== null).sort();
-}
-
 function readProject(db: SqliteHandle, pk: number, loaded: ReadonlySet<DatasetId>): ProjectRecord {
   const row = readProjectRow(db, pk);
   const participants = readParticipants(db, pk);
@@ -274,6 +275,6 @@ export function readProjects(
   db: SqliteHandle,
   pks: readonly number[],
 ): [pk: number, project: ProjectRecord][] {
-  const loaded = new Set(readLoadedDatasets(db).map(({ dataset }) => dataset));
+  const loaded = loadedIds(db);
   return pks.map((pk) => [pk, readProject(db, pk, loaded)]);
 }

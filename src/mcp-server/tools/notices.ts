@@ -12,7 +12,7 @@ import type {
   ProgrammeCode,
 } from '@/services/mirror/types.js';
 import { grantNumberForms } from '@/services/text/normalize.js';
-import { formatCount } from './money.js';
+import { countOf, formatCount } from './money.js';
 
 /** A sum has a coverage notice when fewer of its amounts than this share are published. */
 export const COVERAGE_THRESHOLD = 0.9;
@@ -58,6 +58,14 @@ export function pendingScopeNotice(pending: readonly ProgrammeCode[]): string | 
   return `${listInWords(pending)} ${isOrAre(pending)} not loaded yet, and results and totals do not include ${pending.length === 1 ? 'it' : 'them'}. The state of each is in euresearch_list_reference with topic coverage.`;
 }
 
+/** For outputs of several projects, listed side by side. */
+export const SHARED_OUTPUT_NOTICE =
+  'An output can belong to several projects, so counts do not add up across projects.';
+
+/** For staged tables of a cohort with participant filters. */
+export const FILTERED_PARTICIPATIONS_NOTICE =
+  'The table participations holds only the rows that meet the participant filters, not whole consortia. To see the partners too, stage again and choose the projects with with_organizations or with_countries, which keep every participant.';
+
 /** Explains a sum whose basis is `mixed`. */
 export const MIXED_BASIS_NOTICE =
   "The gross part counts what each grant booked to the participant, including money for linked third parties. The net part counts each organization's own share. The two are not the same measure.";
@@ -74,7 +82,7 @@ export function amountCoverageNotice(
     entries.reduce((sum, entry) => sum + entry[field], 0);
   if (total(coverage, 'published') >= total(coverage, 'in_scope') * COVERAGE_THRESHOLD) return null;
   const [amount, row] = kind === 'grant' ? ['grant', 'project'] : ['participant amount', 'row'];
-  const inRows = (count: number) => `${formatCount(count)} ${row}${count === 1 ? '' : 's'}`;
+  const inRows = (count: number) => countOf(count, row, `${row}s`);
   const blank = coverage.filter(({ in_scope, published }) => published === 0 && in_scope > 0);
   const programmes = listInWords(blank.map(({ programme }) => programme));
   const blankRows = inRows(total(blank, 'in_scope'));
@@ -128,9 +136,7 @@ export function filterNotices(
 /** Says how many projects were matched to an organization by name alone. Null when none was. */
 export function joinedByNameNotice(projects: number): string | null {
   if (projects === 0) return null;
-  return projects === 1
-    ? '1 project is matched by name and country, since CORDIS lists the organization there without a PIC.'
-    : `${formatCount(projects)} projects are matched by name and country, since CORDIS lists the organization there without a PIC.`;
+  return `${countOf(projects, 'project is', 'projects are')} matched by name and country, since CORDIS lists the organization there without a PIC.`;
 }
 
 /** Explains an empty page past the last row. Null when the offset is inside the results or there are none. */

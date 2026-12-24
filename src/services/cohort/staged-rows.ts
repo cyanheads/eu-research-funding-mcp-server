@@ -14,6 +14,7 @@ import { assertSameCopy } from '@/services/mirror/one-copy.js';
 import { shareBasis } from '@/services/mirror/programmes.js';
 import { fileRevision } from '@/services/mirror/schema.js';
 import type { ProgrammeCode } from '@/services/mirror/types.js';
+import { centsToEuros } from '@/services/text/amounts.js';
 import { COHORT_PARTICIPATIONS, countedOnly, fillCohort } from './cohort-table.js';
 import { compileCohort } from './compile-cohort.js';
 import type { CompiledCohort, ResolvedCohort } from './types.js';
@@ -29,7 +30,7 @@ interface StagedTable<Source, Row> {
  * Yields the rows of a table, all from one transaction that stays open between batches. It ends with
  * a rollback, since the temporary table is all that it wrote.
  */
-function* readInBatches<Source, Row>(
+export function* readInBatches<Source, Row>(
   db: SqliteHandle,
   cohort: ResolvedCohort,
   table: StagedTable<Source, Row>,
@@ -50,10 +51,6 @@ function* readInBatches<Source, Row>(
   }
 }
 
-function toEuros(cents: number | null): number | null {
-  return cents === null ? null : cents / 100;
-}
-
 // --- Projects ---
 
 type ProjectSource = Omit<
@@ -66,7 +63,7 @@ type ProjectSource = Omit<
   pk: number;
 };
 
-const PROJECTS: StagedTable<ProjectSource, StagedProjectRow> = {
+export const PROJECT_TABLE: StagedTable<ProjectSource, StagedProjectRow> = {
   reader(db) {
     const read = db.prepare<ProjectSource>(
       `SELECT p.pk, p.id AS project_id, p.acronym, p.title, p.prog AS programme,
@@ -82,18 +79,10 @@ const PROJECTS: StagedTable<ProjectSource, StagedProjectRow> = {
   toRow: ({ cost_cents, grant_cents, is_never_started, pk: _pk, ...project }) => ({
     ...project,
     never_started: is_never_started === 1,
-    max_eu_contribution_eur: toEuros(grant_cents),
-    total_cost_eur: toEuros(cost_cents),
+    max_eu_contribution_eur: centsToEuros(grant_cents),
+    total_cost_eur: centsToEuros(cost_cents),
   }),
 };
-
-/** The generator behind the read `cordis.projectRows`. */
-export function readStagedProjects(
-  db: SqliteHandle,
-  cohort: ResolvedCohort,
-): Generator<StagedProjectRow[]> {
-  return readInBatches(db, cohort, PROJECTS);
-}
 
 // --- Participations ---
 
@@ -119,7 +108,7 @@ type ParticipationSource = Pick<
   share_cents: number | null;
 };
 
-const PARTICIPATIONS: StagedTable<ParticipationSource, StagedParticipationRow> = {
+export const PARTICIPATION_TABLE: StagedTable<ParticipationSource, StagedParticipationRow> = {
   /**
    * Name and identifier are those of the organization, so that grouping by them gives the
    * organizations that a ranking gives, also where a project has one under a record of its own.
@@ -162,18 +151,10 @@ const PARTICIPATIONS: StagedTable<ParticipationSource, StagedParticipationRow> =
   }) => ({
     ...participation,
     sme: toFlag(is_sme),
-    eu_contribution_eur: toEuros(share_cents),
+    eu_contribution_eur: centsToEuros(share_cents),
     money_basis: shareBasis(prog, share_cents),
-    net_eu_contribution_eur: toEuros(net_cents),
-    gross_eu_contribution_eur: toEuros(gross_cents),
+    net_eu_contribution_eur: centsToEuros(net_cents),
+    gross_eu_contribution_eur: centsToEuros(gross_cents),
     participation_ended: toFlag(ended),
   }),
 };
-
-/** The generator behind the read `cordis.participationRows`. */
-export function readStagedParticipations(
-  db: SqliteHandle,
-  cohort: ResolvedCohort,
-): Generator<StagedParticipationRow[]> {
-  return readInBatches(db, cohort, PARTICIPATIONS);
-}

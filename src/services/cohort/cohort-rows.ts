@@ -13,11 +13,11 @@ import type { ProgrammeCode } from '@/services/mirror/types.js';
 import { COHORT_PARTICIPATIONS, countedOnly } from './cohort-table.js';
 import type { CompiledCohort } from './types.js';
 
-export interface ProjectKey {
+interface ProjectKey {
   project_pk: number;
 }
 
-export interface ParticipationKey extends ProjectKey {
+interface ParticipationKey extends ProjectKey {
   org_id: number;
 }
 

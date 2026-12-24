@@ -8,7 +8,7 @@ import type { SqliteHandle } from '@cyanheads/mcp-ts-core/mirror';
 import type { StagedParticipationRow, StagedProjectRow } from '@/services/canvas/types.js';
 import { countJoinedProjects, countObjectiveOnly, findFilterToRelax } from './cohort-advice.js';
 import { compileCohort, compileNamedOrganizations } from './compile-cohort.js';
-import { readStagedParticipations, readStagedProjects } from './staged-rows.js';
+import { PARTICIPATION_TABLE, PROJECT_TABLE, readInBatches } from './staged-rows.js';
 import type {
   FundingAnalysisArgs,
   FundingAnalysisValue,
@@ -85,7 +85,7 @@ export function projectRows(
   db: SqliteHandle,
   { cohort }: { cohort: ResolvedCohort },
 ): Generator<StagedProjectRow[]> {
-  return readStagedProjects(db, cohort);
+  return readInBatches(db, cohort, PROJECT_TABLE);
 }
 
 /**
@@ -96,5 +96,5 @@ export function participationRows(
   db: SqliteHandle,
   { cohort }: { cohort: ResolvedCohort },
 ): Generator<StagedParticipationRow[]> {
-  return readStagedParticipations(db, cohort);
+  return readInBatches(db, cohort, PARTICIPATION_TABLE);
 }

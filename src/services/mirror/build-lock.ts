@@ -7,7 +7,7 @@
 import { existsSync } from 'node:fs';
 import { setTimeout as delay } from 'node:timers/promises';
 import { openSqliteHandle, type SqliteHandle } from '@cyanheads/mcp-ts-core/mirror';
-import { errorCode } from './build-failure.js';
+import { isBusy } from './build-failure.js';
 
 export interface BuildLock {
   release(): void;
@@ -30,7 +30,7 @@ async function tryLock(lockPath: string): Promise<BuildLock | null> {
     db.exec('BEGIN IMMEDIATE');
   } catch (error) {
     db?.close();
-    if (errorCode(error)?.startsWith('SQLITE_BUSY')) return null;
+    if (isBusy(error)) return null;
     throw error;
   }
   const connection = db;

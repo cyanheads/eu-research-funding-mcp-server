@@ -38,7 +38,7 @@ export interface OrganizationLinks {
 }
 
 /** An organization that was found, and the input that led to it. */
-export interface LinkRequest {
+interface LinkRequest {
   identity: OrganizationIdentity;
   input: string;
 }

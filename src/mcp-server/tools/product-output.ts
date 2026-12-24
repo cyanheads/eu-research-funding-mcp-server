@@ -19,7 +19,7 @@ import { quotePlainText } from './text-blocks.js';
 
 /** Parts of an output that are only returned on request. */
 export const OUTPUT_PARTS = ['abstract', 'authors', 'organizations'] as const;
-export type OutputPart = (typeof OUTPUT_PARTS)[number];
+type OutputPart = (typeof OUTPUT_PARTS)[number];
 
 /** Names returned when the authors are not asked for. */
 const FIRST_AUTHORS = 10;
@@ -163,7 +163,7 @@ const TYPE_NAMES = {
 export function formatCountsByType(counts: Record<ProductType, number>): string {
   return PRODUCT_TYPES.map((type) => {
     const [one, many] = TYPE_NAMES[type];
-    return `${formatCount(counts[type])} ${counts[type] === 1 ? one : many}`;
+    return countOf(counts[type], one, many);
   }).join(', ');
 }
 

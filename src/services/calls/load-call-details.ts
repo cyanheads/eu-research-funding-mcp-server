@@ -13,9 +13,10 @@ import {
   type SourceVersion,
 } from '@/services/mirror/types.js';
 import { callIndexWriter } from './call-index.js';
+import { listOf } from './call-rows.js';
 import type { LiveCall, PortalClient } from './types.js';
 
-export interface CallDetailsOptions {
+interface CallDetailsOptions {
   readonly log: BuildLog;
   readonly portal: PortalClient;
   readonly signal: AbortSignal;
@@ -108,8 +109,8 @@ function detailWriter(db: SqliteHandle): StoreDetail {
         pk,
         title,
         call_title,
-        tags: JSON.parse(tags) as string[],
-        keywords: JSON.parse(keywords) as string[],
+        tags: listOf<string>(tags),
+        keywords: listOf<string>(keywords),
         description: call.description,
       });
     }, 'immediate');

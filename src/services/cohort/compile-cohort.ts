@@ -12,6 +12,7 @@ import type { SqlValue } from '@cyanheads/mcp-ts-core/mirror';
 import { type KeyRange, programmeKeyRange } from '@/services/mirror/programmes.js';
 import { matchText } from '@/services/mirror/text-match.js';
 import type { ProgrammeCode } from '@/services/mirror/types.js';
+import { LAST_CHARACTER } from '@/services/text/normalize.js';
 import type {
   CallFilter,
   CompiledCohort,
@@ -25,9 +26,6 @@ interface Condition {
   params: SqlValue[];
   sql: string;
 }
-
-/** Sorts after every text that starts with the one in front of it. */
-const LAST_CHARACTER = '\u{10FFFF}';
 
 /** Columns of `project_fts` that `focus` searches: all but the objective. */
 const FOCUS_COLUMNS = '{acronym title keywords topic field}';

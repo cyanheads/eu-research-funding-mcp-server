@@ -41,7 +41,7 @@ export interface OpenAireGet {
 }
 
 /** Sends one request and returns the JSON of the answer. Rejects as `OpenAireClient` describes. */
-export type OpenAireRequester = (get: OpenAireGet, request: LiveRequest) => Promise<unknown>;
+type OpenAireRequester = (get: OpenAireGet, request: LiveRequest) => Promise<unknown>;
 
 /** The wait in whole seconds that a rate limit asks for. */
 function retryAfterSeconds(value: unknown, cooldownMs: number): number {

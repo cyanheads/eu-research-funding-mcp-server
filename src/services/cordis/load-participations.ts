@@ -13,7 +13,7 @@ import type { ProgrammeCode } from '@/services/mirror/types.js';
 import { nameKey, organizationKey, vatKey, withoutDigraphs } from '@/services/text/normalize.js';
 import { unexpectedFormat } from './load-errors.js';
 import { readTable, type SourceRow } from './source-table.js';
-import { isNameOfNobody, NO_NAME } from './source-text.js';
+import { isNameOfNobody, NO_NAME, publishedPic } from './source-text.js';
 import type { ZipArchive } from './zip-reader.js';
 
 const TABLE = 'organization.csv';
@@ -168,8 +168,7 @@ function identify(
   participationPk: number,
   keyOf: (text: string) => string,
 ): OrganizationIdentity {
-  const code = row.text('organisationID');
-  const pic = code && /^\d{9}$/.test(code) ? code : null;
+  const pic = publishedPic(row.text('organisationID'));
   const name = row.text('name');
   const key = name === null ? '' : keyOf(name);
   if (pic) return { pic, name: name ?? NO_NAME, nameKey: key, orgKey: pic };

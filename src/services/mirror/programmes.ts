@@ -264,6 +264,9 @@ export function projectsDataset(programme: ProgrammeCode): ProjectsDataset {
   return `projects:${programme}`;
 }
 
+/** The datasets of all projects, by programme, oldest first. */
+export const PROJECT_DATASETS: readonly DatasetId[] = PROGRAMME_CODES.map(projectsDataset);
+
 /** The dataset that holds a programme's documents of one kind, or null when CORDIS publishes none. */
 export function documentsDataset(
   kind: DocKind,
@@ -296,6 +299,11 @@ export function portalTopicUrl(topic: string): string {
 /** CORDIS page of a project. Add `?format=json` for its live record. */
 export function cordisProjectUrl(id: string): string {
   return `${CORDIS}/project/id/${encodeURIComponent(id)}`;
+}
+
+/** CORDIS page of a project's results, the link of a deliverable published without one. */
+export function cordisResultsUrl(id: string): string {
+  return `${cordisProjectUrl(id)}/results`;
 }
 
 // --- What each programme publishes ---

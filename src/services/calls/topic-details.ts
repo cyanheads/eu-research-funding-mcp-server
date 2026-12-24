@@ -7,6 +7,7 @@
  */
 
 import { z } from '@cyanheads/mcp-ts-core';
+import { sumPublished } from '@/services/cordis/share-sums.js';
 import { summarize } from './call-text.js';
 import { htmlToMarkdown } from './html-to-markdown.js';
 import {
@@ -160,9 +161,8 @@ function budgetLines(topic: string, entries: readonly BudgetEntry[]): BudgetLine
 
 /** Sum of the known values, to the cent. Null when none is known. */
 function sum(values: readonly (number | null)[]): number | null {
-  const known = values.filter((value) => value !== null);
-  if (known.length === 0) return null;
-  return Math.round(known.reduce((total, value) => total + value, 0) * 100) / 100;
+  const total = sumPublished(values);
+  return total === null ? null : Math.round(total * 100) / 100;
 }
 
 /** The smallest and largest grant over the topic's actions. */

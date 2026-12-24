@@ -9,8 +9,7 @@ import type { Context } from '@cyanheads/mcp-ts-core';
 import type { ResolvedCohort } from '@/services/cohort/types.js';
 
 /** The part of a cohort that says what its tables cover. */
-export interface StagedContext
-  extends Pick<ResolvedCohort, 'applied_filters' | 'loaded' | 'programmes'> {
+interface StagedContext extends Pick<ResolvedCohort, 'applied_filters' | 'loaded' | 'programmes'> {
   /** Whether `participations` holds only the rows that met a filter on participants. */
   participations_filtered: boolean;
 }

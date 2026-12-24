@@ -4,7 +4,7 @@
  * @module services/text/city-names
  */
 
-import { nameKeys } from './normalize.js';
+import { holdsWords, nameKeys } from './normalize.js';
 
 /**
  * Each city under every name that CORDIS holds or that is common in English, as `nameKey()` leaves
@@ -154,22 +154,21 @@ function contracted(key: string): string {
   return key.replace(/[aou]e/g, (vowels) => vowels.charAt(0));
 }
 
-function holds(text: string, words: string): boolean {
-  return ` ${text} `.includes(` ${words} `);
-}
-
 /**
  * Whether a published city can be one of these names: it holds one as whole words, as `PRAHA 6` and
  * `BRUXELLES BRUSSEL` do, with an umlaut written either way.
  */
 export function isCityNamed(published: string, names: readonly string[]): boolean {
   const isOther = OTHER_PLACES.some(
-    (place) => holds(published, place) && !names.some((name) => holds(name, place)),
+    (place) => holdsWords(published, place) && !names.some((name) => holdsWords(name, place)),
   );
   if (isOther) return false;
   const plain = contracted(published);
   return names.some((name) => {
     const short = contracted(name);
-    return holds(published, name) || (short.length >= MIN_CONTRACTED_LENGTH && holds(plain, short));
+    return (
+      holdsWords(published, name) ||
+      (short.length >= MIN_CONTRACTED_LENGTH && holdsWords(plain, short))
+    );
   });
 }

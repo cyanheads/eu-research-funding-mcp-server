@@ -106,7 +106,7 @@ async function openInstead(statePath: string): Promise<SqliteHandle> {
  * Opens the file, creating it and its tables when missing. A damaged file is replaced by an empty
  * one. Rejects with the errors of `openSqliteHandle`.
  */
-export async function openStateStore(statePath: string): Promise<StateStore> {
+async function openStateStore(statePath: string): Promise<StateStore> {
   const db = (await openIntact(statePath)) ?? (await openInstead(statePath));
 
   return {

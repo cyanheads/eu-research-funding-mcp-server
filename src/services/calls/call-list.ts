@@ -60,7 +60,7 @@ const GrantRecord = z.object({
 type GrantRecord = z.infer<typeof GrantRecord>;
 
 /** What the list holds. */
-export interface CallListContent {
+interface CallListContent {
   /** Label of each type of action, by its code. */
   actionTypes: Map<string, string>;
   /** Every topic with a grant, by its code in lower case. */

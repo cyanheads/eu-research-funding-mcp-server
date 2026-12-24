@@ -8,6 +8,7 @@ import { JsonRpcErrorCode } from '@cyanheads/mcp-ts-core/errors';
 import { escapeMarkdownInline, markdownLink } from '@cyanheads/mcp-ts-core/utils';
 import type { TopicFunding } from '@/services/cordis/types.js';
 import { startCall } from '@/services/services.js';
+import { centsToEuros } from '@/services/text/amounts.js';
 import { readTopicCode } from '@/services/text/topic-code.js';
 import { CONTEXT_FIELDS, CONTEXT_TRAILER } from '../answer-context.js';
 import {
@@ -19,16 +20,9 @@ import {
 } from '../call-output.js';
 import { applyListLimit } from '../count-limit.js';
 import { readFundedTopics } from '../funded-topics.js';
-import {
-  centsToEuros,
-  FundingSchema,
-  formatCount,
-  formatEuros,
-  formatFunding,
-  toFunding,
-} from '../money.js';
+import { FundingSchema, formatCount, formatEuros, formatFunding, toFunding } from '../money.js';
 import { joinNotices, listInWords, mirrorAsOf } from '../notices.js';
-import { formatText } from '../project-output.js';
+import { formatList, formatText } from '../project-output.js';
 import { quoteMarkdown } from '../text-blocks.js';
 import { readTopics, type TopicAnswer } from '../topic-answers.js';
 
@@ -132,7 +126,7 @@ const FoundCallSchema = CallFactsSchema.extend({
     .optional()
     .describe('Notices, newest first. Only when included.'),
   funded: FundedSchema.nullable().describe(
-    'Projects funded under this topic so far. Null when CORDIS does not cover the programme or its copy is not ready.',
+    'Projects funded under this topic so far. Null when CORDIS does not cover the programme or the local copy of its projects is not ready.',
   ),
   served_from: z
     .enum(['live', 'daily_copy'])
@@ -251,13 +245,11 @@ function nothingFundedNotice(calls: readonly CallEntry[]): string | null {
 
 // --- Rendering ---
 
-function formatListed(values: readonly string[]): string {
-  return values.map(escapeMarkdownInline).join(', ') || 'none';
-}
-
 function formatBudget({ action, amount_eur, shared_with, year }: FoundCall['budget'][number]) {
   const others =
-    shared_with.length > 0 ? `; the same amount is also for ${formatListed(shared_with)}` : '';
+    shared_with.length > 0
+      ? `; the same amount is also for ${formatList(shared_with, 'none')}`
+      : '';
   const when = year === null ? 'without a year' : escapeMarkdownInline(year);
   return `- Budget ${when}: ${formatEuros(amount_eur)} for ${escapeMarkdownInline(action)}${others}`;
 }
@@ -305,9 +297,9 @@ function formatFoundCall(call: FoundCall): string[] {
   return [
     ...formatCallFacts(call),
     ...call.budget.map(formatBudget),
-    `- Grant agreements: ${formatListed(call.grant_agreement_types)}`,
+    `- Grant agreements: ${formatList(call.grant_agreement_types, 'none')}`,
     ...call.links.map(({ label, url }) => `- Start a proposal: ${markdownLink(label, url)}`),
-    `- Tags: ${formatListed(call.tags)}; keywords: ${formatListed(call.keywords)}`,
+    `- Tags: ${formatList(call.tags, 'none')}; keywords: ${formatList(call.keywords, 'none')}`,
     `- Updates: ${formatCount(call.updates_count)}${latest}`,
     `- Read: ${origin}, as of ${call.as_of}`,
     ...formatFunded(call.funded),
@@ -333,7 +325,7 @@ function formatEntry(entry: CallEntry): string {
     `## ${heading}`,
     ...(isFound(entry) ? [`- Outcome: ${outcome}${askedFor}`] : []),
     ...(guidance ? [escapeMarkdownInline(guidance)] : []),
-    ...(nearest?.length ? [`- Nearest codes: ${formatListed(nearest)}`] : []),
+    ...(nearest?.length ? [`- Nearest codes: ${formatList(nearest, 'none')}`] : []),
     ...(isFound(entry) ? formatFoundCall(entry) : []),
   ].join('\n');
 }
@@ -386,7 +378,7 @@ export const getCalls = tool('euresearch_get_calls', {
     {
       reason: 'limit_above_cap',
       code: JsonRpcErrorCode.ValidationError,
-      when: 'Clamping is off and a count is above the cap.',
+      when: 'A count is above its cap, on a server set to refuse it rather than lower it.',
       retryable: false,
       recovery: 'Lower the value to the cap named in this message.',
     },
@@ -430,7 +422,7 @@ export const getCalls = tool('euresearch_get_calls', {
       text: [
         ...calls.map(formatEntry),
         ...(deferred.length > 0
-          ? [`**Not read yet, in deferred:** ${formatListed(deferred)}`]
+          ? [`**Not read yet, in deferred:** ${formatList(deferred, 'none')}`]
           : []),
       ].join('\n\n'),
     },

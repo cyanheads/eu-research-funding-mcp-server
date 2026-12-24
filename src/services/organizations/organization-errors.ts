@@ -9,7 +9,7 @@ import type { ProgrammeCode } from '@/services/mirror/types.js';
 import type { OrganizationCandidate, OrganizationResolution } from './types.js';
 
 /** The input that holds the organization. */
-export interface OrganizationParameter {
+interface OrganizationParameter {
   parameter: string;
   /** Programmes still to come, whose participants can be what is meant. */
   pending?: readonly ProgrammeCode[];

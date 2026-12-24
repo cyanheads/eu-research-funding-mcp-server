@@ -17,6 +17,7 @@ import {
 } from '@/services/cohort/types.js';
 import { shareBasis } from '@/services/mirror/programmes.js';
 import { startCall } from '@/services/services.js';
+import { centsToEuros } from '@/services/text/amounts.js';
 import { brusselsDate } from '@/services/text/dates.js';
 import { CONTEXT_FIELDS, CONTEXT_TRAILER } from '../answer-context.js';
 import {
@@ -27,7 +28,7 @@ import {
   readCohort,
 } from '../cohort-answer.js';
 import { applyCountLimit, applyOffset, nextOffset } from '../count-limit.js';
-import { centsToEuros, formatEuros, MoneyBasisSchema } from '../money.js';
+import { formatEuros, MoneyBasisSchema } from '../money.js';
 import { offsetPastEndNotice } from '../notices.js';
 import { formatPage, PAGE_FIELDS } from '../page-output.js';
 import {
@@ -135,7 +136,7 @@ function formatProject(project: ProjectRow): string {
 export const searchProjects = tool('euresearch_search_projects', {
   title: 'Search EU-funded projects',
   description:
-    'Find research projects that the EU has funded, from FP1 to Horizon Europe, by subject, programme, call, scheme, country, organization, date, or grant size. Returns for each its dates, status, whole grant, coordinator, and countries, and with a participant filter also who matched and how much each received. The same filters in euresearch_search_organizations rank the organizations of these projects, and in euresearch_analyze_funding give their totals, so keep the arguments and never add up rows. Read a project in full, with its objective and all participants, using euresearch_get_projects. For calls to apply to use euresearch_search_calls.',
+    'Find research projects that the EU has funded, from FP1 to Horizon Europe, by subject, programme, call, scheme, country, organization, date, or grant size. Returns for each its dates, status, whole grant, coordinator, and countries, and with a participant filter also who matched and the EU contribution to each. The same filters in euresearch_search_organizations rank the organizations of these projects, and in euresearch_analyze_funding give their totals, so keep the arguments and never add up rows. Read a project in full, with its objective and all participants, using euresearch_get_projects. For calls to apply to use euresearch_search_calls.',
   annotations: { readOnlyHint: true, openWorldHint: true },
   input: CohortFiltersSchema.extend({
     sort: blankAsUnset(z.enum(PROJECT_SORTS).optional()).describe(
@@ -176,7 +177,7 @@ export const searchProjects = tool('euresearch_search_projects', {
     {
       reason: 'mirror_unavailable',
       code: JsonRpcErrorCode.ConfigurationError,
-      when: 'The SQLite driver or mirror directory cannot be used.',
+      when: 'This server cannot keep a local copy.',
       retryable: false,
       thrownBy: 'service',
       recovery:
@@ -246,7 +247,7 @@ export const searchProjects = tool('euresearch_search_projects', {
     {
       reason: 'limit_above_cap',
       code: JsonRpcErrorCode.ValidationError,
-      when: 'Clamping is off and a count is above the cap.',
+      when: 'A count is above its cap, on a server set to refuse it rather than lower it.',
       retryable: false,
       thrownBy: 'service',
       recovery: 'Lower the value to the cap named in this message.',

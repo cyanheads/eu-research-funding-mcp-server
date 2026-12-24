@@ -14,7 +14,7 @@ import { brusselsDate } from '@/services/text/dates.js';
 import { grantNumberForms } from '@/services/text/normalize.js';
 import { CONTEXT_FIELDS, CONTEXT_TRAILER, type Source } from '../answer-context.js';
 import { applyListLimit } from '../count-limit.js';
-import { joinNotices, listInWords, mirrorAsOf } from '../notices.js';
+import { joinNotices, listInWords, mirrorAsOf, SHARED_OUTPUT_NOTICE } from '../notices.js';
 import {
   formatProjectDetail,
   PARTICIPANT_CHOICES,
@@ -221,9 +221,7 @@ function noticeOf(
         ({ report }) => report?.status === 'ok',
         () => 'Reports are written by the projects and not independently checked.',
       ),
-      withOutputs.length > 1
-        ? 'An output can belong to several projects, so counts do not add up across projects.'
-        : null,
+      withOutputs.length > 1 ? SHARED_OUTPUT_NOTICE : null,
     ],
   });
 }
@@ -347,7 +345,7 @@ export const getProjects = tool('euresearch_get_projects', {
     {
       reason: 'mirror_unavailable',
       code: JsonRpcErrorCode.ConfigurationError,
-      when: 'Only acronyms were sent, and the SQLite driver or mirror directory cannot be used.',
+      when: 'Only acronyms were sent, and this server cannot keep a local copy to look them up in.',
       retryable: false,
       thrownBy: 'service',
       recovery:
@@ -356,7 +354,7 @@ export const getProjects = tool('euresearch_get_projects', {
     {
       reason: 'limit_above_cap',
       code: JsonRpcErrorCode.ValidationError,
-      when: 'Clamping is off and a count is above the cap.',
+      when: 'A count is above its cap, on a server set to refuse it rather than lower it.',
       retryable: false,
       thrownBy: 'service',
       recovery: 'Lower the value to the cap named in this message.',

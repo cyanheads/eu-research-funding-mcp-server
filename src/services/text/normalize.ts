@@ -35,6 +35,14 @@ function respell(text: string, letters: ReadonlyMap<string, string>): string {
   return Array.from(text, (char) => letters.get(char) ?? char).join('');
 }
 
+/** Sorts after every text that starts with the one in front of it. */
+export const LAST_CHARACTER = '\u{10FFFF}';
+
+/** Whether a text holds these words in a row, as whole words that `between` separates. */
+export function holdsWords(text: string, words: string, between = ' '): boolean {
+  return `${between}${text}${between}`.includes(`${between}${words}${between}`);
+}
+
 /**
  * Text as the full-text indexes hold it, and as queries ask for it: accents and invisible characters
  * removed, letters such as `ø` and `ł` as `o` and `l`, raised and lowered digits as plain ones
@@ -152,11 +160,12 @@ const GRANT_DOI = /^(?:(?:https?:\/\/)?(?:dx\.)?doi\.org\/|doi:\s*)?10\.3030\/([
 const PROJECT_URL = /^(?:https?:\/\/)?cordis\.europa\.eu\/project\/id\/([^/?#]+)/i;
 const GRANT_NUMBER = /^[A-Za-z0-9._\-*+/]{1,26}$/;
 
-function decodePercent(text: string): string {
+/** A part of a URL with its `%` escapes read, or as it stands when they cannot be. */
+export function decodePercent(text: string): string {
   try {
     return decodeURIComponent(text);
   } catch (error) {
-    // A stray `%` is part of what was typed, and no grant number holds one.
+    // A stray `%` is part of what was typed, and no grant number or code holds one.
     if (error instanceof URIError) return text;
     throw error;
   }

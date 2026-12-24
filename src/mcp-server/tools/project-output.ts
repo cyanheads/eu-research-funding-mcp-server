@@ -8,9 +8,19 @@ import { z } from '@cyanheads/mcp-ts-core';
 import { escapeMarkdownInline, markdownLink } from '@cyanheads/mcp-ts-core/utils';
 import { type CodeTitle, isRunning, type ProjectSummary } from '@/services/cordis/types.js';
 import { cordisProjectUrl } from '@/services/mirror/programmes.js';
-import { centsToEuros, countOf, formatEuros } from './money.js';
+import { centsToEuros } from '@/services/text/amounts.js';
+import { countOf, formatEuros } from './money.js';
 
-const CodeTitleSchema = z.object({
+/** What the values of a participant's role stand for. */
+export const ROLE_MEANINGS =
+  'coordinator, participant, thirdParty (linked to a participant), associatedPartner (takes part without EU money of its own), partner, or internationalPartner.';
+
+/** What the values of a participant's activity type stand for. */
+export const ACTIVITY_TYPE_MEANINGS =
+  'HES: higher education. REC: research organization. PRC: private company. PUB: public body. OTH: other.';
+
+/** A code of a programme part or call topic, with its title. */
+export const CodeTitleSchema = z.object({
   code: z.string().describe('Code as published.'),
   title: z.string().nullable().describe('Published title. Null where the programme gives none.'),
 });
@@ -94,9 +104,9 @@ export function formatFlag(value: boolean | null): string {
   return value ? 'yes' : 'no';
 }
 
-/** A list for text, or `none published`. */
-export function formatList(values: readonly string[]): string {
-  return values.length === 0 ? 'none published' : values.map(escapeMarkdownInline).join(', ');
+/** A list for text, or `none` when it is empty. */
+export function formatList(values: readonly string[], none = 'none published'): string {
+  return values.length === 0 ? none : values.map(escapeMarkdownInline).join(', ');
 }
 
 /** `code (title)`, the code alone without a title, or `not published`. */

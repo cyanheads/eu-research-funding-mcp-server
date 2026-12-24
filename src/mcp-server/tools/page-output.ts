@@ -4,7 +4,7 @@
  */
 
 import { z } from '@cyanheads/mcp-ts-core';
-import { formatCount } from './money.js';
+import { countOf, formatCount } from './money.js';
 
 /** Fields for `output` beside the rows of a page. */
 export const PAGE_FIELDS = {
@@ -33,7 +33,7 @@ export function formatPage(
       ? `None shown at offset ${offset}.`
       : `Shown: ${formatCount(offset + 1)} to ${formatCount(offset + shown)}, from offset ${offset}.`;
   return [
-    `**${formatCount(total)} ${total === 1 ? one : many}.**`,
+    `**${countOf(total, one, many)}.**`,
     range,
     next_offset === undefined ? '' : `Next page: offset ${next_offset}.`,
   ]

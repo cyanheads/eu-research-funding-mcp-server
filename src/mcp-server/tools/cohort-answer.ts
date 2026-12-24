@@ -101,7 +101,7 @@ function recordsWithoutPicNotice(records: readonly string[]): string | null {
 const RELATED_INSTITUTES_NOTICE =
   'Institutes linked to a university are often registered as REC, which activity_type HES leaves out.';
 
-export interface CohortAnswer {
+interface CohortAnswer {
   /** The tool's own inputs that shape the answer, defaults included. */
   applied: AppliedFilters;
   /** Of the projects counted, those found only through records joined by name. */

@@ -5,7 +5,7 @@
 
 import { tool, z } from '@cyanheads/mcp-ts-core';
 import { JsonRpcErrorCode } from '@cyanheads/mcp-ts-core/errors';
-import { escapeMarkdownInline, markdown } from '@cyanheads/mcp-ts-core/utils';
+import { escapeMarkdownInline } from '@cyanheads/mcp-ts-core/utils';
 import {
   blankAsUnset,
   CohortFiltersSchema,
@@ -18,6 +18,7 @@ import {
 import type { CallScope, ProgrammeCode } from '@/services/mirror/types.js';
 import { parseOrganizationInput } from '@/services/organizations/organization-input.js';
 import { startCall } from '@/services/services.js';
+import { centsToEuros } from '@/services/text/amounts.js';
 import { toNameFtsQuery } from '@/services/text/fts-query.js';
 import { organizationKeys } from '@/services/text/normalize.js';
 import { CONTEXT_FIELDS, CONTEXT_TRAILER } from '../answer-context.js';
@@ -37,7 +38,6 @@ import {
 } from '../cohort-figures.js';
 import { applyCountLimit, applyOffset, nextOffset } from '../count-limit.js';
 import {
-  centsToEuros,
   countOf,
   FundingSchema,
   formatCount,
@@ -47,6 +47,7 @@ import {
 } from '../money.js';
 import { listInWords, offsetPastEndNotice } from '../notices.js';
 import { formatPage, PAGE_FIELDS } from '../page-output.js';
+import { inCode } from '../text-blocks.js';
 
 const MAX_ORGANIZATIONS = 200;
 
@@ -187,8 +188,6 @@ function rankingNotices({ cohort, name, partnerOf }: Question, total: number): (
 
 // --- Text ---
 
-const inCode = (text: string) => markdown().inlineCode(text).build();
-
 function formatProjects({
   coordinated_count,
   project_count,
@@ -234,7 +233,7 @@ function formatOrganization(organization: Organization, rank: number): string {
 export const searchOrganizations = tool('euresearch_search_organizations', {
   title: 'Rank organizations in EU-funded projects',
   description:
-    'Rank the organizations that take part in a set of EU-funded projects: who works on a subject, who wins a call, who an organization works with (partner_of), or who several named projects have in common (projects alone). Also finds the PIC of an organization by words of its name. Returns for each its projects, how many it coordinates, and the EU contribution to it alone, counted only within the filters. Takes the same filters as euresearch_search_projects, which lists the projects, and euresearch_analyze_funding, which gives totals, so keep the arguments. Without programmes or projects this covers FP7, H2020, and HORIZON, while those two start at FP1. For one organization across all programmes use euresearch_get_organization.',
+    'Rank the organizations that take part in a set of EU-funded projects: who works on a subject, who wins a call, who an organization works with (partner_of), or who several named projects have in common (send projects alone). Also finds the PIC of an organization by words of its name. Returns for each its projects, how many it coordinates, and the EU contribution to it alone, counted only within the filters. Takes the same filters as euresearch_search_projects, which lists the projects, and euresearch_analyze_funding, which gives totals, so keep the arguments. Without programmes or projects this covers FP7, H2020, and HORIZON, while those two start at FP1. For one organization across all programmes use euresearch_get_organization.',
   annotations: { readOnlyHint: true, openWorldHint: true },
   input: CohortFiltersSchema.extend({
     name: blankAsUnset(z.string().optional()).describe(
@@ -283,7 +282,7 @@ export const searchOrganizations = tool('euresearch_search_organizations', {
     {
       reason: 'mirror_unavailable',
       code: JsonRpcErrorCode.ConfigurationError,
-      when: 'The SQLite driver or mirror directory cannot be used.',
+      when: 'This server cannot keep a local copy.',
       retryable: false,
       thrownBy: 'service',
       recovery:
@@ -352,7 +351,7 @@ export const searchOrganizations = tool('euresearch_search_organizations', {
     {
       reason: 'limit_above_cap',
       code: JsonRpcErrorCode.ValidationError,
-      when: 'Clamping is off and a count is above the cap.',
+      when: 'A count is above its cap, on a server set to refuse it rather than lower it.',
       retryable: false,
       thrownBy: 'service',
       recovery: 'Lower the value to the cap named in this message.',

@@ -6,7 +6,6 @@
 
 import { describe, expect, it } from 'vitest';
 import {
-  centsToEuros,
   FundingSchema,
   formatCount,
   formatEuros,
@@ -14,6 +13,7 @@ import {
   toFunding,
 } from '@/mcp-server/tools/money.js';
 import type { FundingSums, ShareSums } from '@/services/mirror/types.js';
+import { centsToEuros } from '@/services/text/amounts.js';
 
 function shares(sums: Partial<ShareSums>): ShareSums {
   return {

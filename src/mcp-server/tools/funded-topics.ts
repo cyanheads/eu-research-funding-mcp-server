@@ -22,7 +22,7 @@ const DATASET_OF: ReadonlyMap<string | null, DatasetId> = new Map([
   ['H2020', 'projects:H2020'],
 ]);
 
-export interface FundedTopics {
+interface FundedTopics {
   /** Datasets that were counted. Empty when none was. */
   datasets: LoadedDataset[];
   /** Says that counts are missing although CORDIS may have them. Null otherwise. */

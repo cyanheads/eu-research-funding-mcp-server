@@ -12,10 +12,13 @@ import type {
   ProjectLookup,
   ProjectRecord,
 } from '@/services/cordis/types.js';
-import { projectProgrammes, projectsDataset } from '@/services/mirror/programmes.js';
+import {
+  PROJECT_DATASETS,
+  projectProgrammes,
+  projectsDataset,
+} from '@/services/mirror/programmes.js';
 import {
   type CallScope,
-  type DatasetId,
   type DatasetNeed,
   type LoadedDataset,
   PROGRAMME_CODES,
@@ -27,8 +30,6 @@ import { readOptional } from './optional-read.js';
 
 /** Longest the first look into the local copy may take. CORDIS answers a grant number without it. */
 const COPY_LIMIT_MS = 10_000;
-
-const PROJECT_DATASETS: readonly DatasetId[] = PROGRAMME_CODES.map(projectsDataset);
 
 interface AnswerContext {
   /** Datasets of the local copy that this answer rests on. */
@@ -89,7 +90,7 @@ function unknownGuidance(value: string): string {
 // --- Sources ---
 
 /** How far a lookup goes. */
-export interface LookupOptions {
+interface LookupOptions {
   /**
    * Whether an acronym waits for programmes that are not loaded. Without, one that no loaded
    * programme has is `not_found` with the others in `pending`. A grant number never waits.

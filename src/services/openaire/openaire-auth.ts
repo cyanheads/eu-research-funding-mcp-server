@@ -38,7 +38,7 @@ const TokenSchema = z.object({
   expires_in: z.coerce.number().positive(),
 });
 
-export interface OpenAireCredentials {
+interface OpenAireCredentials {
   readonly clientId: string;
   readonly clientSecret: string;
 }

@@ -8,7 +8,7 @@
  */
 
 import { z } from '@cyanheads/mcp-ts-core';
-import { cordisProjectUrl, DOCUMENT_PROGRAMMES, shareOf } from '@/services/mirror/programmes.js';
+import { cordisResultsUrl, DOCUMENT_PROGRAMMES, shareOf } from '@/services/mirror/programmes.js';
 import { PROGRAMME_CODES, type ProgrammeCode } from '@/services/mirror/types.js';
 import { isCalendarDate } from '@/services/text/dates.js';
 import { organizationKey, parseEuroCents } from '@/services/text/normalize.js';
@@ -16,15 +16,18 @@ import {
   isNameOfNobody,
   NO_DESCRIPTION,
   NO_NAME,
+  publishedPic,
   publishedProse,
   publishedText,
   publishedWebsite,
+  sortedUnique,
 } from './source-text.js';
 import {
+  CORDIS_PRIORITY_NAMES,
   type Deliverable,
   type LiveProject,
+  neverStarted,
   POLICY_PRIORITIES,
-  type PolicyPriority,
   type ProjectParticipant,
 } from './types.js';
 
@@ -100,15 +103,6 @@ type Association = z.infer<typeof AssociationSchema>;
 type Category = z.infer<typeof CategorySchema>;
 type SourceText = string | null | undefined;
 
-/** Codes of the policy priorities, each a category of the project. */
-const PRIORITY_CODES = {
-  ai: 'ai',
-  biodiversity: 'biodiversity',
-  clean_air: 'cleanAir',
-  climate: 'climate',
-  digital_agenda: 'digitalAgenda',
-} as const satisfies Record<PolicyPriority, string>;
-
 /** Undoes the CSV quoting that a few records carry inside their JSON: `"INSTITUTE ""NAME"""`. */
 function unquoted(text: SourceText): string {
   const inner = /^"((?:[^"]|"")*)"$/.exec(text?.trim() ?? '')?.[1];
@@ -143,10 +137,6 @@ function categoriesOf(categories: Category[] | null | undefined, classification:
   return (categories ?? []).filter((entry) => entry.attributes?.classification === classification);
 }
 
-function sortedUnique(values: (string | null)[]): string[] {
-  return [...new Set(values)].filter((value) => value !== null).sort();
-}
-
 /** Programme parts or topics, each code once, in the order CORDIS lists them. */
 function codesOf(associations: Association[]) {
   const codes = associations.flatMap(({ attributes, code, title }) => {
@@ -179,7 +169,7 @@ function toParticipant({
     name: published(legalName) ?? NO_NAME,
     net_cents: cents(attributes?.netEcContribution),
     nuts: published(region('relatedNutsCode')?.nutsCode),
-    pic: id && /^\d{9}$/.test(id) ? id : null,
+    pic: publishedPic(id),
     role: attributes?.type ?? 'participant',
     short_name: published(shortName),
     sme: flag(attributes?.sme),
@@ -240,7 +230,7 @@ function deliverablesOf(results: Association[], projectId: string): Deliverable[
       type: published(categoriesOf(relations?.categories, 'deliverableType')[0]?.title),
       url:
         published(relations?.associations?.find(({ physUrl }) => physUrl)?.physUrl) ??
-        `${cordisProjectUrl(projectId)}/results`,
+        cordisResultsUrl(projectId),
     }));
 }
 
@@ -304,13 +294,13 @@ export function mapCordisRecord(json: unknown): LiveProject | null {
       grant_doi: published(record.identifiers?.grantDoi),
       id: record.id,
       keywords: published(record.keywords),
-      never_started: Boolean(startDate && terminationDate && terminationDate <= startDate),
+      never_started: neverStarted({ start_date: startDate, termination_date: terminationDate }),
       objective: publishedProse(unquoted(record.objective)),
       participant_count: countOrganizations(participants),
       participants,
       policy_priorities: POLICY_PRIORITIES.flatMap((priority) => {
-        const weight = priorities.find(({ code }) => code === PRIORITY_CODES[priority])?.attributes
-          ?.weight;
+        const weight = priorities.find(({ code }) => code === CORDIS_PRIORITY_NAMES[priority])
+          ?.attributes?.weight;
         return weight ? [{ priority, weight: Number(weight) }] : [];
       }),
       programme,

@@ -18,7 +18,7 @@ import { searchOutputs } from './search-outputs.tool.js';
 import { searchProjects } from './search-projects.tool.js';
 import { searchReports } from './search-reports.tool.js';
 
-export interface ToolSettings {
+interface ToolSettings {
   /** Whether callers can delete a staged canvas. */
   drop: boolean;
   /**

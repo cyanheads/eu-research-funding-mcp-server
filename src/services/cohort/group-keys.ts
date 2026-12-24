@@ -4,8 +4,8 @@
  */
 
 import { PROGRAMMES } from '@/services/mirror/programmes.js';
+import { STATIC_LISTS } from '@/services/reference/static-lists.js';
 import type { ReferenceEntry } from '@/services/reference/types.js';
-import { staticReference } from '@/services/reference/vocabulary.js';
 import {
   type GroupKey,
   PARTICIPANT_GROUP_KEYS,
@@ -131,9 +131,9 @@ function labelsOf(entries: readonly ReferenceEntry[]): ReadonlyMap<string, strin
 /** Names of the codes that CORDIS publishes no title for. */
 const FIXED_LABELS: Partial<Record<GroupKey, ReadonlyMap<string, string>>> = {
   programme: new Map(Object.values(PROGRAMMES).map(({ code, name }) => [code, name])),
-  country: labelsOf(staticReference('countries')),
-  activity_type: labelsOf(staticReference('activity_types')),
-  role: labelsOf(staticReference('roles')),
+  country: labelsOf(STATIC_LISTS.countries),
+  activity_type: labelsOf(STATIC_LISTS.activity_types),
+  role: labelsOf(STATIC_LISTS.roles),
   sme: new Map([
     ['true', 'Small or medium-sized enterprise'],
     ['false', 'Not a small or medium-sized enterprise'],

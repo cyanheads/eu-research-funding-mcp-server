@@ -12,7 +12,7 @@ import { CONTEXT_FIELDS, CONTEXT_TRAILER } from '../answer-context.js';
 export const dataframeDrop = tool('euresearch_dataframe_drop', {
   title: 'Delete staged EU funding tables',
   description:
-    'Delete the tables that euresearch_analyze_funding staged under a canvas_id, for every user of that ID. They expire on their own, so this is only for giving back memory early, once no more SQL will be run on them. Only this copy is deleted, and staging the same filters again brings it back under a new canvas_id.',
+    'Delete the tables that euresearch_analyze_funding staged under a canvas_id, for every user of that ID. They expire on their own, so this is only for giving back memory early, once no more SQL will be run on them. Only the staged copy is deleted: staging the same filters again makes it anew under a new canvas_id.',
   annotations: {
     readOnlyHint: false,
     destructiveHint: true,

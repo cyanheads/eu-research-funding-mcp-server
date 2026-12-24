@@ -10,7 +10,7 @@ import {
   schemeAlias,
 } from '@/services/reference/aliases.js';
 import { unknownCode } from '@/services/reference/suggestions.js';
-import { codeKey, nameKey } from '@/services/text/normalize.js';
+import { codeKey, holdsWords, nameKey } from '@/services/text/normalize.js';
 
 /** Most values that an error suggests. */
 const MAX_SUGGESTIONS = 10;
@@ -40,10 +40,6 @@ function programmeKey(name: string): string {
 /** Keys of `Horizon Europe (HORIZON)`: with and without the code in brackets. */
 function nameKeys(name: string): string[] {
   return [name, name.replace(/\s*\([^)]*\)$/, '')].map(programmeKey);
-}
-
-function holdsWords(text: string, words: string): boolean {
-  return ` ${text} `.includes(` ${words} `);
 }
 
 /**
@@ -124,7 +120,7 @@ function readActionCodes(db: SqliteHandle): ActionCode[] {
 
 /** Whether a code has these parts in a row, so that `IA` is in `HORIZON-IA` and not in `HORIZON-RIA`. */
 function hasParts(code: string, parts: string): boolean {
-  return `-${codeKey(code)}-`.includes(`-${parts}-`);
+  return holdsWords(codeKey(code), parts, '-');
 }
 
 function matchActionCodes(codes: readonly ActionCode[], text: string): Pick<ActionCode, 'code'>[] {

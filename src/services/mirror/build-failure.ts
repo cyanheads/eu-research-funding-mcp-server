@@ -30,6 +30,11 @@ export function errorCode(error: unknown): string | null {
   return errorCode(error.cause);
 }
 
+/** Whether SQLite found a file locked by another connection, by the plain code or an extended one. */
+export function isBusy(error: unknown): boolean {
+  return errorCode(error)?.startsWith('SQLITE_BUSY') ?? false;
+}
+
 /** Whether SQLite found a file damaged. Its extended codes start with the plain one. */
 export function isDamaged(error: unknown): boolean {
   const code = errorCode(error);
