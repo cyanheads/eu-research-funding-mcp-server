@@ -19,6 +19,14 @@ export interface OrganizationParameter {
 
 const OPENAIRE_UNREAD = ' OpenAIRE could not be read, so names that only it knows were not tried.';
 
+/** Said when no organization to choose from has a PIC, as the main record of nearly every one has. */
+export const NONE_WITH_PIC =
+  'None of these has a PIC, so the main record can be missing here, often since its name is in its own language. euresearch_search_organizations with name set to one distinctive word finds it.';
+
+export function hasNoPic(candidates: readonly OrganizationCandidate[]): boolean {
+  return candidates.every(({ pic }) => pic === null);
+}
+
 function countOfProjects(count: number): string {
   return `${count} ${count === 1 ? 'project' : 'projects'}`;
 }
@@ -49,12 +57,13 @@ export function organizationError(
   const more = has_more
     ? ' More organizations fit. euresearch_search_organizations with name finds them.'
     : '';
+  const incomplete = hasNoPic(candidates) ? ` ${NONE_WITH_PIC}` : '';
   const loading =
     pending.length > 0
       ? ` Still loading: ${pending.join(', ')}. When none of these is right, repeat the call in a minute.`
       : '';
   return validationError(
-    `${input} does not name one organization for certain. Candidates: ${candidates.map(describeCandidate).join('; ')}.${more}${note}${loading}`,
+    `${input} does not name one organization for certain. Candidates: ${candidates.map(describeCandidate).join('; ')}.${incomplete}${more}${note}${loading}`,
     {
       reason: 'ambiguous_organization',
       parameter,

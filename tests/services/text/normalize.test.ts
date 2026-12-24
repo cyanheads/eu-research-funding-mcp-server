@@ -173,6 +173,8 @@ describe('grantNumberForms', () => {
     [' 101000001\n', ['101000001']],
     ['“101000001”', ['101000001']],
     ["'101000001'", ['101000001']],
+    ['101000001/', ['101000001']],
+    ['ZZK5-CT-2001-00001//', ['ZZK5-CT-2001-00001']],
     ['ZZK5–CT–2001–00001', ['ZZK5-CT-2001-00001']],
     ['ZZK5\u2011CT\u20112001\u201100001', ['ZZK5-CT-2001-00001']],
     ['https://cordis.europa.eu/project/id/ZZK5%E2%80%93CT', ['ZZK5-CT']],
@@ -194,6 +196,7 @@ describe('grantNumberForms', () => {
 
   it.each([
     '',
+    '/',
     'INVENT',
     'Invented cells 2',
     '1'.repeat(27),

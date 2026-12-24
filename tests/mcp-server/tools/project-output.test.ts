@@ -69,7 +69,7 @@ describe('toProjectFacts and their text', () => {
       '- Topic: HORIZON-CL5-2021-D2-01-11 (Invented cells); call: HORIZON-CL5-2021-D2-01; scheme: HORIZON-RIA',
       '- Status: SIGNED; running: yes; 2022-09-01 to 2025-08-31; signed 2022-05-12',
       '- Whole grant: €2,073,781.25; total cost: €2,500,000.50',
-      '- Participants: 1,234; countries: BE, EL',
+      '- Participants: 1,234 organizations; countries: BE, EL',
       '- Fields of science: chemistry, electric energy',
       '- Grant DOI: 10.3030/101000001; [CORDIS page](<https://cordis.europa.eu/project/id/101000001>)',
     ]);
@@ -85,7 +85,7 @@ describe('toProjectFacts and their text', () => {
       '- Topic: not published; call: not published; scheme: not published',
       '- Status: not published; running: unknown; not published to not published; signed not published',
       '- Whole grant: not published; total cost: not published',
-      '- Participants: 0; countries: none published',
+      '- Participants: 0 organizations; countries: none published',
       '- Fields of science: none published',
       '- Grant DOI: not published; [CORDIS page](<https://cordis.europa.eu/project/id/ZZ*0001>)',
     ]);

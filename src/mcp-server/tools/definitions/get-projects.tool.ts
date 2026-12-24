@@ -15,7 +15,12 @@ import { grantNumberForms } from '@/services/text/normalize.js';
 import { CONTEXT_FIELDS, CONTEXT_TRAILER, type Source } from '../answer-context.js';
 import { applyListLimit } from '../count-limit.js';
 import { joinNotices, listInWords, mirrorAsOf } from '../notices.js';
-import { formatProjectDetail, PROJECT_DETAIL_FIELDS, toProjectDetail } from '../project-detail.js';
+import {
+  formatProjectDetail,
+  PARTICIPANT_CHOICES,
+  PROJECT_DETAIL_FIELDS,
+  toProjectDetail,
+} from '../project-detail.js';
 import { type FoundProject, lookUpProjects, type ProjectAnswer } from '../project-lookup.js';
 import {
   type PartStatus,
@@ -101,13 +106,27 @@ function sayOf(
   test: (parts: ProjectParts, answer: FoundProject) => boolean,
   sentence: (numbers: string, isOne: boolean) => string,
 ): string | null {
-  // An acronym and a grant number can stand for the same project.
-  const numbers = new Set(
-    entries.flatMap(({ answer, parts }) =>
-      parts && test(parts, answer) ? [answer.project.id] : [],
-    ),
+  const numbers = entries.flatMap(({ answer, parts }) =>
+    parts && test(parts, answer) ? [answer.project.id] : [],
   );
-  return numbers.size > 0 ? sentence(listInWords([...numbers]), numbers.size === 1) : null;
+  return numbers.length > 0 ? sentence(listInWords(numbers), numbers.length === 1) : null;
+}
+
+/** Entries by the project they stand for. One that was not found stands for itself. */
+function groupByProject(entries: readonly Entry[]): Entry[][] {
+  const groups = Map.groupBy(entries, (entry) => (entry.parts ? entry.answer.project.id : entry));
+  return [...groups.values()];
+}
+
+/** Names the entries that stand for one project. */
+function sameProjectNotice(groups: readonly Entry[][]): string | null {
+  const sentences = groups
+    .filter((group) => group.length > 1)
+    .map((group) => {
+      const requested = group.map(({ answer }) => answer.requested.trim());
+      return `${listInWords(requested)} are one project, which is here once.`;
+    });
+  return sentences.length > 0 ? sentences.join(' ') : null;
 }
 
 /** Says that an acronym was looked up while some programmes were not loaded. */
@@ -149,11 +168,16 @@ function hasOnlyZeroAmounts({ project }: FoundProject): boolean {
   return Boolean(project.grant_cents) && amounts.length > 0 && amounts.every((it) => it === 0);
 }
 
-function noticeOf(entries: readonly Entry[], limitNotice: string | null): string | undefined {
+/** `scope` holds what was said about the entries before those for one project were joined. */
+function noticeOf(
+  entries: readonly Entry[],
+  scope: readonly (string | null)[],
+  limitNotice: string | null,
+): string | undefined {
   const withOutputs = entries.filter(({ parts }) => parts?.outputs?.status === 'ok');
   return joinNotices({
     scope: [
-      pendingNotice(entries),
+      ...scope,
       sayOf(
         entries,
         (_, { isMissingFromCopy }) => isMissingFromCopy,
@@ -266,9 +290,19 @@ export const getProjects = tool('euresearch_get_projects', {
       .describe(
         'Parts to add. deliverables: descriptions and files (H2020, HORIZON). report: the latest report in full, which for some projects is over 200,000 characters (FP6 to HORIZON). outputs: counts, citations, and the 5 most cited (FP7 to HORIZON). links: CORDIS, grant DOI, and call page.',
       ),
+    participants: z
+      .enum(PARTICIPANT_CHOICES)
+      .default('all')
+      .describe(
+        'Which participants to list. coordinator keeps the answer short for a project with many. participant_count and countries cover all either way.',
+      ),
   }),
   output: z.object({
-    results: z.array(ResultSchema).describe('One result per entry read, in the order asked.'),
+    results: z
+      .array(ResultSchema)
+      .describe(
+        'One result per entry read, in the order asked. Entries for one project share one.',
+      ),
     deferred: z
       .array(z.string())
       .describe('Entries of projects that were not read. Send them in another call.'),
@@ -336,15 +370,23 @@ export const getProjects = tool('euresearch_get_projects', {
     );
     const { deferred, notice, read } = applyListLimit(values, MAX_PROJECTS, 'projects');
     const include = new Set(input.include);
+    const { participants } = input;
 
-    const entries = await Promise.all(
+    const partsById = new Map<string, Promise<ProjectParts>>();
+    const readParts = (answer: FoundProject): Promise<ProjectParts> => {
+      const { id } = answer.project;
+      const parts = partsById.get(id) ?? readProjectParts(answer, include, call);
+      partsById.set(id, parts);
+      return parts;
+    };
+    const asked = await Promise.all(
       lookUpProjects(read, call).map(async (lookup): Promise<Entry> => {
         const answer = await lookup;
-        return answer.outcome === 'found'
-          ? { answer, parts: await readProjectParts(answer, include, call) }
-          : { answer };
+        return answer.outcome === 'found' ? { answer, parts: await readParts(answer) } : { answer };
       }),
     );
+    const groups = groupByProject(asked);
+    const entries = groups.flatMap(([first]) => first ?? []);
     const errors = entries.flatMap(({ answer }) => ('error' in answer ? [answer.error] : []));
     if (errors.length === entries.length) throw errors[0];
 
@@ -354,7 +396,7 @@ export const getProjects = tool('euresearch_get_projects', {
       ...(parts?.datasets ?? []),
     ]);
     ctx.enrich({
-      notice: noticeOf(entries, notice),
+      notice: noticeOf(entries, [sameProjectNotice(groups), pendingNotice(asked)], notice),
       source: sourcesOf(entries),
       mirror_as_of: mirrorAsOf(datasets),
     });
@@ -368,7 +410,7 @@ export const getProjects = tool('euresearch_get_projects', {
       results: entries.map(({ answer, parts }): Result => {
         const { requested } = answer;
         if (parts) {
-          const detail = toProjectDetail(answer, parts, include, today);
+          const detail = toProjectDetail(answer, parts, { include, participants, today });
           return { requested, outcome: 'found', ...detail };
         }
         const { guidance, outcome } = answer;

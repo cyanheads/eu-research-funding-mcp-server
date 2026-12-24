@@ -531,8 +531,17 @@ describe('countries', () => {
 describe('a place', () => {
   it.each([
     ['be24', { kind: 'nuts', prefix: 'BE24' }, 'NUTS region BE24'],
-    ['New York', { kind: 'city', city_key: 'new york' }, 'city new york'],
-    ['ITC4', { kind: 'city', city_key: 'itc4' }, 'city itc4'],
+    [
+      'Louvain',
+      { kind: 'city', city_keys: ['leuven'], closest: [] },
+      'city Louvain, published as: leuven',
+    ],
+    [
+      'Leuvenn',
+      { kind: 'city', city_keys: [], closest: ['leuven'] },
+      'city Leuvenn, which no participant is in. Closest names: leuven',
+    ],
+    ['ITC4', { kind: 'city', city_keys: [], closest: [] }, 'city ITC4, which no participant is in'],
   ])('%s is shown as what it was taken for', async (place, filter, applied) => {
     const cohort = await (await everything()).resolve({ place });
     expect(cohort.participant).toMatchObject({ place: filter });
@@ -548,7 +557,9 @@ describe('a city', () => {
 
   it.each([
     // Whole words of a city, so that a part of a longer name finds it.
-    ['York', ['1', '2']],
+    ['Newcastle upon', ['5']],
+    // `New York` is another place, and has its own name.
+    ['York', ['1']],
     ['new york', ['2']],
     ['Yor', []],
     ['York New', []],

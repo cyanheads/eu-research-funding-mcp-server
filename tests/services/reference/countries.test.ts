@@ -39,6 +39,25 @@ describe('a country', () => {
     );
   });
 
+  it.each([
+    ['EL', ['Ελλάδα', 'ΕΛΛΑΔΑ', 'Ελλάδα'.normalize('NFD'), 'Гърция', 'Görögország', 'Řecko']],
+    ['HU', ['Magyarország', 'Ungarn', 'Maďarsko', 'Unkari']],
+    ['FI', ['Suomi', 'Soome']],
+    ['SE', ['Sverige', 'Zviedrija']],
+    ['DE', ['Nemecko', 'Tyskland', 'Vokietija', 'an Ghearmáin']],
+    ['CZ', ['Česko', 'Cesko', 'Csehország']],
+    ['UA', ['Україна', 'Ukrajina']],
+    ['IS', ['Ísland', 'Island']],
+    ['JP', ['日本', 'Japāna']],
+    ['US', ['Sjedinjene Američke Države', 'Yhdysvallat']],
+    ['RS', ['Србија', 'Srbija', 'Szerbia']],
+    ['UK', ['Spojené kráľovstvo', 'Storbritannien']],
+  ])('%s is found by its name in its own language and those of the EU', (code, texts) => {
+    expect(texts.map((text) => [text, findCountry(text)?.code])).toEqual(
+      texts.map((text) => [text, code]),
+    );
+  });
+
   it.each(['Atlantis', 'Korea', 'EU', 'Europe', 'XX', '', '--', 'Belgium and France'])(
     'is not found by %j',
     (text) => {

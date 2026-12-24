@@ -403,7 +403,7 @@ describe('a cohort', () => {
 });
 
 it.each([
-  ['York', ['101', '102']],
+  ['York', ['101', '104']],
   ['new york', ['102']],
   ['York New', []],
   ['Yorkton', ['103']],
@@ -413,7 +413,12 @@ it.each([
     participants: [{ name: 'EXAMPLE UNIVERSITY', country: 'UK', city }],
   });
   const { answers } = await answersOf({
-    HORIZON: [inCity('101', 'YORK'), inCity('102', 'New York (NY)'), inCity('103', 'Yorkton')],
+    HORIZON: [
+      inCity('101', 'YORK'),
+      inCity('102', 'New York (NY)'),
+      inCity('103', 'Yorkton'),
+      inCity('104', 'Heslington, York'),
+    ],
   });
   expect(idsOf(await answers.list({ place })).toSorted()).toEqual(ids);
 });

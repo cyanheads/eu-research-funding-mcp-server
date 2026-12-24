@@ -143,5 +143,8 @@ const FIXED_LABELS: Partial<Record<GroupKey, ReadonlyMap<string, string>>> = {
 /** What a group is called: the title or name of its code, else the code itself. */
 export function groupLabel(key: GroupKey, { code, title }: GroupValue): string {
   if (code === null) return 'Not published';
-  return title ?? FIXED_LABELS[key]?.get(code) ?? code;
+  const label = title ?? FIXED_LABELS[key]?.get(code);
+  if (label !== undefined) return label;
+  // A few FP6 participants have IND, GOV, PRI, R, or X, which CORDIS explains nowhere.
+  return key === 'activity_type' ? 'FP6 code, as published' : code;
 }

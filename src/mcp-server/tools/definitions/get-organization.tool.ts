@@ -16,6 +16,7 @@ import {
   type EnsuredDatasets,
   PROGRAMME_CODES,
 } from '@/services/mirror/types.js';
+import { hasNoPic, NONE_WITH_PIC } from '@/services/organizations/organization-errors.js';
 import { parseOrganizationInput } from '@/services/organizations/organization-input.js';
 import {
   type OrganizationCandidate,
@@ -42,6 +43,7 @@ import {
   amountCoverageNotice,
   joinedByNameNotice,
   joinNotices,
+  listInWords,
   MIXED_BASIS_NOTICE,
   mirrorAsOf,
   pendingScopeNotice,
@@ -299,8 +301,15 @@ function notCountedNotice({ left_out, related_pics }: Profile): string | null {
   return `The figures leave out ${parts.join(' and ')}. To count those that belong to it as well, pass their select values and this one together in organizations of euresearch_analyze_funding.`;
 }
 
-const NO_PIC_NOTICE =
-  'This record has no PIC, so it holds little after FP6. If the organization took part later, that is under another record: look in related_pics and left_out, or search with euresearch_search_organizations and name set to one distinctive word.';
+/** Where the later years of a record without a PIC can be. Names the lists that have others in them. */
+function noPicNotice({ left_out, related_pics }: Profile): string {
+  const lists = [
+    ...(related_pics.length > 0 ? ['related_pics'] : []),
+    ...(left_out.length > 0 ? ['left_out'] : []),
+  ];
+  const look = lists.length > 0 ? `look in ${listInWords(lists)}, or ` : '';
+  return `This record has no PIC, so it holds little after FP6. If the organization took part later, that is under another record, often with its name in its own language: ${look}search with euresearch_search_organizations and name set to one distinctive word.`;
+}
 
 function profileNotices(profile: Profile, { links, ...reads }: ProfileReads): string[] {
   const { identifiers, pic } = profile;
@@ -345,6 +354,7 @@ function guidanceFor(input: string, resolution: OrganizationResolution): string 
     listed > 0
       ? 'Repeat the call with the select value of the organization you mean.'
       : unknownGuidance(input),
+    resolution.outcome === 'ambiguous' && hasNoPic(resolution.candidates) ? NONE_WITH_PIC : null,
     listed > 1
       ? 'Several can be records of one institution: euresearch_analyze_funding counts them together when it gets all of them in organizations.'
       : null,
@@ -586,7 +596,7 @@ export const getOrganization = tool('euresearch_get_organization', {
       notice: joinNotices({
         scope: [
           pendingScopeNotice(projectProgrammes(data.pending)),
-          profile?.pic === null ? NO_PIC_NOTICE : null,
+          profile?.pic === null ? noPicNotice(profile) : null,
         ],
         ...(profile &&
           reads && {

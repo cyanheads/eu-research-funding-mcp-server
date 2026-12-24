@@ -5,6 +5,7 @@
  */
 
 import { describe, expect, it } from 'vitest';
+import { groupLabel } from '@/services/cohort/group-keys.js';
 import type { FundingGroup, GroupKey } from '@/services/cohort/types.js';
 import type { FundingSums } from '@/services/mirror/types.js';
 import { answersOf, type TypedFilters, useSampleAnswers } from '../../helpers/cohort-answers.js';
@@ -294,6 +295,14 @@ describe('labels', () => {
     const { groups } = await analyze([key]);
     const group = groups.find((one) => one.key[0]?.code === code);
     expect(group?.key).toEqual([{ field: key, code, label }]);
+  });
+
+  it('of an activity type that only FP6 has say so', () => {
+    expect(groupLabel('activity_type', { code: 'IND', title: null })).toBe(
+      'FP6 code, as published',
+    );
+    expect(groupLabel('activity_type', { code: 'PUB', title: null })).toBe('Public body');
+    expect(groupLabel('activity_type', { code: null, title: null })).toBe('Not published');
   });
 
   it('tell apart two topics with one code', async () => {

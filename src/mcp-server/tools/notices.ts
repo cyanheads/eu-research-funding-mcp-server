@@ -11,6 +11,7 @@ import type {
   LoadedDataset,
   ProgrammeCode,
 } from '@/services/mirror/types.js';
+import { grantNumberForms } from '@/services/text/normalize.js';
 import { formatCount } from './money.js';
 
 /** A sum has a coverage notice when fewer of its amounts than this share are published. */
@@ -104,10 +105,21 @@ export function filterNotices(
     const subject = value === 'pic' ? `The PIC that ${input} resolved to is` : `${input} is`;
     return `${subject} published from ${from} on, so nearly all of ${listInWords(programmes)} is left out.`;
   });
-  const missing = cohort.missing_projects;
+  const { missing = [], unusable = [] } = Object.groupBy(cohort.missing_projects, (entry) =>
+    grantNumberForms(entry).length > 0 ? 'missing' : 'unusable',
+  );
   if (missing.length > 0) {
     notices.push(
       `${listInWords(missing)} ${isOrAre(missing)} not in the local copy and not counted. Read ${missing.length === 1 ? 'it' : 'them'} with euresearch_get_projects.`,
+    );
+  }
+  if (unusable.length > 0) {
+    const [are, it] =
+      unusable.length === 1
+        ? ['is not a grant number, which projects takes, and is', 'it']
+        : ['are not grant numbers, which projects takes, and are', 'one'];
+    notices.push(
+      `${listInWords(unusable)} ${are} not counted. When ${it} is an acronym, euresearch_get_projects gives the number.`,
     );
   }
   return notices;

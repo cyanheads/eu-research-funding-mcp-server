@@ -97,7 +97,7 @@ describe('a project', () => {
 - Topic: H2020-INV-2019-1 (Invented recycling); call: H2020-INV-2019; scheme: RIA
 - Status: CLOSED; running: no; 2020-01-01 to 2023-12-31; signed 2019-12-10
 - Whole grant: €4,000,000; total cost: €4,600,000
-- Participants: 4; countries: BE, DE, FR, UK
+- Participants: 4 organizations; countries: BE, DE, FR, UK
 - Fields of science: electrochemistry, recycling
 - Grant DOI: 10.3030/800001; [CORDIS page](<https://cordis.europa.eu/project/id/800001>)
 - Query found in: title

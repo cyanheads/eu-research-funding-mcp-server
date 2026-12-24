@@ -33,7 +33,7 @@ interface Condition {
 
 /** What a search asks for, by filter. A filter that is not used is null. */
 type Conditions = Record<
-  'action_type' | 'call' | 'deadline' | 'grant_size' | 'programmes' | 'query' | 'status',
+  'action_type' | 'call' | 'deadline' | 'expiry' | 'grant_size' | 'programmes' | 'query' | 'status',
   Condition | null
 >;
 
@@ -99,6 +99,23 @@ function deadlineCondition({
     params: [deadline_from ?? '0', deadline_to ?? '9', today],
   };
 }
+
+/** Day of the last deadline. The column lists them in order. */
+const LAST_DEADLINE = "json_extract(t.deadlines, '$[#-1]')";
+
+/**
+ * The portal keeps some calls open or upcoming long after their last deadline, when nobody can apply
+ * any more. One without a deadline is not among them.
+ */
+const isExpired = (today: string): Condition => ({
+  sql: `(t.status <> 'closed' AND COALESCE(${LAST_DEADLINE} < ?, 0))`,
+  params: [today],
+});
+
+const isNotExpired = (today: string): Condition => {
+  const { params, sql } = isExpired(today);
+  return { sql: `NOT ${sql}`, params };
+};
 
 /** The range a call states overlaps the one asked for. It can be open at one end. */
 function grantSizeCondition({ max_grant_eur, min_grant_eur }: CallSearchArgs): Condition | null {
@@ -327,6 +344,7 @@ export function searchCalls(db: SqliteHandle, args: CallSearchArgs): CallSearchV
   const ranks = text && query !== null ? rankTopics(db, query, text) : null;
   const conditions: Conditions = {
     status: statusCondition(statuses),
+    expiry: statuses.includes('closed') ? null : isNotExpired(today),
     query: ranks && inList('t.pk', [...ranks.keys()]),
     programmes: programmeCondition(applied.programmes),
     action_type: actionTypeCondition(applied.action_types),
@@ -346,6 +364,10 @@ export function searchCalls(db: SqliteHandle, args: CallSearchArgs): CallSearchV
     calls: readPage(db, pks, fields, today),
     counts_by_programme: countByProgramme(matches),
     details_loaded: countDetails(db),
+    expired:
+      conditions.expiry === null
+        ? 0
+        : countMatches(db, { ...conditions, expiry: isExpired(today) }),
     no_grant_size:
       conditions.grant_size === null
         ? 0

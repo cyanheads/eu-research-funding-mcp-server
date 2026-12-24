@@ -73,6 +73,22 @@ export function nameKey(text: string): string {
 }
 
 /**
+ * Key of an acronym: {@link nameKey} without spaces and with nothing for `&`, so that `Sea Star` and
+ * `SEA-STAR` are `seastar`, and `SCR&TOX` is `scrtox`.
+ */
+export function acronymKey(acronym: string): string {
+  return nameKey(acronym.replaceAll('&', ' ')).replaceAll(' ', '');
+}
+
+/** Distinct keys to look a typed acronym up under, with `&` and the word `and` read as each other. */
+export function acronymKeys(typed: string): string[] {
+  const spelledOut = nameKey(typed);
+  const withoutAnd = spelledOut.replace(/\band\b/g, '');
+  const keys = [acronymKey(typed), ...[spelledOut, withoutAnd].map(acronymKey)];
+  return [...new Set(keys)].filter((key) => key !== '');
+}
+
+/**
  * Key of an organization's name: {@link nameKey} with letters that stand alone in a row joined, and
  * `limited` as `ltd`. CORDIS files one organization as `EXAMPLE E.V.` and `EXAMPLE EV`, or as
  * `EXAMPLE LTD.` and `EXAMPLE LIMITED`.
@@ -91,15 +107,24 @@ export function withoutDigraphs(key: string): string {
   return key.replace(/a[ae]+|[ou]e+/g, (vowels) => vowels.charAt(0));
 }
 
+/** The distinct keys of a text as typed and with `ä ö ü å ø` as `ae oe ue aa oe`, in this order. */
+function keysOf(text: string, toKey: (text: string) => string): string[] {
+  if (nameKey(text) === '') return [];
+  const spelledOut = respell(text.normalize('NFC').toLowerCase(), DIGRAPHS);
+  return [...new Set([text, spelledOut].map(toKey))];
+}
+
 /**
- * Distinct keys to look a typed name up under: its {@link organizationKey}, then that of the spelling
- * with `ä ö ü å ø` as `ae oe ue aa oe`. CORDIS holds both kinds of spelling, often for one
- * organization. Empty when the name has no letter or digit.
+ * Distinct keys to look a typed city up under. CORDIS holds both kinds of spelling, often for one
+ * city. Empty when the text has no letter or digit.
  */
+export function nameKeys(text: string): string[] {
+  return keysOf(text, nameKey);
+}
+
+/** Distinct keys to look a typed organization up under, as {@link nameKeys} for a city. */
 export function organizationKeys(name: string): string[] {
-  if (nameKey(name) === '') return [];
-  const spelledOut = respell(name.normalize('NFC').toLowerCase(), DIGRAPHS);
-  return [...new Set([name, spelledOut].map(organizationKey))];
+  return keysOf(name, organizationKey);
 }
 
 /** A pasted code or number without quotes around it, and with every kind of dash as `-`. */
@@ -150,7 +175,11 @@ function decodePercent(text: string): string {
 export function grantNumberForms(value: string): string[] {
   const text = plainCode(value);
   const linked = GRANT_DOI.exec(text)?.[1] ?? PROJECT_URL.exec(text)?.[1];
-  const given = linked === undefined ? text : plainCode(decodePercent(linked)).replace(/\/+$/, '');
+  // Some numbers have a slash inside, and none ends in one.
+  const given = (linked === undefined ? text : plainCode(decodePercent(linked))).replace(
+    /\/+$/,
+    '',
+  );
   if (!GRANT_NUMBER.test(given) || (linked === undefined && !/\d/.test(given))) return [];
   const bare = given.replace(/^0+(?=.)/, '');
   const padded = /^\d+$/.test(bare) ? bare.padStart(6, '0') : bare;

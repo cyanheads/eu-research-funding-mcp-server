@@ -8,7 +8,7 @@ import { z } from '@cyanheads/mcp-ts-core';
 import { escapeMarkdownInline, markdownLink } from '@cyanheads/mcp-ts-core/utils';
 import { type CodeTitle, isRunning, type ProjectSummary } from '@/services/cordis/types.js';
 import { cordisProjectUrl } from '@/services/mirror/programmes.js';
-import { centsToEuros, formatCount, formatEuros } from './money.js';
+import { centsToEuros, countOf, formatEuros } from './money.js';
 
 const CodeTitleSchema = z.object({
   code: z.string().describe('Code as published.'),
@@ -123,7 +123,7 @@ export function formatProjectFacts(project: ProjectFacts): string[] {
     `- Topic: ${formatCodeTitle(project.topic)}; call: ${formatText(project.call)}; scheme: ${formatText(project.funding_scheme)}`,
     `- Status: ${formatText(project.status)}; running: ${formatFlag(project.is_running)}; ${formatText(project.start_date)} to ${formatText(project.end_date)}${ended}; signed ${formatText(project.signed_date)}`,
     `- Whole grant: ${formatEuros(project.max_eu_contribution_eur)}; total cost: ${formatEuros(project.total_cost_eur)}`,
-    `- Participants: ${formatCount(project.participant_count)}; countries: ${formatList(project.countries)}`,
+    `- Participants: ${countOf(project.participant_count, 'organization', 'organizations')}; countries: ${formatList(project.countries)}`,
     `- Fields of science: ${formatList(project.fields_of_science)}`,
     `- Grant DOI: ${formatText(project.grant_doi)}; ${markdownLink('CORDIS page', project.cordis_url)}`,
   ];

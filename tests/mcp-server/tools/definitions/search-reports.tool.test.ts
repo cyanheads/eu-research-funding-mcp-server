@@ -724,7 +724,7 @@ describe('an input that cannot be used', () => {
       { query: 'x'.repeat(501) },
       {
         reason: 'query_too_long',
-        hint: 'Shorten the query to the most distinctive words, 32 at most.',
+        hint: 'Shorten the text that this message names to its most distinctive words, 32 at most.',
       },
     ],
     [
@@ -732,7 +732,7 @@ describe('an input that cannot be used', () => {
       { query: Array.from({ length: 33 }, (_, index) => `w${index}`).join(' ') },
       {
         reason: 'query_too_long',
-        hint: 'Shorten the query to the most distinctive words, 32 at most.',
+        hint: 'Shorten the text that this message names to its most distinctive words, 32 at most.',
       },
     ],
     [

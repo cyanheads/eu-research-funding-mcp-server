@@ -7,6 +7,7 @@
  */
 
 import { validationError } from '@cyanheads/mcp-ts-core/errors';
+import { cityWords } from './city-names.js';
 import { organizationKeys, searchForm, straightenQuotes, withoutDigraphs } from './normalize.js';
 
 /** Longest query, in characters. */
@@ -204,7 +205,8 @@ export function toFtsQuery(query: string, subject?: Subject): string {
 /**
  * The `org_fts` expression for words of an organization name: every word is required, in any order,
  * under one of the spellings of `organizationKeys`, or with `ae oe ue aa` as `a o u a`, since a name
- * typed as `Universitaet` can be stored as `UNIVERSITAT`. Quotes and operators have no meaning in a
+ * typed as `Universitaet` can be stored as `UNIVERSITAT`. The name of a city also stands for its
+ * names in other languages, so `LMU Munich` finds what has `LMU` and `MUENCHEN`. Quotes and operators have no meaning in a
  * name, and `and` is not required beside other words, since a name can hold `et` or `und` there.
  *
  * Throws `ValidationError` with reason `empty_query` or `query_too_long`, under the same limits as
@@ -224,7 +226,10 @@ export function toNameFtsQuery(name: string): string {
     const required = telling.length > 0 ? telling : terms;
     return {
       kind: 'all',
-      required: required.map((text) => ({ kind: 'term', text })),
+      required: required.map((term) => ({
+        kind: 'any',
+        options: cityWords(term).map((text) => ({ kind: 'term', text })),
+      })),
       excluded: [],
     };
   });

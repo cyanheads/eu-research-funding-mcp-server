@@ -42,8 +42,11 @@ const EVERY_PROGRAMME = ['FP1', 'FP2', 'FP3', 'FP4', 'FP5', 'FP6', 'FP7', 'H2020
 
 const MIXED =
   "The gross part counts what each grant booked to the participant, including money for linked third parties. The net part counts each organization's own share. The two are not the same measure.";
-const NO_PIC =
-  'This record has no PIC, so it holds little after FP6. If the organization took part later, that is under another record: look in related_pics and left_out, or search with euresearch_search_organizations and name set to one distinctive word.';
+/** What is said of a record without a PIC. `lists` are those of the profile that have others in them. */
+const noPic = (lists?: string) =>
+  `This record has no PIC, so it holds little after FP6. If the organization took part later, that is under another record, often with its name in its own language: ${lists ? `look in ${lists}, or ` : ''}search with euresearch_search_organizations and name set to one distinctive word.`;
+const NONE_WITH_PIC =
+  'None of these has a PIC, so the main record can be missing here, often since its name is in its own language. euresearch_search_organizations with name set to one distinctive word finds it.';
 const OPENAIRE_DOWN =
   'OpenAIRE could not be read, so identifiers are missing, and so can be other PICs and names of the institution. Repeat the call in a minute to get them.';
 const CHOOSE = 'Repeat the call with the select value of the organization you mean.';
@@ -998,7 +1001,7 @@ describe('a record without a PIC', () => {
       openaire: organizationsOver([station('SE'), station('NO')]),
     });
     const { data, text } = await server.answer(getOrganization, { organization: FSN });
-    const notice = `${NO_PIC} FP2 and FP5 publish no participant amount on their 2 rows, so this total leaves all their money out. The identifiers are those of the institution with this name and country in OpenAIRE.`;
+    const notice = `${noPic()} FP2 and FP5 publish no participant amount on their 2 rows, so this total leaves all their money out. The identifiers are those of the institution with this name and country in OpenAIRE.`;
     expect(profileOf(data)).toMatchObject({
       select: FSN,
       pic: null,
@@ -1059,13 +1062,59 @@ describe('a record without a PIC', () => {
       related_pics: [{ select: '930000001', project_count: 3 }],
       left_out: [],
     });
-    expect(data.notice).toContain(NO_PIC);
+    expect(data.notice).toContain(noPic('related_pics'));
     const other = await server.answer(getOrganization, { organization: '930000001' });
     expect(profileOf(other.data)).toMatchObject({
       project_count: 3,
       related_pics: [],
       left_out: [{ select, project_count: 1 }],
     });
+  });
+
+  it('names the list that has others in it, or both', async () => {
+    const early = { name: 'University of Theta', country: 'FI' };
+    const main = { organisationID: '930000002', name: 'THEETAN YLIOPISTO', country: 'FI' };
+    const records = {
+      projects: {
+        HORIZON: projects(['101', main]),
+        FP5: projects(['E1', early], ['E2', { name: 'University of Theta', country: 'SE' }]),
+        FP6: projects(['S1', { name: 'UNIVERSITY OF THETA' }]),
+      },
+    };
+    const noticeWith = async (openaire: NonNullable<ServerSetup['openaire']>) => {
+      const server = await servers.start({ records, openaire });
+      const { data } = await server.answer(getOrganization, {
+        organization: 'University of Theta [FI]',
+      });
+      return data.notice;
+    };
+    expect(await noticeWith(NOBODY)).toContain(noPic('left_out'));
+    const known = organizationRecord({
+      legalName: 'University of Theta',
+      country: { code: 'FI' },
+      pids: [{ scheme: 'PIC', value: '930000002' }],
+    });
+    expect(await noticeWith(organizationsOver([known]))).toContain(
+      noPic('related_pics and left_out'),
+    );
+  });
+
+  it('is not all there is to choose from, which is said when no other has a PIC', async () => {
+    const server = await servers.start({
+      records: {
+        projects: {
+          FP5: projects(
+            ['E1', { name: 'Theta Works', country: 'FI' }],
+            ['E2', { name: 'Theta Works', country: 'SE' }],
+          ),
+        },
+      },
+      openaire: NOBODY,
+    });
+    const { data, text } = await server.answer(getOrganization, { organization: 'Theta Works' });
+    expect(data.candidates.map(({ pic }) => pic)).toEqual([null, null]);
+    expect(data.guidance).toBe(`${CHOOSE} ${NONE_WITH_PIC} ${TOGETHER}`);
+    expect(text).toContain(NONE_WITH_PIC);
   });
 
   it('and without a country is not looked for at OpenAIRE, and says so', async () => {

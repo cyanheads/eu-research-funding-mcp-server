@@ -1,5 +1,6 @@
 /**
- * @fileoverview The country list of CORDIS: codes and names in every language it publishes.
+ * @fileoverview The country list of CORDIS: codes, names in every language it publishes, and the names
+ * that the runtime knows in the other languages of the EU and of each country.
  * @module services/reference/countries
  */
 
@@ -60,10 +61,46 @@ const BY_NAME: ReadonlyMap<string, readonly Country[]> = (() => {
   return new Map(Array.from(byName, ([key, countries]) => [key, [...countries]]));
 })();
 
+/** The official languages of the EU. */
+const EU_LANGUAGES =
+  'bg cs da de el en es et fi fr ga hr hu it lt lv mt nl pl pt ro sk sl sv'.split(' ');
+
+/** Code of Serbia and Montenegro, to which `Intl` gives the name of Serbia. */
+const FORMER_COUNTRY = 'YU';
+
+let byLocalName: ReadonlyMap<string, Country> | undefined;
+
+/**
+ * Countries by their names in the languages of the EU and in their own main language, as `Intl` has
+ * them. Built when a name is not published, which few are.
+ */
+function namesOfRuntime(): ReadonlyMap<string, Country> {
+  if (byLocalName) return byLocalName;
+  const byName = new Map<string, Country>();
+  const namesIn = (language: string) =>
+    new Intl.DisplayNames([language], { type: 'region', fallback: 'none' });
+  const everywhere = EU_LANGUAGES.map(namesIn);
+  for (const country of COUNTRIES) {
+    const { code, iso2 } = country;
+    // The ISO code of `DC` is that of the United States.
+    if (code === FORMER_COUNTRY || BY_CODE.get(iso2) !== country) continue;
+    const { language } = new Intl.Locale(`und-${iso2}`).maximize();
+    for (const names of [...everywhere, namesIn(language)]) {
+      const name = names.of(iso2);
+      if (name) byName.set(countryKey(name), country);
+    }
+  }
+  byLocalName = byName;
+  return byName;
+}
+
 /** The countries with a name. `St Lucia` finds `Saint Lucia`, unless a name is published that way. */
 function withName(text: string): readonly Country[] {
   const key = countryKey(text);
-  return BY_NAME.get(key) ?? BY_NAME.get(key.replace(/\bst\b/g, 'saint')) ?? [];
+  const published = BY_NAME.get(key) ?? BY_NAME.get(key.replace(/\bst\b/g, 'saint'));
+  if (published || key === '') return published ?? [];
+  const country = namesOfRuntime().get(key);
+  return country ? [country] : [];
 }
 
 /**

@@ -185,11 +185,36 @@ No text in the local copy.
     ['2026-09-15T22:00:00Z', null],
   ])('have a deadline until the day ends in Brussels, seen at %s', async (now, expected) => {
     const server = await servers.start({ now });
-    const { data, text } = await server.answer(searchCalls, { call: BATTERIES });
+    const { data, text } = await server.answer(searchCalls, {
+      call: BATTERIES,
+      status: ['open', 'closed'],
+    });
     expect(data.calls[0]).toMatchObject({ next_deadline: expected, deadlines: ['2026-09-15'] });
     expect(text).toContain(
       expected ? '; next deadline 2026-09-15;' : '; no deadline left; all deadlines: 2026-09-15;',
     );
+  });
+
+  it('leave out one whose deadlines are all past, and say how to see it', async () => {
+    const left = (count: string) =>
+      `${count} left out, since every deadline that the portal gives is past. Add closed to status to see them.`;
+    const server = await servers.start({ now: '2026-10-01T10:00:00Z' });
+    const { data, text } = await server.answer(searchCalls, {});
+    expect(data.calls.map(({ topic }) => topic)).toEqual([HYDROGEN, TRAINING]);
+    const notice = `${left('2 open or upcoming calls that fit otherwise are')} ${DEADLINES}`;
+    expect(data.notice).toBe(notice);
+    expect(text).toContain(`> ${notice}`);
+
+    const { data: one } = await server.answer(searchCalls, { call: BATTERIES });
+    expect(one).toMatchObject({ total: 0, calls: [] });
+    expect(one.notice).toBe(
+      '1 open or upcoming call that fits otherwise is left out, since every deadline that the portal gives is past. Add closed to status to see it. No other open or upcoming call matches.',
+    );
+    const { data: all } = await server.answer(searchCalls, {
+      call: BATTERIES,
+      status: ['open', 'upcoming', 'closed'],
+    });
+    expect(all.calls).toMatchObject([{ topic: BATTERIES, status: 'open', next_deadline: null }]);
   });
 });
 
@@ -333,6 +358,18 @@ describe('filters', () => {
     ['a kind of grant agreement', { action_type: 'lump sum' }, [SCHOOLS, HYDROGEN]],
     ['the start of a code', { call: 'horizon-inv-2026' }, [BATTERIES, HYDROGEN, TRAINING]],
     ['a code with en dashes', { call: 'ERASMUS\u2013INV\u20132026' }, [SCHOOLS]],
+    ['a code in quotes', { call: '\u201cERASMUS-INV-2026\u201d' }, [SCHOOLS]],
+    ['a code with spaces for its hyphens', { call: 'erasmus INV  2026' }, [SCHOOLS]],
+    ['a code with an asterisk after it', { call: 'ERASMUS-INV-2026*' }, [SCHOOLS]],
+    ['a code with a slash after it', { call: `${HYDROGEN}/` }, [HYDROGEN]],
+    ['a link to the page of a call', { call: `${PAGES}/${HYDROGEN}` }, [HYDROGEN]],
+    [
+      'a link in small letters',
+      { call: `${PAGES}/${HYDROGEN.toLowerCase()}?tenders=0` },
+      [HYDROGEN],
+    ],
+    ['the first characters of a code', { call: 'e' }, [SCHOOLS]],
+    ['a code that ends in a hyphen', { call: 'ERASMUS-INV-' }, [SCHOOLS]],
     [
       'a first and a last day',
       { deadline_from: '2026-07-01', deadline_to: '2026-09-15' },
@@ -455,6 +492,11 @@ describe('without a result', () => {
       `${NONE} Send a shorter start of the code in call, or search by subject with query.`,
     ],
     [
+      'the code is only marks',
+      { call: '*/' },
+      `${NONE} Send a shorter start of the code in call, or search by subject with query.`,
+    ],
+    [
       'two filters are the cause',
       { action_type: 'RIA', deadline_from: '2026-10-01', programmes: ['ERASMUS'] },
       `${NONE} No single filter causes this, so drop several.`,
@@ -565,7 +607,14 @@ describe('inputs that cannot be used', () => {
       { query: Array.from({ length: 33 }, (_, n) => `word${n}`).join(' ') },
       'query_too_long',
       '32',
-      'Shorten the query to the most distinctive words, 32 at most.',
+      'Shorten the text that this message names to its most distinctive words, 32 at most.',
+    ],
+    [
+      'a least grant above the most',
+      { min_grant_eur: 3_000_000, max_grant_eur: 2_000_000 },
+      'invalid_range',
+      'min_grant_eur (3000000) is above max_grant_eur (2000000).',
+      'Send the smaller amount in the input that starts with min and the larger one in that with max.',
     ],
   ])('are refused before anything is waited for: %s', async (_, input, reason, named, hint) => {
     const server = await servers.start({ loaded: [] });

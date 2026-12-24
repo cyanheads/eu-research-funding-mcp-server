@@ -8,9 +8,15 @@ import { programmesWithout } from '@/services/mirror/programmes.js';
 import { describeCandidate } from '@/services/organizations/organization-errors.js';
 import type { OrganizationResolution } from '@/services/organizations/types.js';
 import type { FilterInput } from './filter-input.js';
-import type { AppliedFilters, CohortFilters, FilterLookupValue, ResolvedCohort } from './types.js';
+import type {
+  AppliedFilters,
+  CohortFilters,
+  FilterLookupValue,
+  PlaceFilter,
+  ResolvedCohort,
+} from './types.js';
 
-/** Most records to list as left out. The rest are counted. */
+/** Most records to list as left out, and names of a city. The rest are counted. */
 const MAX_LISTED = 5;
 
 export type FoundOrganization = OrganizationResolution & { outcome: 'found' };
@@ -47,6 +53,18 @@ function describeCall(call: NonNullable<FilterLookupValue['call']>, text: string
   return call.kind === 'code'
     ? `codes that start with ${call.prefix}`
     : `topic titles with the words: ${text}`;
+}
+
+/** The city with the names it was found under, since a caller can have meant fewer or more. */
+function describePlace(place: PlaceFilter, text: string): string {
+  if (place.kind === 'nuts') return `NUTS region ${place.prefix}`;
+  const { city_keys, closest } = place;
+  const listed = (city_keys.length > 0 ? city_keys : closest).slice(0, MAX_LISTED).join('; ');
+  if (city_keys.length === 0) {
+    return `city ${text}, which no participant is in${listed === '' ? '' : `. Closest names: ${listed}`}`;
+  }
+  const rest = city_keys.length - MAX_LISTED;
+  return `city ${text}, published as: ${listed}${rest > 0 ? `; and ${rest} more names` : ''}`;
 }
 
 export interface ResolvedOrganizationInputs {
@@ -88,8 +106,7 @@ export function describeFilters(
     max_eu_contribution_eur: euros(fixed.max_grant_cents),
     organizations: names(organizations.organizations),
     country: fixed.country,
-    place:
-      place && (place.kind === 'nuts' ? `NUTS region ${place.prefix}` : `city ${place.city_key}`),
+    place: place && describePlace(place, open.place ?? ''),
     activity_type: filters.activity_type ?? null,
     role: filters.role ?? null,
     sme: filters.sme === undefined ? null : String(filters.sme),

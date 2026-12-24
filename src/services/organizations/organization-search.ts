@@ -13,6 +13,7 @@ import type { OpenAireClient, OpenAireOrganization } from '@/services/openaire/t
 import { findCountry } from '@/services/reference/countries.js';
 import { MAX_QUERY_TERMS, toNameFtsQuery } from '@/services/text/fts-query.js';
 import { organizationKey, organizationKeys, searchForm } from '@/services/text/normalize.js';
+import { hasOnlyStems, stemsOf, toStemFtsQuery, withLegalForms } from './name-forms.js';
 import {
   canShareCountry,
   choose,
@@ -165,6 +166,23 @@ function leaderOfAll(institutions: readonly FoundOrganization[][]): FoundOrganiz
 
 // --- Answers ---
 
+function withShortNamesOf(organizations: readonly FoundOrganization[]): OrganizationLookup {
+  return { by: 'short_name', short_keys: organizations.flatMap(({ short_keys }) => short_keys) };
+}
+
+/**
+ * The others with a short name of these. When no country is published for any of these, several can be
+ * anybody, and say nothing.
+ */
+function sharingShortName(
+  matches: Parameters<typeof foundIn>[0],
+  organizations: readonly FoundOrganization[],
+): FoundOrganization[] {
+  const others = without(foundIn(matches), organizations);
+  const isPlaced = organizations.some(({ country }) => country !== null);
+  return isPlaced || others.length === 1 ? others : [];
+}
+
 /**
  * Records that can belong to the organization that was chosen, but are not joined to it: those of the
  * same name, and those of the same short name without a PIC, which is how the early years of a
@@ -174,16 +192,18 @@ async function otherRecordsOf(
   leader: FoundOrganization,
   { lookUp }: SearchTools,
 ): Promise<FoundOrganization[]> {
-  const { country, name, name_keys, pic, short_keys } = leader;
+  const { country, name, name_keys, pic } = leader;
   const [byName = [], byShortName = []] = await lookUp([
     {
       by: 'name',
       country: null,
       name_keys: [...new Set([...name_keys, ...organizationKeys(name)])],
     },
-    { by: 'short_name', short_keys },
+    withShortNamesOf([leader]),
   ]);
-  const unidentified = foundIn(byShortName).filter((other) => pic === null || other.pic === null);
+  const unidentified = sharingShortName(byShortName, [leader]).filter(
+    (other) => pic === null || other.pic === null,
+  );
   return [...foundIn(byName), ...unidentified].filter((other) =>
     canShareCountry(other, { country }),
   );
@@ -234,11 +254,29 @@ async function similarTo(
   names: readonly string[],
   { lookUp }: SearchTools,
 ): Promise<FoundOrganization[]> {
-  const matches = await lookUp([
-    { by: 'short_name', short_keys: organizations.flatMap(({ short_keys }) => short_keys) },
+  const [byShortName = [], ...byWords] = await lookUp([
+    withShortNamesOf(organizations),
     ...names.map(withWordsOf),
   ]);
-  return foundIn(matches.flat()).filter((other) => isNearAny(other, organizations));
+  return distinct([
+    ...sharingShortName(byShortName, organizations),
+    ...foundIn(byWords.flat()),
+  ]).filter((other) => isNearAny(other, organizations));
+}
+
+/**
+ * Organizations whose name has the same words as this one, with other endings or in another language
+ * where that is known.
+ */
+async function spelledLike(name: string, { lookUp }: SearchTools): Promise<FoundOrganization[]> {
+  const stems = stemsOf(organizationKey(name));
+  if (stems.length === 0) return [];
+  const [matches = []] = await lookUp([
+    { by: 'words', limit: MAX_WORD_MATCHES, match: toStemFtsQuery(stems) },
+  ]);
+  return foundIn(matches).filter(({ name_keys }) =>
+    name_keys.some((key) => hasOnlyStems(key, stems)),
+  );
 }
 
 /** Whether something similar may be the main record of the organization that leads. */
@@ -282,12 +320,15 @@ async function findByName(
   if (keys.length === 0) return { outcome: 'not_found', requested, openaire: 'not_needed' };
   const isInCountry = (organization: FoundOrganization) =>
     country === null || organization.country === country.code;
-  const [byVat = [], byName = [], byShortName = [], byWords = []] = await tools.lookUp([
-    { by: 'vat', vat_key: input.vatKey ?? '' },
-    { by: 'name', country: country?.code ?? null, name_keys: keys },
-    { by: 'short_name', short_keys: keys },
-    withWordsOf(name),
-  ]);
+  const inCountry = country?.code ?? null;
+  const [byVat = [], byName = [], byLegalForm = [], byShortName = [], byWords = []] =
+    await tools.lookUp([
+      { by: 'vat', vat_key: input.vatKey ?? '' },
+      { by: 'name', country: inCountry, name_keys: keys },
+      { by: 'name', country: inCountry, name_keys: withLegalForms(keys) },
+      { by: 'short_name', short_keys: keys },
+      withWordsOf(name),
+    ]);
 
   const withVat = foundIn(byVat);
   if (withVat.length > 0) {
@@ -306,25 +347,38 @@ async function findByName(
     const [record] = named.filter(({ pic }) => pic === null);
     if (record) return found(requested, 'not_needed', record, named, tools);
   }
+  const isExact = named.length > 0;
   const withShortName = foundIn(byShortName).filter(isInCountry);
-  if (named.length === 0 && withShortName.length === 1) named = withShortName;
+  const withLegalForm = foundIn(byLegalForm).filter(isInCountry);
+  /** Those that the text fits too: by their short name, or by their name without its legal form. */
+  const fitting = distinct([...withShortName, ...withLegalForm]);
+  if (!isExact && withShortName.length <= 1 && leaderOf(fitting)) named = fitting;
+  // The early years of a company are often filed without its legal form.
+  if (isExact && named.every(({ pic }) => pic === null)) {
+    named = distinct([...named, ...withLegalForm.filter((other) => isNearAny(other, named))]);
+  }
 
   const isNear = (other: FoundOrganization) =>
-    isInCountry(other) && (named.length === 0 || isNearAny(other, named));
+    isInCountry(other) && (!isExact || isNearAny(other, named));
   const similar = distinct([
     ...foundIn(byWords),
     ...(named.length > 0 ? await similarTo(named, [], tools) : []),
   ]).filter(isNear);
-  /** Elsewhere, a short name counts when it is what was typed and its holder is far larger. */
+  /**
+   * One that fits elsewhere counts when it is far larger. A short name, or a name without its legal
+   * form, is often that of a whole group, so there each larger one with the word counts.
+   */
   const isUnsure = (leader: FoundOrganization, sure: readonly FoundOrganization[]) =>
     isDoubtful(leader, sure, similar) ||
-    without(withShortName, sure).some((other) => isLeftoverBeside(leader, other));
+    without(fitting, sure).some((other) => isLeftoverBeside(leader, other)) ||
+    (!isExact &&
+      without(similar, sure).some((other) => other.project_count > leader.project_count));
 
   const local = leaderOf(named);
   if (local?.pic && !isUnsure(local, named)) {
-    return found(requested, 'not_needed', local, [...named, ...withShortName], tools);
+    return found(requested, 'not_needed', local, [...named, ...fitting], tools);
   }
-  if (isNumber) return unclear(requested, 'not_needed', named, withShortName, similar);
+  if (isNumber) return unclear(requested, 'not_needed', named, fitting, similar);
 
   const records = await askByName(name, tools);
   const openaire = records ? 'used' : 'unavailable';
@@ -333,12 +387,14 @@ async function findByName(
     .filter((organizations) => organizations.length > 0);
   const sure = distinct([...named, ...institutions.flat()]);
   const leader = named.length > 0 ? leaderOf(sure) : leaderOfAll(institutions);
-  if (leader && !isUnsure(leader, sure)) {
-    return found(requested, openaire, leader, [...sure, ...withShortName], tools);
+  // The early years are often filed under an English name, and the main record under its own.
+  const translated = leader?.pic ? [] : (await spelledLike(name, tools)).filter(isNear);
+  if (leader && !isUnsure(leader, sure) && !isDoubtful(leader, sure, translated)) {
+    return found(requested, openaire, leader, [...sure, ...fitting], tools);
   }
   // A company of the same name elsewhere can be the one with the projects.
   const elsewhere = foundIn(byWords).filter(isInCountry);
-  return unclear(requested, openaire, sure, withShortName, similar, elsewhere);
+  return unclear(requested, openaire, sure, fitting, [...translated, ...similar], elsewhere);
 }
 
 /** Finds what one input means. */

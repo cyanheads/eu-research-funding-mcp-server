@@ -101,6 +101,7 @@ describe('a project', () => {
         n_org: 1,
         coord_pk: pk,
         updated: '2026-03-27',
+        acronym_key: 'invent1',
       },
     ]);
     expect(file.rows('SELECT * FROM project_text')).toEqual([
@@ -150,6 +151,7 @@ describe('a project', () => {
         n_org: 0,
         coord_pk: null,
         updated: null,
+        acronym_key: null,
       },
     ]);
     expect(file.rows('SELECT * FROM project_text ORDER BY pk LIMIT 1')).toEqual([

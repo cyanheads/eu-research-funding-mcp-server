@@ -12,10 +12,13 @@ import type {
 } from '@/services/cohort/types.js';
 import { programmeKeyRange } from '@/services/mirror/programmes.js';
 import type { ProgrammeCode } from '@/services/mirror/types.js';
+import { cityNames, isCityNamed } from '@/services/text/city-names.js';
 import { toFtsQuery } from '@/services/text/fts-query.js';
-import { codeKey, grantNumberForms, nameKey } from '@/services/text/normalize.js';
+import { codeKey, grantNumberForms } from '@/services/text/normalize.js';
+import { readCodeStart } from '@/services/text/topic-code.js';
 import { findFieldsOfScience, findFundingSchemes, findProgrammePart } from './code-lookups.js';
 import { STATIC_LISTS } from './static-lists.js';
+import { closestValues } from './suggestions.js';
 import type { ReferenceEntry, StaticReferenceTopic } from './types.js';
 
 /** Rows of a fixed list, in display order. `count` is null throughout. */
@@ -50,19 +53,22 @@ function findCall(
   text: string,
   programmes: readonly ProgrammeCode[],
 ): CallFilter {
-  // A trailing asterisk is how some callers mark the start of a code.
-  const prefix = codeKey(text).replace(/\*+$/, '');
+  const start = readCodeStart(text);
   const starts = db.prepare(
     `SELECT 1 FROM project_code
      WHERE code_key >= ? AND code_key < ? AND project_pk BETWEEN ? AND ? LIMIT 1`,
   );
-  const isCode = programmes.some((programme) => {
-    const { first, last } = programmeKeyRange(programme);
-    return starts.get(prefix, prefix + LAST_CHARACTER, first, last) !== undefined;
-  });
-  return prefix !== '' && isCode
-    ? { kind: 'code', prefix }
-    : { kind: 'words', match: toFtsQuery(text, 'call') };
+  const isCode = (prefix: string) =>
+    prefix !== '' &&
+    programmes.some((programme) => {
+      const { first, last } = programmeKeyRange(programme);
+      return starts.get(prefix, prefix + LAST_CHARACTER, first, last) !== undefined;
+    });
+  // Some codes of FP5 have spaces. In all others, a space stands for a hyphen.
+  const prefix = [start, start.replaceAll(' ', '-')].find(isCode);
+  return prefix === undefined
+    ? { kind: 'words', match: toFtsQuery(text, 'call') }
+    : { kind: 'code', prefix };
 }
 
 /**
@@ -70,6 +76,35 @@ function findCall(
  * level. From the second level on there is a digit, which tells `ITC4` from a city such as Rome.
  */
 const NUTS_CODE = /^[A-Z]{2}(?:[A-Z]|[A-Z]?\d[A-Z\d]{0,2})?$/;
+
+/** Every name of a city in the copy. Steps along the index, which has far more entries than names. */
+const CITY_KEYS = `WITH RECURSIVE city(city_key) AS (
+    SELECT min(city_key) FROM participation
+    UNION ALL
+    SELECT (SELECT min(p.city_key) FROM participation p WHERE p.city_key > city.city_key)
+    FROM city WHERE city.city_key IS NOT NULL
+  )
+  SELECT city_key FROM city WHERE city_key <> ''`;
+
+function findCity(db: SqliteHandle, text: string): PlaceFilter {
+  const published = db
+    .prepare<{ city_key: string }>(CITY_KEYS)
+    .all()
+    .map(({ city_key }) => city_key);
+  const names = cityNames(text);
+  const matching = published.filter((key) => isCityNamed(key, names));
+  if (matching.length === 0) {
+    const suggestions = published.map((value) => ({ value, texts: [value] }));
+    return { kind: 'city', city_keys: [], closest: closestValues(text, suggestions) };
+  }
+  const byFrequency = db
+    .prepare<{ city_key: string }>(
+      `SELECT city_key FROM participation WHERE city_key IN (SELECT value FROM json_each(?))
+       GROUP BY city_key ORDER BY count(*) DESC, city_key`,
+    )
+    .all(JSON.stringify(matching));
+  return { kind: 'city', city_keys: byFrequency.map(({ city_key }) => city_key), closest: [] };
+}
 
 /** A NUTS code when the text has the form of one that occurs in any programme, else a city. */
 function findPlace(db: SqliteHandle, text: string): PlaceFilter {
@@ -80,7 +115,7 @@ function findPlace(db: SqliteHandle, text: string): PlaceFilter {
       .get(prefix, prefix + LAST_CHARACTER);
     if (occurs) return { kind: 'nuts', prefix };
   }
-  return { kind: 'city', city_key: nameKey(text) };
+  return findCity(db, text);
 }
 
 /**

@@ -297,7 +297,7 @@ describe('without OpenAIRE', () => {
       outcome: 'not_found',
       openaire: 'unavailable',
     });
-    expect(await resolveOne(resolver, 'Esimerkki')).toMatchObject({
+    expect(await resolveOne(resolver, 'Oy Esimerkki')).toMatchObject({
       outcome: 'ambiguous',
       openaire: 'unavailable',
       candidates: [{ select: '900000002' }],

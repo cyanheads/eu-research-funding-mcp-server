@@ -169,11 +169,11 @@ function partnerConditions(cohort: ResolvedCohort): Condition[] {
 
 // --- Participations ---
 
-/** A region by the start of its code, or a city by whole words of its name. */
+/** A region by the start of its code, or a city under each name it was found under. */
 function inPlace(place: PlaceFilter): Condition {
   return place.kind === 'nuts'
     ? startsWith('x.nuts', place.prefix)
-    : condition("instr(' ' || x.city_key || ' ', ?) > 0", ` ${place.city_key} `);
+    : inList('x.city_key', place.city_keys);
 }
 
 /** Every record of the organizations of which one record has all words of a name. */

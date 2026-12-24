@@ -12,6 +12,7 @@ import { PRODUCT_TYPES, type Product } from '@/services/openaire/types.js';
 import { type Column, markdownTable } from './markdown-table.js';
 import { centsToEuros, countOf, formatCount, formatEuros } from './money.js';
 import { toPlainLine } from './plain-text.js';
+import { formatTotalCitations, TOTAL_CITATIONS } from './product-output.js';
 import type { FoundProject } from './project-lookup.js';
 import {
   formatCodeTitle,
@@ -29,6 +30,10 @@ import {
   type ProjectParts,
 } from './project-parts.js';
 import { quotePlainText } from './text-blocks.js';
+
+/** Which participants a project is returned with. */
+export const PARTICIPANT_CHOICES = ['all', 'coordinator'] as const;
+export type ParticipantChoice = (typeof PARTICIPANT_CHOICES)[number];
 
 // --- Schemas ---
 
@@ -71,7 +76,7 @@ const ParticipantSchema = z
       .number()
       .nullable()
       .describe(
-        'What the grant books to it in euros, money for its linked third parties included. From FP7 on, and for a few FP6 projects. Another view of the same money as the net amount: never add the two.',
+        'What the grant books to it in euros, money for its linked third parties included. From FP7 on, and for a few FP6 projects. Usually 0 for a linked third party itself. Another view of the same money as the net amount: never add the two.',
       ),
     total_cost_eur: z
       .number()
@@ -141,7 +146,7 @@ const OutputsSchema = z.object({
     })
     .nullable()
     .describe('The same outputs by type.'),
-  total_citations: z.number().nullable().describe('Citations of all of them together.'),
+  total_citations: z.number().nullable().describe(TOTAL_CITATIONS),
   most_cited: z
     .array(
       z
@@ -206,10 +211,13 @@ export const PROJECT_DETAIL_FIELDS = {
         .describe('A policy priority.'),
     )
     .describe('EU policy priorities. HORIZON only.'),
+  participants_listed: z
+    .enum(PARTICIPANT_CHOICES)
+    .describe('all: participants has everyone. coordinator: it has only the coordinator.'),
   participants: z
     .array(ParticipantSchema)
     .describe(
-      'Every participant, in the order of CORDIS, which mostly starts with the coordinator.',
+      'Participants in the order of CORDIS, which mostly starts with the coordinator. An organization with two roles has two entries, so there can be more than participant_count.',
     ),
   available: z
     .object({
@@ -283,12 +291,19 @@ function isAvailable(status: PartStatus | undefined, recorded: boolean | null): 
   return status === 'none_published' ? false : recorded;
 }
 
-/** A project that was found, with the parts read for it. `today` is the day in Brussels. */
+/** What a call asks to see of each project. */
+interface DetailOptions {
+  include: ReadonlySet<ProjectPart>;
+  participants: ParticipantChoice;
+  /** The day in Brussels. */
+  today: string;
+}
+
+/** A project that was found, with the parts read for it. */
 export function toProjectDetail(
   found: FoundProject,
   parts: ProjectParts,
-  include: ReadonlySet<ProjectPart>,
-  today: string,
+  { include, participants: listed, today }: DetailOptions,
 ): ProjectDetail {
   const { live, project } = found;
   const { deliverables, outputs, report } = parts;
@@ -301,7 +316,10 @@ export function toProjectDetail(
     programme_parts: project.programme_parts,
     topics: project.topics,
     policy_priorities: project.policy_priorities,
-    participants: project.participants.map(toParticipant),
+    participants_listed: listed,
+    participants: project.participants
+      .filter(({ role }) => listed === 'all' || role === 'coordinator')
+      .map(toParticipant),
     available: {
       deliverables: isAvailable(deliverables?.status, project.available.deliverables),
       report: isAvailable(report?.status, project.available.report),
@@ -355,18 +373,25 @@ const PARTICIPANT_COLUMNS: readonly Column<Participant>[] = [
   },
 ];
 
-function formatParticipants(participants: readonly Participant[]): string[] {
+function formatParticipants(project: ProjectDetail): string[] {
+  const { participant_count, participants, participants_listed: listed } = project;
+  const organizations = countOf(participant_count, 'organization', 'organizations');
+  const count =
+    participants.length === participant_count
+      ? formatCount(participant_count)
+      : `${formatCount(participants.length)} entries for ${organizations}`;
+  const isAll = listed === 'all';
   const hasBoth = participants.some(
     (row) => row.net_eu_contribution_eur !== null && row.gross_eu_contribution_eur !== null,
   );
   return [
-    `### Participants (${formatCount(participants.length)})`,
-    ...(participants.length > 0
-      ? [markdownTable(PARTICIPANT_COLUMNS, participants)]
-      : ['None published.']),
+    `### Participants (${isAll ? count : `only the coordinator, of ${organizations}`})`,
+    participants.length > 0
+      ? markdownTable(PARTICIPANT_COLUMNS, participants)
+      : `None is published${isAll ? '' : ' as the coordinator'}.`,
     ...(hasBoth
       ? [
-          "Net is an organization's own share. Gross is what the grant books to it, money for its linked third parties included. They are two views of the same money and are never added.",
+          "Net is an organization's own share. Gross is what the grant books to it, money for its linked third parties included, and usually 0 for a linked third party itself. They are two views of the same money and are never added.",
         ]
       : []),
   ];
@@ -443,11 +468,9 @@ function formatOutputs(outputs: ProjectDetail['outputs']): string[] {
   if (!total || !counts) {
     return formatMissing('Outputs', status, 'OpenAIRE covers FP7, H2020, and HORIZON.');
   }
-  const citations =
-    total_citations === null ? 'citations not stated' : `${formatCount(total_citations)} citations`;
   return [
     `### Outputs in OpenAIRE (${formatCount(total)}), status ${status}`,
-    `${countOf(counts.publication, 'publication', 'publications')}, ${countOf(counts.dataset, 'dataset', 'datasets')}, ${formatCount(counts.software)} software, ${formatCount(counts.other)} other; ${citations} together. ${most_cited.length > 0 ? 'Most cited:' : 'None of the most cited has a record that can be shown.'}`,
+    `${countOf(counts.publication, 'publication', 'publications')}, ${countOf(counts.dataset, 'dataset', 'datasets')}, ${formatCount(counts.software)} software, ${formatCount(counts.other)} other. ${formatTotalCitations(total_citations)} ${most_cited.length > 0 ? 'Most cited:' : 'None of the most cited has a record that can be shown.'}`,
     ...(most_cited.length > 0 ? [most_cited.map(formatCitedOutput).join('\n')] : []),
   ];
 }
@@ -504,7 +527,7 @@ export function formatProjectDetail(project: ProjectDetail, requested: string): 
     ].join('\n'),
     '### Objective',
     objective === null ? 'Not published.' : quotePlainText(objective),
-    ...formatParticipants(project.participants),
+    ...formatParticipants(project),
     ...formatDeliverables(project.deliverables),
     ...formatReport(project.report),
     ...formatOutputs(project.outputs),

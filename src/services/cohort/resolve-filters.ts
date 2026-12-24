@@ -284,7 +284,7 @@ function toCohort(filters: CohortFilters, input: FilterInput, pass: Pass): Resol
  *
  * Rejects with:
  * - `ValidationError`: `unknown_code` (`data` has `parameter` and `suggestions`), `invalid_date`,
- *   `empty_query`, `query_too_long`, or `ambiguous_organization` (`data` has `candidates`).
+ *   `invalid_range`, `empty_query`, `query_too_long`, or `ambiguous_organization` (`data` has `candidates`).
  * - `NotFound`: `unknown_organization`.
  * - `ServiceUnavailable`: `openaire_unavailable`, for a ROR ID only.
  * - the errors of `MirrorManager.ensure()` and `ReaderPool.read()`. A grant number that is not found

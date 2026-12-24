@@ -347,7 +347,7 @@ describe('name', () => {
       code: JsonRpcErrorCode.ValidationError,
       reason: 'query_too_long',
       message: 'The name has 33 terms. The limit is 32.',
-      hint: 'Shorten it to the most distinctive words, 32 at most.',
+      hint: 'Shorten the text that this message names to its most distinctive words, 32 at most.',
     });
   });
 });

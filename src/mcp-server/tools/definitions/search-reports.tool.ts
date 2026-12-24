@@ -328,7 +328,8 @@ export const searchReports = tool('euresearch_search_reports', {
       when: 'The query is over 500 characters or 32 terms.',
       retryable: false,
       thrownBy: 'service',
-      recovery: 'Shorten the query to the most distinctive words, 32 at most.',
+      recovery:
+        'Shorten the text that this message names to its most distinctive words, 32 at most.',
     },
     {
       reason: 'limit_above_cap',

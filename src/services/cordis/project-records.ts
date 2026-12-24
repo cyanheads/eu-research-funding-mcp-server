@@ -8,7 +8,7 @@ import type { SqliteHandle } from '@cyanheads/mcp-ts-core/mirror';
 import { readLoadedDatasets } from '@/services/mirror/loaded-datasets.js';
 import { documentsDataset } from '@/services/mirror/programmes.js';
 import type { DatasetId, DocKind, ProgrammeCode } from '@/services/mirror/types.js';
-import { codeKey, grantNumberForms, nameKey, searchForm } from '@/services/text/normalize.js';
+import { acronymKeys, codeKey, grantNumberForms, nameKey } from '@/services/text/normalize.js';
 import {
   type CodeTitle,
   POLICY_PRIORITIES,
@@ -65,32 +65,22 @@ export function identifyProject(db: SqliteHandle, requested: string): ProjectIde
 
 type AcronymRow = ProjectCandidate & { acronym: string; pk: number };
 
-const ACRONYM_COLUMNS = 'p.pk, p.id, p.acronym, p.title, p.prog AS programme, p.start_year';
-const LATEST_FIRST = 'ORDER BY p.start_date DESC, p.pk DESC';
-
-/** The first projects with an acronym, latest first. */
+/**
+ * The first projects with an acronym, latest first: those that have it as typed, or else those that
+ * write it with other accents, dashes, or quotes, or else those that split it into other words.
+ */
 function findByAcronym(db: SqliteHandle, acronym: string): AcronymRow[] {
-  const named = db
+  const keys = acronymKeys(acronym);
+  const alike = db
     .prepare<AcronymRow>(
-      `SELECT ${ACRONYM_COLUMNS} FROM project p
-       WHERE p.acronym = ? COLLATE NOCASE ${LATEST_FIRST} LIMIT ?`,
+      `SELECT pk, id, acronym, title, prog AS programme, start_year FROM project
+       WHERE acronym_key IN (${keys.map(() => '?').join()}) ORDER BY start_date DESC, pk DESC`,
     )
-    .all(acronym, MAX_CANDIDATES);
-  return named.length > 0 ? named : findBySimilarAcronym(db, acronym);
-}
-
-/** As {@link findByAcronym}, for one typed with other dashes or quotes, or without its accents. */
-function findBySimilarAcronym(db: SqliteHandle, acronym: string): AcronymRow[] {
-  const key = nameKey(acronym);
-  if (key === '') return [];
-  return db
-    .prepare<AcronymRow>(
-      `SELECT ${ACRONYM_COLUMNS} FROM project_fts f JOIN project p ON p.pk = f.rowid
-       WHERE project_fts MATCH ? ${LATEST_FIRST}`,
-    )
-    .all(`{acronym} : ^ "${searchForm(acronym).replace(/["\p{Cc}]/gu, ' ')}"`)
-    .filter((project) => nameKey(project.acronym) === key)
-    .slice(0, MAX_CANDIDATES);
+    .all(...keys);
+  const sharing = (spell: (text: string) => string) =>
+    alike.filter((project) => spell(project.acronym) === spell(acronym));
+  const best = [sharing((text) => text.toLowerCase()), sharing(nameKey), alike];
+  return best.find((projects) => projects.length > 0)?.slice(0, MAX_CANDIDATES) ?? [];
 }
 
 /** Answers `CordisStore.getProjects`. */

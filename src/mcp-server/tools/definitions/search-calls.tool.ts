@@ -17,9 +17,10 @@ import {
 } from '@/services/calls/types.js';
 import { blankAsUnset } from '@/services/cohort/types.js';
 import { getServices, startCall } from '@/services/services.js';
+import { assertAmountRange } from '@/services/text/amounts.js';
 import { brusselsDate, parseDateRange } from '@/services/text/dates.js';
 import { toFtsQuery } from '@/services/text/fts-query.js';
-import { codeKey } from '@/services/text/normalize.js';
+import { readCodeStart } from '@/services/text/topic-code.js';
 import { CONTEXT_FIELDS, CONTEXT_TRAILER } from '../answer-context.js';
 import {
   CallFactsSchema,
@@ -80,7 +81,7 @@ function describeFilters(
     deadline_to: args.deadline_to,
     min_grant_eur: euros(args.min_grant_eur),
     max_grant_eur: euros(args.max_grant_eur),
-    call: args.call && `codes that start with ${codeKey(args.call)}`,
+    call: args.call === null ? null : `codes that start with ${args.call || 'no letter or digit'}`,
     sort: args.sort,
   };
   return Object.fromEntries(
@@ -106,10 +107,10 @@ function inputsOf(filter: Relaxable, args: CallSearchArgs): string {
 /** What to change about a search that found nothing. */
 function zeroHitNotice(
   { closed_matches, relax }: NonNullable<CallSearchValue['zero_hits']>,
+  expired: number,
   args: CallSearchArgs,
 ): string {
   const { call, query, statuses } = args;
-  const searched = CALL_STATUSES.filter((status) => statuses.includes(status)).join(' or ');
   const without = relax && inputsOf(relax, args);
   const advice = () => {
     if (closed_matches > 0) {
@@ -120,6 +121,7 @@ function zeroHitNotice(
       return `${closed}; many calls return each year. Repeat with status closed${without ? `, or drop ${without}` : ''}.`;
     }
     if (without) return `Drop ${without} to get results.`;
+    if (expired > 0) return '';
     if (query !== null) {
       return 'Calls are written in English and every word of a query is required, so send fewer words, or put OR between alternatives.';
     }
@@ -129,7 +131,7 @@ function zeroHitNotice(
   };
   const skipped = STILL_TO_APPLY.filter((status) => !statuses.includes(status));
   return [
-    `No ${searched} call matches.`,
+    `No ${expired > 0 ? 'other ' : ''}${searchedStatuses(args)} call matches.`,
     advice(),
     skipped.length > 0 ? `Calls with status ${skipped.join(' or ')} were not searched.` : '',
   ]
@@ -141,6 +143,20 @@ function zeroHitNotice(
 function detailsNotice({ loaded, of }: CallSearchValue['details_loaded']): string | null {
   if (loaded === of) return null;
   return `Details of ${formatCount(loaded)} of ${formatCount(of)} open and upcoming calls are loaded so far. The others show no budget, grant size, or summary, and query does not read their text yet.`;
+}
+
+/** The statuses that were searched: `open or upcoming`. */
+function searchedStatuses({ statuses }: CallSearchArgs): string {
+  return CALL_STATUSES.filter((status) => statuses.includes(status)).join(' or ');
+}
+
+function expiredNotice(count: number, args: CallSearchArgs): string {
+  const searched = searchedStatuses(args);
+  const [calls, them] =
+    count === 1
+      ? [`1 ${searched} call that fits otherwise is`, 'it']
+      : [`${formatCount(count)} ${searched} calls that fit otherwise are`, 'them'];
+  return `${calls} left out, since every deadline that the portal gives is past. Add closed to status to see ${them}.`;
 }
 
 function noGrantSizeNotice(count: number): string {
@@ -168,7 +184,7 @@ export const searchCalls = tool('euresearch_search_calls', {
       .array(z.enum(CALL_STATUSES))
       .default([...STILL_TO_APPLY])
       .describe(
-        'open takes proposals now, upcoming is announced and not open yet, closed is over. Add closed to see earlier calls on a subject.',
+        'open takes proposals now, upcoming is announced and not open yet, closed is over. Add closed to see earlier calls on a subject. Without closed, calls whose every deadline is past are left out too.',
       ),
     programmes: z
       .array(z.string())
@@ -204,7 +220,9 @@ export const searchCalls = tool('euresearch_search_calls', {
     call: z
       .string()
       .optional()
-      .describe('Start of a topic or call code, such as HORIZON-CL5-2027.'),
+      .describe(
+        'Start of a topic or call code, such as HORIZON-CL5-2027, or the link to a call on the portal.',
+      ),
     sort: blankAsUnset(z.enum(CALL_SORTS).optional()).describe(
       'deadline: soonest first, those without a coming one last. relevance: best match for query first. newest: latest opening day first. Without a value: relevance with query, newest when status is closed alone, else deadline.',
     ),
@@ -297,6 +315,14 @@ export const searchCalls = tool('euresearch_search_calls', {
       recovery: 'Send dates as YYYY-MM-DD, with the start on or before the end.',
     },
     {
+      reason: 'invalid_range',
+      code: JsonRpcErrorCode.ValidationError,
+      when: 'The least amount of a range is above the most.',
+      retryable: false,
+      recovery:
+        'Send the smaller amount in the input that starts with min and the larger one in that with max.',
+    },
+    {
       reason: 'empty_query',
       code: JsonRpcErrorCode.ValidationError,
       when: 'The query has no letters or digits, or only excludes words.',
@@ -308,7 +334,8 @@ export const searchCalls = tool('euresearch_search_calls', {
       code: JsonRpcErrorCode.ValidationError,
       when: 'The query is over 500 characters or 32 terms.',
       retryable: false,
-      recovery: 'Shorten the query to the most distinctive words, 32 at most.',
+      recovery:
+        'Shorten the text that this message names to its most distinctive words, 32 at most.',
     },
     {
       reason: 'limit_above_cap',
@@ -326,6 +353,10 @@ export const searchCalls = tool('euresearch_search_calls', {
       { field: 'deadline_from', value: input.deadline_from },
       { field: 'deadline_to', value: input.deadline_to },
     );
+    assertAmountRange(
+      { field: 'min_grant_eur', value: input.min_grant_eur },
+      { field: 'max_grant_eur', value: input.max_grant_eur },
+    );
     const query = input.query?.trim() || null;
     // A query that cannot be searched for fails here, before anything is waited for.
     if (query !== null) toFtsQuery(query);
@@ -333,7 +364,8 @@ export const searchCalls = tool('euresearch_search_calls', {
     const statuses = input.status.length > 0 ? [...new Set(input.status)] : [...STILL_TO_APPLY];
     const args: CallSearchArgs = {
       action_type: input.action_type?.trim() || null,
-      call: input.call?.trim() || null,
+      // No code on the portal has a space in it.
+      call: input.call?.trim() ? readCodeStart(input.call).replaceAll(' ', '-') : null,
       deadline_from: deadline.from,
       deadline_to: deadline.to,
       limit,
@@ -364,6 +396,7 @@ export const searchCalls = tool('euresearch_search_calls', {
         ],
         limits: [limitNotice, offsetPastEndNotice(args.offset, total)],
         filters: [
+          found.expired > 0 ? expiredNotice(found.expired, args) : null,
           found.no_grant_size > 0 ? noGrantSizeNotice(found.no_grant_size) : null,
           query !== null && statuses.includes('closed')
             ? 'Closed calls are searched by title, tags, and keywords only.'
@@ -373,7 +406,7 @@ export const searchCalls = tool('euresearch_search_calls', {
             : null,
           calls.length > 0 ? DEADLINE_NOTICE : null,
         ],
-        zeroHits: zero_hits && zeroHitNotice(zero_hits, args),
+        zeroHits: zero_hits && zeroHitNotice(zero_hits, found.expired, args),
       }),
       source: funded.datasets.length > 0 ? ['portal', 'cordis_mirror'] : ['portal'],
       applied_filters: describeFilters(args, found.applied),

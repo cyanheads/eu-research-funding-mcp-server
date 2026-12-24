@@ -10,10 +10,10 @@ import type { LiveCall, StoredCall, StoredCallLookup } from '@/services/calls/ty
 import type { CallScope, LoadedDataset } from '@/services/mirror/types.js';
 import { getServices } from '@/services/services.js';
 import { brusselsDate } from '@/services/text/dates.js';
+import { readTopicCode } from '@/services/text/topic-code.js';
 import type { CallSource } from './call-output.js';
 import { mirrorAsOf } from './notices.js';
 import { readOptional } from './optional-read.js';
-import { readTopicCode } from './topic-input.js';
 
 /** Longest the local copy may take. It fills gaps, and is the answer when the portal fails. */
 const COPY_LIMIT_MS = 10_000;

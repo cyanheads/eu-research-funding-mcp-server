@@ -97,6 +97,7 @@ describe('a search without filters', () => {
         { programme: 'ERASMUS', name: 'Erasmus+ (ERASMUS+)', count: 1 },
       ],
       details_loaded: { loaded: 3, of: 4 },
+      expired: 0,
       no_grant_size: 0,
       revision: 2,
       total: 4,
@@ -170,7 +171,13 @@ describe('the order', () => {
       call('D-CUTOFFS', { deadlineDatesLong: [at('2026-01-02'), at('2026-08-01')] }),
       call('E-SOON', { deadlineDatesLong: [at('2026-07-01')] }),
     ]);
-    expect(await found({}, reads)).toEqual(['E-SOON', 'D-CUTOFFS', 'C-LATE', 'A-NONE', 'B-PAST']);
+    expect(await found({ statuses: ANY_STATUS }, reads)).toEqual([
+      'E-SOON',
+      'D-CUTOFFS',
+      'C-LATE',
+      'A-NONE',
+      'B-PAST',
+    ]);
   });
 
   it('by newest puts the last opening first, and calls without one last', async () => {
@@ -321,7 +328,7 @@ describe('today', () => {
   async function seenAt(moment: string, topic: string, day: string) {
     vi.useFakeTimers({ now: new Date(moment), toFake: ['Date'] });
     const today = brusselsDate();
-    const { calls } = await search({ call: topic, today });
+    const { calls } = await search({ call: topic, statuses: ANY_STATUS, today });
     const inRange = await found({ call: topic, today, deadline_from: day, deadline_to: day });
     return { next_deadline: calls[0]?.next_deadline, isInRange: inRange.length === 1 };
   }
@@ -339,6 +346,47 @@ describe('today', () => {
       (await search({ call: HYDROGEN, today })).calls[0]?.next_deadline;
     expect(await next('2026-03-10')).toBe('2026-03-10');
     expect(await next('2026-03-11')).toBe('2026-11-10');
+  });
+});
+
+describe('a call whose every deadline is past, though the portal does not list it as closed', () => {
+  const reads = () =>
+    callsOf([
+      listedGrant({ identifier: 'PAST', deadlineDatesLong: [at('2025-10-01'), at('2026-06-14')] }),
+      listedGrant({
+        identifier: 'PAST-UPCOMING',
+        status: { id: 31094501, abbreviation: 'Forthcoming', description: 'Forthcoming' },
+        deadlineDatesLong: [at('2026-01-31')],
+      }),
+      listedGrant({ identifier: 'TODAY', deadlineDatesLong: [at('2026-06-15')] }),
+      listedGrant({
+        identifier: 'ONE-LEFT',
+        deadlineDatesLong: [at('2026-01-31'), at('2026-12-01')],
+      }),
+      listedGrant({ identifier: 'UNKNOWN', deadlineDatesLong: [] }),
+      listedGrant({
+        identifier: 'CLOSED',
+        status: { id: 31094503, abbreviation: 'Closed', description: 'Closed' },
+        deadlineDatesLong: [at('2025-10-01')],
+      }),
+    ]);
+
+  it('is left out and counted, unless closed calls are searched too', async () => {
+    const read = await reads();
+    const topicsOf = async (args: Partial<CallSearchArgs>) => {
+      const { calls, counts_by_programme, expired, total } = await search(args, read);
+      expect(total).toBe(calls.length);
+      expect(counts_by_programme.reduce((sum, { count }) => sum + count, 0)).toBe(total);
+      return { expired, topics: calls.map(({ topic }) => topic) };
+    };
+    expect(await topicsOf({})).toEqual({ expired: 2, topics: ['TODAY', 'ONE-LEFT', 'UNKNOWN'] });
+    expect(await topicsOf({ statuses: ['upcoming'] })).toEqual({ expired: 1, topics: [] });
+    expect(await topicsOf({ call: 'PAST' })).toEqual({ expired: 2, topics: [] });
+    expect(await topicsOf({ statuses: ['closed'] })).toEqual({ expired: 0, topics: ['CLOSED'] });
+    expect(await topicsOf({ statuses: ANY_STATUS })).toEqual({
+      expired: 0,
+      topics: ['TODAY', 'ONE-LEFT', 'CLOSED', 'PAST', 'PAST-UPCOMING', 'UNKNOWN'],
+    });
   });
 });
 

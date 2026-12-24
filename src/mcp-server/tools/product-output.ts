@@ -12,7 +12,7 @@ import {
   type Product,
   type ProductType,
 } from '@/services/openaire/types.js';
-import { formatCount } from './money.js';
+import { countOf, formatCount } from './money.js';
 import { toPlainLine, toPlainText } from './plain-text.js';
 import { formatFlag, formatText } from './project-output.js';
 import { quotePlainText } from './text-blocks.js';
@@ -26,6 +26,10 @@ const FIRST_AUTHORS = 10;
 
 /** Most names in a record of OpenAIRE. */
 const MAX_LISTED_AUTHORS = 200;
+
+/** What the sum of citations is, wherever a tool returns it. */
+export const TOTAL_CITATIONS =
+  "OpenAIRE's own count of the citations of all of these outputs, which can differ from the sum of their citation_count. Null when OpenAIRE gives none.";
 
 export const CountsByTypeSchema = z.object({
   publication: z.number().describe('Articles, books, theses, reports, and other texts.'),
@@ -161,6 +165,13 @@ export function formatCountsByType(counts: Record<ProductType, number>): string 
     const [one, many] = TYPE_NAMES[type];
     return `${formatCount(counts[type])} ${counts[type] === 1 ? one : many}`;
   }).join(', ');
+}
+
+/** The sum of citations as a sentence. */
+export function formatTotalCitations(total: number | null): string {
+  if (total === null) return 'OpenAIRE does not state how often all of them are cited.';
+  const difference = total > 0 ? ', which can differ from the sum of citation_count' : '';
+  return `OpenAIRE counts ${countOf(total, 'citation', 'citations')} of all of them${difference}.`;
 }
 
 /** `value (note)`, with source text escaped. */

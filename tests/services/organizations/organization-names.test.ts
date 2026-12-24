@@ -518,6 +518,236 @@ describe('a short name', () => {
     ]);
     expect(identityOf(await resolveOne(resolver, 'EXA [AT]')).pic).toBe('900000001');
   });
+
+  /** As `Infineon` is filed: the short name of a small French company of the group alone. */
+  it.each([
+    ['larger', 3, 'ambiguous'],
+    ['as large', 2, 'found'],
+  ])(
+    'of one company, beside one elsewhere with the word in its name and %s, is %s',
+    async (_, projects, outcome) => {
+      const resolver = await over(
+        {
+          late: [
+            [withPic(1, 'EXACORP TECHNOLOGIES FRANCE', 'FR', { shortName: 'EXACORP' }), 2],
+            [withPic(2, 'EXACORP TECHNOLOGIES AG', 'DE'), projects],
+          ],
+        },
+        NOBODY,
+      );
+      const resolution = await resolveOne(resolver, 'Exacorp');
+      expect(resolution.outcome).toBe(outcome);
+      expect(identityOf(await resolveOne(resolver, 'Exacorp [France]')).pic).toBe('900000001');
+      if (resolution.outcome === 'ambiguous') {
+        expect(resolution.candidates.map(({ pic }) => pic)).toEqual(['900000002', '900000001']);
+      }
+    },
+  );
+});
+
+describe('a name typed without its legal form', () => {
+  /** As Nova Innovation is filed: the main company with its legal form in its short name too. */
+  it('is unclear between companies of that name, whichever has it as a short name', async () => {
+    const resolver = await over(
+      {
+        late: [
+          [withPic(1, 'EXAMPLE INNOVATION LIMITED', 'IE', { shortName: 'Example Innovation' }), 1],
+          [withPic(2, 'EXAMPLE INNOVATION LTD', 'UK', { shortName: 'EXAMPLE INNOVATION LTD' }), 7],
+        ],
+      },
+      NOBODY,
+    );
+    await expectChoice(resolver, 'Example Innovation', [
+      candidate('900000002', 'EXAMPLE INNOVATION LTD', 'UK', 7),
+      candidate('900000001', 'EXAMPLE INNOVATION LIMITED', 'IE', 1),
+    ]);
+    expect(identityOf(await resolveOne(resolver, 'Example Innovation [Ireland]')).pic).toBe(
+      '900000001',
+    );
+    expect(identityOf(await resolveOne(resolver, 'Example Innovation [UK]')).pic).toBe('900000002');
+  });
+
+  it.each([
+    'EXAMPLE WORKS LIMITED',
+    'EXAMPLE WORKS LTD.',
+    'EXAMPLE WORKS S.R.L.',
+    'EXAMPLE WORKS SPA',
+    'EXAMPLE WORKS GMBH & CO. KG',
+    'EXAMPLE WORKS AKTIENGESELLSCHAFT',
+    'EXAMPLE WORKS SP. Z O.O.',
+    'EXAMPLE WORKS A/S',
+    'EXAMPLE WORKS E.V.',
+  ])('means the only one that has it, %s', async (name) => {
+    const resolver = await over({ late: [[withPic(1, name, 'BE'), 1]] }, NOBODY);
+    const resolution = await resolveOne(resolver, 'Example Works');
+    expect(resolution.openaire).toBe('not_needed');
+    expect(identityOf(resolution)).toMatchObject({ pic: '900000001', left_out: [] });
+  });
+
+  it('means the one beside which the others are leftovers, and names them', async () => {
+    const resolver = await over({
+      late: [
+        [withPic(1, 'EXAMPLE WORKS AS', 'NO'), 2],
+        [withPic(2, 'EXAMPLE WORKS AG', 'DE'), 21],
+      ],
+    });
+    expect(identityOf(await resolveOne(resolver, 'Example Works'))).toMatchObject({
+      pic: '900000002',
+      left_out: [candidate('900000001', 'EXAMPLE WORKS AS', 'NO', 2)],
+    });
+  });
+
+  it.each([
+    [2, 20, 'ambiguous'],
+    [2, 19, 'found'],
+  ])(
+    'is the exact name of one with %i projects, and beside a company with %i elsewhere %s',
+    async (own, other, outcome) => {
+      const large = candidate('900000002', 'EXAMPLE WORKS GMBH', 'DE', other);
+      const resolver = await over(
+        {
+          late: [
+            [withPic(1, 'EXAMPLE WORKS', 'FR'), own],
+            [withPic(2, large.name, 'DE'), other],
+          ],
+        },
+        NOBODY,
+      );
+      const resolution = await resolveOne(resolver, 'Example Works');
+      expect(resolution.outcome).toBe(outcome);
+      const others =
+        resolution.outcome === 'found' ? resolution.identity.left_out : candidatesOf(resolution);
+      expect(others).toContainEqual(large);
+    },
+  );
+
+  /** As the Fraunhofer Society is filed: `… FORSCHUNG` for early years, and `… FORSCHUNG EV`. */
+  it.each([
+    [21, 'DE', 'found'],
+    [20, 'DE', 'ambiguous'],
+    [21, 'AT', 'ambiguous'],
+  ])(
+    'is the exact name of an early record, and beside a company with %i projects in %s %s',
+    async (projects, country, outcome) => {
+      const early = candidate('Example Works [DE]', 'Example Works', 'DE', 2);
+      const resolver = await over(
+        {
+          early: [[{ name: early.name, country: 'DE' }, 2]],
+          late: [[withPic(1, 'EXAMPLE WORKS EV', country), projects]],
+        },
+        NOBODY,
+      );
+      const resolution = await resolveOne(resolver, 'Example Works');
+      expect(resolution.outcome).toBe(outcome);
+      if (resolution.outcome !== 'found') return;
+      expect(resolution.identity).toMatchObject({ pic: '900000001', left_out: [early] });
+      expect(identityOf(await resolveOne(resolver, early.select)).select).toBe(early.select);
+    },
+  );
+
+  it('gives a company with another legal form than the one typed as a choice only', async () => {
+    const resolver = await over({ late: [[withPic(1, 'EXAMPLE WORKS GMBH', 'DE'), 1]] }, NOBODY);
+    await expectChoice(resolver, 'Example Works Ltd', [
+      candidate('900000001', 'EXAMPLE WORKS GMBH', 'DE', 1),
+    ]);
+  });
+});
+
+describe('a name spelled as in another language', () => {
+  const MAIN = 'INSTITUT EXEMPLAIRE';
+  const EARLY_NAME = 'Institute Exemplaire';
+
+  /** As the Institut Pasteur is filed: its main record, and one FP6 project under an English name. */
+  it('is unclear between its early record and the main one', async () => {
+    const resolver = await over(
+      {
+        early: [[{ name: EARLY_NAME, country: 'FR' }, 1]],
+        late: [
+          [withPic(1, MAIN, 'FR'), 30],
+          [withPic(2, 'INSTITUT EXEMPLAIRE DE LILLE', 'FR'), 40],
+          [withPic(3, MAIN, 'TN'), 40],
+        ],
+      },
+      NOBODY,
+    );
+    await expectChoice(resolver, EARLY_NAME, [
+      candidate('900000001', MAIN, 'FR', 30),
+      candidate(`${EARLY_NAME} [FR]`, EARLY_NAME, 'FR', 1),
+    ]);
+  });
+
+  it('is its early record when only longer names begin like it', async () => {
+    const resolver = await over(
+      {
+        early: [[{ name: EARLY_NAME, country: 'FR' }, 1]],
+        late: [[withPic(1, 'INSTITUT EXEMPLAIRE DE LILLE', 'FR'), 40]],
+      },
+      NOBODY,
+    );
+    expect(identityOf(await resolveOne(resolver, EARLY_NAME))).toMatchObject({ pic: null });
+  });
+
+  it.each([
+    ['University of Munich', 'UNIVERSITAET MUENCHEN', 'DE'],
+    ['University of Belgrade', 'UNIVERZITET U BEOGRADU', 'RS'],
+    ['University of Lodz', 'UNIWERSYTET LODZKI', 'PL'],
+    ['University of Vienna', 'UNIVERSITÄT WIEN', 'AT'],
+    ['University of Copenhagen', 'KOBENHAVNS UNIVERSITET', 'DK'],
+  ])('leads from %s to %s', async (typed, name, country) => {
+    const resolver = await over(
+      {
+        early: [[{ name: typed, country }, 1]],
+        late: [
+          [withPic(1, name, country), 30],
+          [withPic(2, 'UNIVERSITY OF ELSEWHERE', country), 30],
+        ],
+      },
+      NOBODY,
+    );
+    await expectChoice(resolver, typed, [
+      candidate('900000001', name, country, 30),
+      candidate(`${typed} [${country}]`, typed, country, 1),
+    ]);
+  });
+
+  it('is found by a short name and a city in either language', async () => {
+    const main = withPic(1, 'LUDWIG-EXEMPEL-UNIVERSITAET MUENCHEN', 'DE', { shortName: 'LEU' });
+    const resolver = await over({ late: [[main, 30]] }, NOBODY);
+    await expectChoice(resolver, 'LEU Munich', [
+      candidate('900000001', 'LUDWIG-EXEMPEL-UNIVERSITAET MUENCHEN', 'DE', 30),
+    ]);
+  });
+
+  /** As the CNRS is filed: its main record has one more word, and ten early ones are misspelled. */
+  it('leads to the main one with more words before small ones that are spelled alike', async () => {
+    const spelledAlike = Array.from(
+      'abcdefghij',
+      (letter) => [{ name: `${MAIN}${letter}`, country: 'FR' }, 2] as const,
+    );
+    const resolver = await over(
+      {
+        early: [[{ name: EARLY_NAME, country: 'FR' }, 4], ...spelledAlike],
+        late: [[withPic(1, `${EARLY_NAME} INEX`, 'FR'), 30]],
+      },
+      NOBODY,
+    );
+    const candidates = candidatesOf(await resolveOne(resolver, EARLY_NAME));
+    expect(candidates).toHaveLength(10);
+    expect(candidates.slice(0, 2).map(({ select }) => select)).toEqual([
+      '900000001',
+      `${EARLY_NAME} [FR]`,
+    ]);
+  });
+
+  it('leads to the main one as a choice when no record is spelled that way', async () => {
+    const resolver = await over(
+      { late: [[withPic(1, 'INSTITUT EXEMPLAIRE S.A.', 'FR'), 30]] },
+      NOBODY,
+    );
+    await expectChoice(resolver, EARLY_NAME, [
+      candidate('900000001', 'INSTITUT EXEMPLAIRE S.A.', 'FR', 30),
+    ]);
+  });
 });
 
 describe('a name that several records with a PIC have', () => {
@@ -629,6 +859,65 @@ describe('a record without a country', () => {
       pic: null,
       left_out: [candidate('900000001', NAME, 'LU', 3)],
     });
+  });
+
+  /** As the University of Pristina is filed: without a country, and with the short name `UP`. */
+  it('does not bring in every other holder of its short name', async () => {
+    const resolver = await over(
+      {
+        early: [[{ name: 'University of Example', shortName: 'UE' }, 1]],
+        late: [
+          [withPic(1, 'UNIVERSITA DI ESTE', 'IT', { shortName: 'UE' }), 30],
+          [withPic(2, 'UNIVERSITEIT EDE', 'NL', { shortName: 'UE' }), 20],
+        ],
+      },
+      NOBODY,
+    );
+    expect(identityOf(await resolveOne(resolver, 'University of Example'))).toMatchObject({
+      select: 'University of Example [no country]',
+      left_out: [],
+    });
+  });
+
+  /** As the Institute of Molecular Genetics and Genetic Engineering is filed, with `IMGGE`. */
+  it('leads to the one other holder of its short name', async () => {
+    const resolver = await over(
+      {
+        early: [[{ name: 'Institute of Examples', shortName: 'IEXX' }, 1]],
+        late: [[withPic(1, 'INSTITUT ZA PRIMERE', 'RS', { shortName: 'IEXX' }), 30]],
+      },
+      NOBODY,
+    );
+    await expectChoice(resolver, 'Institute of Examples', [
+      candidate('900000001', 'INSTITUT ZA PRIMERE', 'RS', 30),
+      candidate('Institute of Examples [no country]', 'Institute of Examples', null, 1),
+    ]);
+    const select = 'Institute of Examples [no country]';
+    expect(identityOf(await resolveOne(resolver, select)).left_out).toEqual([
+      candidate('900000001', 'INSTITUT ZA PRIMERE', 'RS', 30),
+    ]);
+  });
+
+  /** As Queen Mary College is filed: its record in the United Kingdom has no short name. */
+  it('leads to the holders of its short name in the country of another one of its name', async () => {
+    const resolver = await over(
+      {
+        early: [
+          [{ name: 'Example College', shortName: 'UE' }, 1],
+          [{ name: 'Example College', country: 'UK' }, 4],
+        ],
+        late: [
+          [withPic(1, 'UNIVERSITY OF ELSEWHERE', 'UK', { shortName: 'UE' }), 30],
+          [withPic(2, 'UNIVERSITEIT EDE', 'NL', { shortName: 'UE' }), 20],
+        ],
+      },
+      NOBODY,
+    );
+    await expectChoice(resolver, 'Example College', [
+      candidate('900000001', 'UNIVERSITY OF ELSEWHERE', 'UK', 30),
+      candidate('Example College [UK]', 'Example College', 'UK', 4),
+      candidate('Example College [no country]', 'Example College', null, 1),
+    ]);
   });
 
   it('is not what a name means in a country', async () => {
@@ -808,6 +1097,17 @@ describe('an organization that a tool cannot go on without', () => {
         },
       },
     });
+  });
+
+  it('says that the main record can be missing when none of them has a PIC', async () => {
+    const early: Counts = [
+      [{ name: 'Example Centre', country: 'FR' }, 2],
+      [{ name: 'Example Centre', country: 'IT' }, 1],
+    ];
+    const resolution = await resolveOne(await over({ early }, NOBODY), 'Example Centre');
+    expect(errorOf(resolution).message).toBe(
+      'The value of organization does not name one organization for certain. Candidates: Example Centre [FR] (2 projects); Example Centre [IT] (1 project). None of these has a PIC, so the main record can be missing here, often since its name is in its own language. euresearch_search_organizations with name set to one distinctive word finds it.',
+    );
   });
 
   it('says when more fit than are listed', async () => {

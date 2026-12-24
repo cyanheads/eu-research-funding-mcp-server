@@ -158,8 +158,16 @@ export interface ResolveOptions {
 
 // --- Resolved filters ---
 
-/** Where a participant is: a NUTS code or its start, or a city as `nameKey()` of its name. */
-export type PlaceFilter = { kind: 'nuts'; prefix: string } | { city_key: string; kind: 'city' };
+/** Where a participant is: a NUTS code or its start, or a city. */
+export type PlaceFilter =
+  | { kind: 'nuts'; prefix: string }
+  | {
+      /** Every published name that the city was found under, as `nameKey()`, most frequent first. */
+      city_keys: string[];
+      /** Published names spelled alike. Only when `city_keys` is empty. */
+      closest: string[];
+      kind: 'city';
+    };
 
 /** A topic or call code or its start as `codeKey()`, or words of a topic title. */
 export type CallFilter = { kind: 'code'; prefix: string } | { kind: 'words'; match: string };

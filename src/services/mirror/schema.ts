@@ -43,7 +43,8 @@ CREATE TABLE IF NOT EXISTS loaded (
  *
  * Columns with a derived form:
  * - `*_key` of a title or city is `nameKey()` of the published text, and of an organization's name
- *   `organizationKey()`. `vat_key` is `vatKey()`, and `code_key` is `codeKey()`.
+ *   `organizationKey()`. `acronym_key` is `acronymKey()`, `vat_key` is `vatKey()`, and `code_key` is
+ *   `codeKey()`.
  * - `org.org_key` is the PIC, or `n:<name_key>|<country>` for an organization without one. A
  *   participant without a PIC and without a name is a row of its own, `u:<participation.pk>`. The
  *   `name_key` of a row without a name is empty, and it has no entry in `org_fts`.
@@ -89,9 +90,10 @@ CREATE TABLE IF NOT EXISTS project (
   n_part INTEGER NOT NULL DEFAULT 0,
   n_org INTEGER NOT NULL DEFAULT 0,
   coord_pk INTEGER,
-  updated TEXT
+  updated TEXT,
+  acronym_key TEXT
 ) STRICT;
-CREATE INDEX IF NOT EXISTS project_acronym ON project (acronym COLLATE NOCASE);
+CREATE INDEX IF NOT EXISTS project_acronym ON project (acronym_key);
 CREATE INDEX IF NOT EXISTS project_scheme ON project (scheme, prog);
 CREATE INDEX IF NOT EXISTS project_start ON project (start_date, pk);
 
@@ -213,6 +215,7 @@ CREATE INDEX IF NOT EXISTS participation_project ON participation (project_pk);
 CREATE INDEX IF NOT EXISTS participation_org ON participation (org_id, project_pk);
 CREATE INDEX IF NOT EXISTS participation_country ON participation (country, project_pk);
 CREATE INDEX IF NOT EXISTS participation_nuts ON participation (nuts);
+CREATE INDEX IF NOT EXISTS participation_city ON participation (city_key);
 
 CREATE TABLE IF NOT EXISTS doc (
   pk INTEGER PRIMARY KEY,

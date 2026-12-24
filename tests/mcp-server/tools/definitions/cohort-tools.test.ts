@@ -229,6 +229,10 @@ describe('what an answer leaves out', () => {
       '999999 and 888888 are not in the local copy and not counted. Read them with euresearch_get_projects.',
     ],
     [
+      { projects: ['101000001', '999999', 'NOSUCH'] },
+      '999999 is not in the local copy and not counted. Read it with euresearch_get_projects. NOSUCH is not a grant number, which projects takes, and is not counted. When it is an acronym, euresearch_get_projects gives the number.',
+    ],
+    [
       { organizations: ['900000001'] },
       '8 projects are matched by name and country, since CORDIS lists the organization there without a PIC.',
     ],
@@ -490,6 +494,10 @@ describe('a copy that is replaced during a call', () => {
 
 describe('an input that cannot be used', () => {
   const DATES = 'Send dates as YYYY-MM-DD, with the start on or before the end.';
+  const TOO_LONG =
+    'Shorten the text that this message names to its most distinctive words, 32 at most.';
+  const AMOUNTS =
+    'Send the smaller amount in the input that starts with min and the larger one in that with max.';
   const EMPTY =
     'Send at least one word, or leave the input named in this message out and use the other filters alone.';
   describe.each(TOOLS)('of %s', (_, tool) => {
@@ -497,6 +505,12 @@ describe('an input that cannot be used', () => {
       [{ start_from: '2020-02-30' }, 'invalid_date', 'start_from', DATES],
       [{ active_on: '2020' }, 'invalid_date', 'active_on', DATES],
       [{ signed_from: '2021', signed_to: '2020' }, 'invalid_date', 'signed_to', DATES],
+      [
+        { min_eu_contribution_eur: 2, max_eu_contribution_eur: 1.99 },
+        'invalid_range',
+        'min_eu_contribution_eur (2) is above max_eu_contribution_eur (1.99).',
+        AMOUNTS,
+      ],
       [{ query: '\u201c?\u201d' }, 'empty_query', 'query', EMPTY],
       [{ query: 'NOT battery' }, 'empty_query', 'query', EMPTY],
       [{ call: '\u2013' }, 'empty_query', 'call', EMPTY],
@@ -518,7 +532,7 @@ describe('an input that cannot be used', () => {
         reason: 'query_too_long',
         message: 'The query has 33 terms. The limit is 32.',
       });
-      expect(failure.hint).toContain('to the most distinctive words, 32 at most.');
+      expect(failure.hint).toBe(TOO_LONG);
     });
 
     it('is refused as a call of 33 words, which the message names', async () => {

@@ -8,6 +8,7 @@ import { JsonRpcErrorCode } from '@cyanheads/mcp-ts-core/errors';
 import { escapeMarkdownInline, markdownLink } from '@cyanheads/mcp-ts-core/utils';
 import type { TopicFunding } from '@/services/cordis/types.js';
 import { startCall } from '@/services/services.js';
+import { readTopicCode } from '@/services/text/topic-code.js';
 import { CONTEXT_FIELDS, CONTEXT_TRAILER } from '../answer-context.js';
 import {
   CallFactsSchema,
@@ -30,7 +31,6 @@ import { joinNotices, listInWords, mirrorAsOf } from '../notices.js';
 import { formatText } from '../project-output.js';
 import { quoteMarkdown } from '../text-blocks.js';
 import { readTopics, type TopicAnswer } from '../topic-answers.js';
-import { readTopicCode } from '../topic-input.js';
 
 const MAX_TOPICS = 5;
 

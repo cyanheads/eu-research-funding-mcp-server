@@ -10,6 +10,7 @@ import { PROGRAMME_CODES, type ProgrammeCode } from '@/services/mirror/types.js'
 import { resolveProgrammes } from '@/services/reference/aliases.js';
 import { findCountry, suggestCountries } from '@/services/reference/countries.js';
 import { unknownCode } from '@/services/reference/suggestions.js';
+import { assertAmountRange } from '@/services/text/amounts.js';
 import { isCalendarDate, parseDateRange } from '@/services/text/dates.js';
 import { parseQuery } from '@/services/text/fts-query.js';
 import { nameKey } from '@/services/text/normalize.js';
@@ -110,6 +111,10 @@ export function readFilterInput(filters: CohortFilters, options: ResolveOptions)
   const signed = parseDateRange(
     { field: 'signed_from', value: filters.signed_from },
     { field: 'signed_to', value: filters.signed_to },
+  );
+  assertAmountRange(
+    { field: 'min_eu_contribution_eur', value: filters.min_eu_contribution_eur },
+    { field: 'max_eu_contribution_eur', value: filters.max_eu_contribution_eur },
   );
   const query = given(filters.query);
   if (query !== null) parseQuery(query);

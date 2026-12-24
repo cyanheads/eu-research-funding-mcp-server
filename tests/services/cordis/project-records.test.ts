@@ -160,8 +160,12 @@ describe('an acronym', () => {
     ["L'ÉTÉ", ['L’ÉTÉ', "l'été", 'L’ete', "L'ÉTÉ".normalize('NFD'), 'l ete']],
     ["L'ÉTÉ".normalize('NFD'), ["L'ÉTÉ", 'l’été']],
     ['SMØRE', ['smore', 'Smøre']],
-    ['R&D.4U', ['R&D 4U', 'r & d 4u']],
+    ['R&D.4U', ['R&D 4U', 'r & d 4u', 'RD4U', 'R and D 4U']],
+    ['SCR&TOX', ['SCR-TOX', 'SCRTOX', 'scr and tox']],
+    ['Boom and Bust', ['Boom & Bust', 'BoomAndBust']],
     ['NOT "OR" (AND)', ['NOT “OR” (AND)', 'not or and']],
+    ['EURO-TIDES', ['EuroTides', 'euro tides', 'Euro–Tides', 'EURO_TIDES']],
+    ['SeaStar', ['Sea Star', 'SEA-STAR', 'sea.star']],
   ])('spelled %s finds its project however it is typed', async (acronym, typed) => {
     const reads = await named('OTHER', acronym);
     for (const value of [acronym, ...typed]) {
@@ -172,7 +176,7 @@ describe('an acronym', () => {
   it.each([
     ['the start of one', 'RECE'],
     ['one with another word after it', 'RECELL 2'],
-    ['two words written as one', 'SEA CELL'],
+    ['a word that it lacks', 'SEA CELLS'],
     ['a wildcard', 'RECEL%'],
     ['a prefix search', 'RECEL*'],
     ['punctuation', '"-"'],
@@ -187,6 +191,13 @@ describe('an acronym', () => {
     expect(await found('Co-Op', reads)).toEqual(['101000003', '101000001']);
     // Nothing is spelled with this dash, so all three are meant.
     expect(await found('CO–OP', reads)).toEqual(['101000003', '101000002', '101000001']);
+  });
+
+  it('of the same words wins over one that splits them in another way', async () => {
+    const reads = await named('COOP', 'CO-OP');
+    expect(await found('co op', reads)).toBe('101000002');
+    expect(await found('coop', reads)).toBe('101000001');
+    expect(await found('C-OOP', reads)).toEqual(['101000002', '101000001']);
   });
 
   it('of several projects gives them to choose from, latest first', async () => {

@@ -138,6 +138,9 @@ describe('filterNotices', () => {
     expect(filterNotices({ missing_projects: ['1'], unpublished: [] })).toEqual([
       '1 is not in the local copy and not counted. Read it with euresearch_get_projects.',
     ]);
+    expect(filterNotices({ missing_projects: ['BLOW', 'Fuel cells'], unpublished: [] })).toEqual([
+      'BLOW and Fuel cells are not grant numbers, which projects takes, and are not counted. When one is an acronym, euresearch_get_projects gives the number.',
+    ]);
     expect(filterNotices({ missing_projects: [], unpublished: [] })).toEqual([]);
   });
 });

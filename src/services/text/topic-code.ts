@@ -1,10 +1,10 @@
 /**
- * @fileoverview Finds the topic code in what a caller sends for a call: the code itself, a link to
- * its page, or a heading that starts with it. Only the code goes on, never the link.
- * @module mcp-server/tools/topic-input
+ * @fileoverview Finds the code in what a caller sends for a call: the code itself or its start, a
+ * link to its page, or a heading that starts with it. Only the code goes on, never the link.
+ * @module services/text/topic-code
  */
 
-import { codeKey } from '@/services/text/normalize.js';
+import { codeKey } from './normalize.js';
 
 /** Characters of the codes on the portal. A few end in a hyphen, and a few have no digit. */
 const CODE = /^[A-Z0-9][A-Z0-9.-]*$/;
@@ -23,7 +23,7 @@ const BETWEEN_WORDS = /[\s()[\]{}<>"'`*_|]+/;
 /** A code without the punctuation around it, or the file type of an address after it. */
 function bareCode(text: string): string {
   return codeKey(text)
-    .replace(/^[([{<"'`*_|]+|[\])}>"'`*_|.,:;!?]+$/g, '')
+    .replace(/^[([{<"'`*_|]+|[\])}>"'`*_|.,:;!?/]+$/g, '')
     .replace(/\.(?:HTML?|JSON)$/, '');
 }
 
@@ -72,4 +72,13 @@ export function readTopicCode(input: string): string | null {
   if (address) return codeInAddress(address);
   const code = bareCode(text);
   return CODE.test(code) ? code : codeInWords(text);
+}
+
+/**
+ * What the codes that a filter asks for start with: the code in a portal link, else the text as a
+ * code, without the asterisk that some callers put after it, or a slash. Empty when nothing is left.
+ */
+export function readCodeStart(input: string): string {
+  const address = portalAddress(input.trim());
+  return (address && codeInAddress(address)) ?? codeKey(input).replace(/[*/\s]+$/, '');
 }

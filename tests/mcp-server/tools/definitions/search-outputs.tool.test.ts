@@ -237,7 +237,7 @@ describe('an output', () => {
     });
     expect(unsaid(data, text)).toEqual([]);
     expect(text.replace(/\n{3,}/g, '\n\n')).toBe(`\
-**2 outputs** (covered): 1 publication, 1 dataset, 0 software, 0 other. 24 citations together. Shown: 2.
+**2 outputs** (covered): 1 publication, 1 dataset, 0 software, 0 other. OpenAIRE counts 24 citations of all of them, which can differ from the sum of citation_count. Shown: 2.
 
 ### [Cells at 10⁵ Pa: a new \\[test\\]](<https://doi.org/10.5555/invented.1>)
 - publication, published 2025-03-01; venue: Journal of Invented Results
@@ -1031,7 +1031,7 @@ describe('an empty answer', () => {
     expect(data).toMatchObject({ coverage: 'covered', total: 0, outputs: [] });
     expect(data.notice).toMatch(notice);
     expect(text).toMatch(
-      /^\*\*0 outputs\*\* \(covered\): 0 publications, 0 datasets, 0 software, 0 other\. 0 citations together\. Shown: 0\./,
+      /^\*\*0 outputs\*\* \(covered\): 0 publications, 0 datasets, 0 software, 0 other\. OpenAIRE counts 0 citations of all of them\. Shown: 0\./,
     );
   });
 

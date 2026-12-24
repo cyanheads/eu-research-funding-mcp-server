@@ -7,7 +7,7 @@
 import type { SqliteHandle } from '@cyanheads/mcp-ts-core/mirror';
 import { programmeKey, programmeKeyRange } from '@/services/mirror/programmes.js';
 import type { LoadResult, ProgrammeCode } from '@/services/mirror/types.js';
-import { codeKey, searchForm } from '@/services/text/normalize.js';
+import { acronymKey, codeKey, searchForm } from '@/services/text/normalize.js';
 import { unexpectedFormat } from './load-errors.js';
 import { loadParticipations } from './load-participations.js';
 import { joinOrganizations } from './organization-identities.js';
@@ -137,8 +137,8 @@ function insertProjects(
     `INSERT INTO project (
        pk, prog, id, acronym, title, status, start_date, end_date, termination_date, signed_date,
        start_year, signed_year, grant_cents, cost_cents, scheme, topic, master_call, sub_call,
-       main_part, never_started, grant_doi, updated
-     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+       main_part, never_started, grant_doi, updated, acronym_key
+     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   );
   const insertText = db.prepare(
     'INSERT INTO project_text (pk, keywords, objective) VALUES (?, ?, ?)',
@@ -204,6 +204,7 @@ function insertProjects(
       neverStarted ? 1 : 0,
       row.text('grantDoi'),
       row.date('contentUpdateDate'),
+      acronym && (acronymKey(acronym) || null),
     );
     insertText.run(pk, keywords, objective);
     const searched = [

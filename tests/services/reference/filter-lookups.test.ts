@@ -384,6 +384,7 @@ describe('a field of science', () => {
 
 describe('a call', () => {
   const CALLS = {
+    FP5: [{ id: '3', masterCall: '1999/C 361/05' }],
     H2020: [{ id: '1', topics: [['LC-BAT-3-2019', 'Strongly improved cells']] }],
     HORIZON: [
       {
@@ -399,6 +400,14 @@ describe('a call', () => {
     ['the start of one, in small letters', 'horizon-cl5-2024', 'HORIZON-CL5-2024'],
     ['the start of one, with an asterisk', 'HORIZON-CL5-2024*', 'HORIZON-CL5-2024'],
     ['a call code with dashes, in quotes', ' “HORIZON–CL5—2024–D2–01” ', 'HORIZON-CL5-2024-D2-01'],
+    ['a call code with a slash after it', 'HORIZON-CL5-2024-D2-01/', 'HORIZON-CL5-2024-D2-01'],
+    ['one with spaces for its hyphens', 'horizon cl5 2024', 'HORIZON-CL5-2024'],
+    ['one that has spaces itself', '1999/c 361', '1999/C 361'],
+    [
+      'the link to its page',
+      'https://ec.europa.eu/info/funding-tenders/opportunities/portal/screen/opportunities/topic-details/horizon-cl5-2024-d2-01-03',
+      'HORIZON-CL5-2024-D2-01-03',
+    ],
   ])('is a code for %s', async (_, call, prefix) => {
     const { lookUp } = await lookupsOver(CALLS);
     expect((await lookUp({ call })).call).toEqual({ kind: 'code', prefix });
@@ -453,16 +462,73 @@ describe('a place', () => {
   });
 
   it.each([
-    ['a name', 'PORTO', 'porto'],
-    ['a name of two words', 'Vila  Nova', 'vila nova'],
-    ['a name with a hyphen and an accent', 'Saint-Étienne', 'saint etienne'],
-    ['a name of letters without a plain form', 'Łódź', 'lodz'],
-    ['a name in the form of a code that no region has', 'Ely', 'ely'],
-    ['a region that no participant is in', 'PT20', 'pt20'],
-    ['a code that is too long', 'PT1121', 'pt1121'],
-  ])('is a city for %s', async (_, place, city_key) => {
+    ['a name', 'PORTO', ['porto']],
+    ['a name in the form of a code that no region has', 'Ely', ['ely']],
+    ['a region that no participant is in', 'PT20', []],
+    ['a code that is too long', 'PT1121', []],
+  ])('is a city for %s', async (_, place, city_keys) => {
     const { lookUp } = await lookupsOver(PLACES);
-    expect((await lookUp({ place })).place).toEqual({ kind: 'city', city_key });
+    expect((await lookUp({ place })).place).toEqual({ kind: 'city', city_keys, closest: [] });
+  });
+});
+
+describe('a city', () => {
+  const CITIES = [
+    ...Array.from({ length: 3 }, () => 'MÜNCHEN'),
+    ...['MUENCHEN', 'Muenchen', 'Munich', 'Garching bei München', 'München 2'],
+    ...['KÖLN', 'Koeln', 'COLOGNE'],
+    ...['Tübingen', 'TUEBINGEN'],
+    ...['BRUXELLES / BRUSSEL', 'Brussels'],
+    ...['Saint-Étienne', 'Łódź', 'YORK', 'NEW YORK', 'Caen', 'Can Tho'],
+    ...['Leuven', 'LOUVAIN', 'Louvain-la-Neuve', 'Vila Nova de Gaia', 'Aarhus C'],
+  ];
+  const file = () =>
+    lookupsOver({
+      H2020: CITIES.map((city, index) => ({
+        id: String(index + 1),
+        participants: [{ name: `EXAMPLE ${index}`, country: 'DE', city }],
+      })),
+    });
+  const MUNICH = ['munchen', 'muenchen', 'garching bei munchen', 'munchen 2', 'munich'];
+
+  it.each([
+    ['its English name', 'Munich', MUNICH],
+    ['its own name', 'München', MUNICH],
+    ['its own name with the accent as a mark of its own', 'Mu\u0308nchen', MUNICH],
+    ['its own name with two letters for one', 'MUENCHEN', MUNICH],
+    ['its own name without the accent', 'munchen', MUNICH],
+    ['a short name', 'Cologne', ['cologne', 'koeln', 'koln']],
+    ['a short name of its own', 'Köln', ['cologne', 'koeln', 'koln']],
+    ['a name that has no other', 'Tubingen', ['tubingen', 'tuebingen']],
+    ['one of two official names', 'Brussel', ['brussels', 'bruxelles brussel']],
+    ['a name with a hyphen', 'Saint–Étienne', ['saint etienne']],
+    ['letters without a plain form', 'Łódź', ['lodz']],
+    ['plain letters for them', 'Lodz', ['lodz']],
+    ['two words of it', 'Vila  Nova', ['vila nova de gaia']],
+    ['a letter spelled as two', 'Århus', ['aarhus c']],
+    ['a name in its French form', 'Louvain', ['leuven', 'louvain']],
+  ])('is found under each of its published names by %s', async (_, place, city_keys) => {
+    const { lookUp } = await file();
+    expect((await lookUp({ place })).place).toEqual({ kind: 'city', city_keys, closest: [] });
+  });
+
+  it.each([
+    ['York', ['york']],
+    ['New York', ['new york']],
+    ['Caen', ['caen']],
+    ['Louvain-la-Neuve', ['louvain la neuve']],
+  ])('is not another place that holds its name: %s', async (place, city_keys) => {
+    const { lookUp } = await file();
+    expect((await lookUp({ place })).place).toMatchObject({ city_keys });
+  });
+
+  it('that is misspelled comes with the closest names', async () => {
+    const { lookUp } = await file();
+    expect((await lookUp({ place: 'Tuebinggen' })).place).toEqual({
+      kind: 'city',
+      city_keys: [],
+      closest: ['tuebingen', 'tubingen'],
+    });
   });
 });
 

@@ -35,7 +35,7 @@ export const FundingSchema = z.object({
         .number()
         .nullable()
         .describe(
-          'Sum of the CORDIS column ecContribution. For H2020 and HORIZON it includes money passed to linked third parties.',
+          'Sum of the CORDIS column ecContribution. For H2020 and HORIZON it includes money passed on to linked third parties, and is usually 0 on the row of a linked third party itself, so it can be above or below the net sum.',
         ),
       net_ec_contribution_eur: z
         .number()

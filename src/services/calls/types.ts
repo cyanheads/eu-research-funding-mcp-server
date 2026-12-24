@@ -204,6 +204,11 @@ export interface CallSearchValue {
   counts_by_programme: { count: number; name: string; programme: string }[];
   /** Open and upcoming topics, and how many of them have their detail loaded. */
   details_loaded: { loaded: number; of: number };
+  /**
+   * Open and upcoming topics left out only because every deadline of theirs is past. They come with
+   * the closed ones, so this is 0 when those are searched.
+   */
+  expired: number;
   /** Topics left out only because they state no grant size. 0 without a grant size filter. */
   no_grant_size: number;
   total: number;

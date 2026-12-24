@@ -37,7 +37,7 @@ const CORDIS = 'https://cordis.europa.eu/project/id';
 const CALL_PAGES =
   'https://ec.europa.eu/info/funding-tenders/opportunities/portal/screen/opportunities/topic-details';
 const NET_AND_GROSS =
-  "Net is an organization's own share. Gross is what the grant books to it, money for its linked third parties included. They are two views of the same money and are never added.";
+  "Net is an organization's own share. Gross is what the grant books to it, money for its linked third parties included, and usually 0 for a linked third party itself. They are two views of the same money and are never added.";
 const WRITTEN_BY_PROJECTS = 'Reports are written by the projects and not independently checked.';
 const FIND_IT = 'Find the project by words from its title with euresearch_search_projects.';
 
@@ -67,6 +67,50 @@ function section(text: string, heading: string): string {
 
 /** A project of Horizon Europe that is too new for the local copy. It has a deliverable and a report. */
 const NEW_PROJECT = '101000099';
+const NEW_PART = programmePart('HORIZON', 'HORIZON.2.5', 'Climate, Energy and Mobility', true);
+const NEW_ASSOCIATIONS = [
+  participant({
+    id: '900000002',
+    legalName: 'SAMPLE INSTITUTE',
+    shortName: 'SAM',
+    address: { city: 'München', country: 'DE', url: '' },
+    attributes: {
+      order: '2',
+      ecContribution: '450000',
+      netEcContribution: '450000',
+      totalCost: '0',
+      terminated: 'true',
+    },
+    relations: { categories: [], regions: [] },
+  }),
+  participant({
+    attributes: {
+      type: 'coordinator',
+      ecContribution: '800000.75',
+      netEcContribution: '700000.75',
+      totalCost: '900000',
+    },
+  }),
+  participant({
+    id: '900000003',
+    legalName: 'INVENTED MOTORS LTD',
+    shortName: '',
+    address: null,
+    attributes: {
+      type: 'associatedPartner',
+      order: '3',
+      sme: 'true',
+      ecContribution: '',
+      netEcContribution: '',
+      totalCost: '',
+    },
+    relations: null,
+  }),
+  NEW_PART,
+  topic('HORIZON', 'HORIZON-INV-2025-02-07', 'Invented cables'),
+  result('deliverable'),
+  result('pubsum'),
+];
 const newRecord = (overrides: Record<string, unknown> = {}) =>
   projectRecord({
     id: NEW_PROJECT,
@@ -80,51 +124,7 @@ const newRecord = (overrides: Record<string, unknown> = {}) =>
     ecSignatureDate: '2025-11-20',
     ecMaxContribution: '1250000.75',
     totalCost: '0',
-    relations: {
-      associations: [
-        participant({
-          id: '900000002',
-          legalName: 'SAMPLE INSTITUTE',
-          shortName: 'SAM',
-          address: { city: 'München', country: 'DE', url: '' },
-          attributes: {
-            order: '2',
-            ecContribution: '450000',
-            netEcContribution: '450000',
-            totalCost: '0',
-            terminated: 'true',
-          },
-          relations: { categories: [], regions: [] },
-        }),
-        participant({
-          attributes: {
-            type: 'coordinator',
-            ecContribution: '800000.75',
-            netEcContribution: '700000.75',
-            totalCost: '900000',
-          },
-        }),
-        participant({
-          id: '900000003',
-          legalName: 'INVENTED MOTORS LTD',
-          shortName: '',
-          address: null,
-          attributes: {
-            type: 'associatedPartner',
-            order: '3',
-            sme: 'true',
-            ecContribution: '',
-            netEcContribution: '',
-            totalCost: '',
-          },
-          relations: null,
-        }),
-        programmePart('HORIZON', 'HORIZON.2.5', 'Climate, Energy and Mobility', true),
-        topic('HORIZON', 'HORIZON-INV-2025-02-07', 'Invented cables'),
-        result('deliverable'),
-        result('pubsum'),
-      ],
-    },
+    relations: { associations: NEW_ASSOCIATIONS },
     ...overrides,
   });
 
@@ -170,6 +170,7 @@ describe('projects from the local copy and read live in one call', () => {
             { code: 'ENERGY.1', title: 'Hydrogen storage' },
           ],
           policy_priorities: [],
+          participants_listed: 'all',
           participants: [
             {
               pic: '900000001',
@@ -255,6 +256,7 @@ describe('projects from the local copy and read live in one call', () => {
           ],
           topics: [{ code: 'HORIZON-INV-2025-02-07', title: 'Invented cables' }],
           policy_priorities: [{ priority: 'climate', weight: 100 }],
+          participants_listed: 'all',
           participants: [
             {
               pic: '900000001',
@@ -320,7 +322,7 @@ describe('projects from the local copy and read live in one call', () => {
 - Topic: ENERGY.2 (Fuel cells); call: FP7-ENERGY-2009-1; scheme: CP
 - Status: CLOSED; running: no; 2010-01-01 to 2013-12-31; signed not published
 - Whole grant: €3,000,000; total cost: €4,500,000
-- Participants: 3; countries: BE, DE, UK
+- Participants: 3 organizations; countries: BE, DE, UK
 - Fields of science: electrochemistry
 - Grant DOI: 10.3030/700001; [CORDIS page](<${CORDIS}/700001>)
 - Other topics: ENERGY.1 (Hydrogen storage)
@@ -348,7 +350,7 @@ describe('projects from the local copy and read live in one call', () => {
 - Topic: HORIZON-INV-2025-02-07 (Invented cables); call: not published; scheme: HORIZON-RIA
 - Status: SIGNED; running: yes; 2026-01-01 to 2028-12-31; signed 2025-11-20
 - Whole grant: €1,250,000.75; total cost: not published
-- Participants: 3; countries: BE, DE
+- Participants: 3 organizations; countries: BE, DE
 - Fields of science: electric energy
 - Grant DOI: 10.3030/${NEW_PROJECT}; [CORDIS page](<${CORDIS}/${NEW_PROJECT}>)
 - Keywords: cables; tides
@@ -429,6 +431,68 @@ ${NET_AND_GROSS}
     expect(only(data)).toMatchObject({ source: 'cordis_live' });
     expect(data).not.toHaveProperty('notice');
     expect(data).toMatchObject({ source: ['cordis_live'], mirror_as_of: {} });
+  });
+});
+
+describe('participants', () => {
+  /** An organization that takes part itself and as a third party of another. */
+  const twice = participant({
+    id: '900000002',
+    legalName: 'SAMPLE INSTITUTE',
+    shortName: 'SAM',
+    attributes: { type: 'thirdParty', order: '4', ecContribution: '0', netEcContribution: '10' },
+  });
+  const associations = [...NEW_ASSOCIATIONS, twice];
+
+  it('are counted apart from organizations when one is listed twice', async () => {
+    const server = await servers.start({
+      cordis: { [NEW_PROJECT]: newRecord({ relations: { associations } }) },
+    });
+    const { data, text } = await server.answer(getProjects, { projects: [NEW_PROJECT] });
+    const project = only(data);
+    expect(project.participant_count).toBe(3);
+    expect(project.participants.map(({ pic, role }) => [pic, role])).toEqual([
+      ['900000001', 'coordinator'],
+      ['900000002', 'participant'],
+      ['900000003', 'associatedPartner'],
+      ['900000002', 'thirdParty'],
+    ]);
+    expect(text).toContain('- Participants: 3 organizations; countries: BE, DE\n');
+    expect(text).toContain('### Participants (4 entries for 3 organizations)\n');
+  });
+
+  it('are only the coordinator when that is asked', async () => {
+    const server = await servers.start({ cordis: { [NEW_PROJECT]: newRecord() } });
+    const { data, text } = await server.answer(getProjects, {
+      projects: [NEW_PROJECT],
+      participants: 'coordinator',
+    });
+    expect(only(data)).toMatchObject({
+      participants_listed: 'coordinator',
+      participant_count: 3,
+      participants: [
+        { name: 'EXAMPLE UNIVERSITY', role: 'coordinator', net_eu_contribution_eur: 700_000.75 },
+      ],
+      countries: ['BE', 'DE'],
+    });
+    expect(text).toContain('### Participants (only the coordinator, of 3 organizations)\n');
+    expect(text).not.toContain('SAMPLE INSTITUTE');
+    expect(notInText(data, text)).toEqual([]);
+  });
+
+  it('say so when none is published as the coordinator', async () => {
+    const partner = participant({ attributes: { type: 'participant' } });
+    const server = await servers.start({
+      cordis: { [NEW_PROJECT]: newRecord({ relations: { associations: [NEW_PART, partner] } }) },
+    });
+    const { data, text } = await server.answer(getProjects, {
+      projects: [NEW_PROJECT],
+      participants: 'coordinator',
+    });
+    expect(only(data)).toMatchObject({ participant_count: 1, participants: [] });
+    expect(section(text, '### Participants (only the coordinator, of 1 organization)')).toBe(
+      'None is published as the coordinator.',
+    );
   });
 });
 
@@ -599,6 +663,10 @@ describe('an acronym', () => {
     { id: '110003', acronym: 'AIM²', title: 'Aims' },
     { id: '110004', acronym: 'ÉTÉ', title: 'Summers' },
     { id: '110005', acronym: "L'EAU", title: 'Waters' },
+    { id: '110006', acronym: 'EURO-TIDES', title: 'Tides' },
+    { id: '110007', acronym: 'SeaStar', title: 'Stars' },
+    { id: '110008', acronym: 'AUTO SHIP', title: 'Ships' },
+    { id: '110009', acronym: 'AUTOSHIP', title: 'Ships without a crew' },
   ];
   const records = {
     projects: {
@@ -683,6 +751,11 @@ ${guidance}
     ['ete', '110004'],
     ['E\u0301TE\u0301', '110004'],
     ['L\u2019EAU', '110005'],
+    ['C2C NewCap', '110002'],
+    ['c2cnewcap', '110002'],
+    ['Eurotides', '110006'],
+    ['Sea-Star', '110007'],
+    ['Sea Star', '110007'],
   ])('is found as people type it: %s', async (typed, id) => {
     const known = /\d/.test(typed) ? { cordis: { AIM2: null } } : {};
     const server = await servers.start({ records, ...known });
@@ -693,13 +766,33 @@ ${guidance}
     );
   });
 
-  it('and the number of the same project are both answered', async () => {
-    const server = await servers.start();
-    const { data } = await server.answer(getProjects, { projects: ['seacell', '101000001'] });
+  it('means the project that has it as typed, before one with other separators', async () => {
+    const server = await servers.start({ records });
+    const { data } = await server.answer(getProjects, {
+      projects: ['autoship', 'Auto-Ship', 'AUTOS HIP'],
+    });
+    expect(data.results).toMatchObject([
+      { requested: 'autoship', id: '110009' },
+      { requested: 'Auto-Ship', id: '110008' },
+      { requested: 'AUTOS HIP', outcome: 'ambiguous', candidates: [{}, {}] },
+    ]);
+  });
+
+  it('and the number of the same project are answered once, which the notice says', async () => {
+    const server = await servers.start({ openaire: () => answerPage([]) });
+    const { data, text } = await server.answer(getProjects, {
+      projects: ['seacell', '6001', '101000001'],
+      include: ['outputs'],
+    });
+    const notice = 'seacell and 101000001 are one project, which is here once.';
     expect(data.results).toMatchObject([
       { requested: 'seacell', id: '101000001' },
-      { requested: '101000001', id: '101000001' },
+      { requested: '6001', id: '6001' },
     ]);
+    expect(data.notice).toBe(notice);
+    expect(text.split('\n## 101000001 ')).toHaveLength(1);
+    expect(text).toContain(`> ${notice}`);
+    expect(server.requests()).toHaveLength(1);
   });
 });
 
@@ -873,7 +966,7 @@ describe('the parts that include adds', () => {
 
 ### Outputs in OpenAIRE (7), status ok
 
-7 publications, 0 datasets, 0 software, 0 other; 7 citations together. Most cited:
+7 publications, 0 datasets, 0 software, 0 other. OpenAIRE counts 7 citations of all of them, which can differ from the sum of citation_count. Most cited:
 
 - [Output 1](<https://doi.org/10.5555/invented.1>): publication, 2024-01-02, venue Journal of Invented Results, citations 900, DOI 10.5555/output.1
 `);
@@ -1017,7 +1110,7 @@ describe('the parts that include adds', () => {
     });
     expect(text).toContain('### Outputs in OpenAIRE (1), status ok');
     expect(text).toContain(
-      '0 publications, 0 datasets, 0 software, 1 other; 3 citations together. None of the most cited has a record that can be shown.',
+      '0 publications, 0 datasets, 0 software, 1 other. OpenAIRE counts 3 citations of all of them, which can differ from the sum of citation_count. None of the most cited has a record that can be shown.',
     );
   });
 

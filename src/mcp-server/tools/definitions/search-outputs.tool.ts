@@ -41,8 +41,10 @@ import {
   CountsByTypeSchema,
   formatCountsByType,
   formatOutput,
+  formatTotalCitations,
   OUTPUT_PARTS,
   OutputSchema,
+  TOTAL_CITATIONS,
   toOutput,
 } from '../product-output.js';
 import {
@@ -174,10 +176,7 @@ export const searchOutputs = tool('euresearch_search_outputs', {
       ),
     total: z.number().nullable().describe('Outputs that match, on all pages together.'),
     counts_by_type: CountsByTypeSchema.nullable().describe('The same outputs by type.'),
-    total_citations: z
-      .number()
-      .nullable()
-      .describe('Citations of all matching outputs together. Null when OpenAIRE gives no sum.'),
+    total_citations: z.number().nullable().describe(TOTAL_CITATIONS),
     next_cursor: z
       .string()
       .optional()
@@ -278,7 +277,8 @@ export const searchOutputs = tool('euresearch_search_outputs', {
       when: 'The query is over 500 characters or 32 terms.',
       retryable: false,
       thrownBy: 'service',
-      recovery: 'Shorten the query to the most distinctive words, 32 at most.',
+      recovery:
+        'Shorten the text that this message names to its most distinctive words, 32 at most.',
     },
     {
       reason: 'openaire_unavailable',
@@ -440,14 +440,10 @@ export const searchOutputs = tool('euresearch_search_outputs', {
     total,
     total_citations,
   }) => {
-    const citations =
-      total_citations === null
-        ? 'Citations together: not stated.'
-        : `${countOf(total_citations, 'citation', 'citations')} together.`;
     const head =
       total === null || counts_by_type === null
         ? `**Not searched.** Coverage: ${coverage}. The counts are null, not zero.`
-        : `**${countOf(total, 'output', 'outputs')}** (${coverage}): ${formatCountsByType(counts_by_type)}. ${citations} Shown: ${outputs.length}.`;
+        : `**${countOf(total, 'output', 'outputs')}** (${coverage}): ${formatCountsByType(counts_by_type)}. ${formatTotalCitations(total_citations)} Shown: ${outputs.length}.`;
     return [
       {
         type: 'text',

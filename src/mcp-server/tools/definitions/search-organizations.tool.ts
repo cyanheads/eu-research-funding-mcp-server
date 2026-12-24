@@ -324,6 +324,15 @@ export const searchOrganizations = tool('euresearch_search_organizations', {
       recovery: 'Send dates as YYYY-MM-DD, with the start on or before the end.',
     },
     {
+      reason: 'invalid_range',
+      code: JsonRpcErrorCode.ValidationError,
+      when: 'The least amount of a range is above the most.',
+      retryable: false,
+      thrownBy: 'service',
+      recovery:
+        'Send the smaller amount in the input that starts with min and the larger one in that with max.',
+    },
+    {
       reason: 'empty_query',
       code: JsonRpcErrorCode.ValidationError,
       when: 'The query, name, call, or place has no letters or digits, or the query only excludes words.',
@@ -337,7 +346,8 @@ export const searchOrganizations = tool('euresearch_search_organizations', {
       when: 'The query or name is over 500 characters or 32 terms.',
       retryable: false,
       thrownBy: 'service',
-      recovery: 'Shorten it to the most distinctive words, 32 at most.',
+      recovery:
+        'Shorten the text that this message names to its most distinctive words, 32 at most.',
     },
     {
       reason: 'limit_above_cap',
