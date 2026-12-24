@@ -42,6 +42,7 @@ export function joinOrganizations(db: SqliteHandle): void {
      WHERE org.org_id = twin.org_id`,
   ).run(MOST_PROJECTS_PER_TWIN_PROJECT);
   // Only a project with two records of one name can have two of one organization, or have had them.
+  // `CROSS JOIN` keeps the order: pairs of records first, then the projects they share.
   db.exec(`
     UPDATE project SET n_org = (
       SELECT COUNT(DISTINCT o.identity_id)
@@ -49,9 +50,10 @@ export function joinOrganizations(db: SqliteHandle): void {
     )
     WHERE pk IN (
       SELECT x.project_pk FROM org a
-      JOIN org b ON b.identity_key = a.identity_key AND b.country IS a.country AND b.org_id <> a.org_id
-      JOIN participation x ON x.org_id = a.org_id
-      JOIN participation y ON y.org_id = b.org_id AND y.project_pk = x.project_pk
+      CROSS JOIN org b
+        ON b.identity_key = a.identity_key AND b.country IS a.country AND b.org_id <> a.org_id
+      CROSS JOIN participation x ON x.org_id = a.org_id
+      CROSS JOIN participation y ON y.org_id = b.org_id AND y.project_pk = x.project_pk
       WHERE a.pic IS NULL AND a.identity_key <> ''
     )
   `);

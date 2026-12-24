@@ -51,6 +51,21 @@ function identities(): Record<string, string> {
 
 const EARLY_KEY = 'n:example university|BE';
 
+describe('a project with thousands of participants', () => {
+  it('is loaded into an empty file, and joins the records of one organization', () => {
+    const others = Array.from({ length: 12_000 }, (_, n) => ({
+      name: `ORGANIZATION ${n}`,
+      country: 'BE',
+    }));
+    file.loadProjects('HORIZON', [
+      { id: '101000001', participants: [EARLY, ...others, withPic(1)] },
+    ]);
+    expect(file.rows('SELECT n_part, n_org FROM project')).toEqual([
+      { n_part: 12_002, n_org: 12_001 },
+    ]);
+  });
+});
+
 describe('a record without a PIC', () => {
   it('is joined to the one with a PIC of its name and country, which stands for itself', () => {
     load('FP5', [EARLY, 1]);
