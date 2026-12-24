@@ -6,11 +6,12 @@
 
 import { PROGRAMMES } from '@/services/mirror/programmes.js';
 import { parseQuery, type QueryNode } from '@/services/text/fts-query.js';
-import type {
-  CitationClass,
-  OpenAireOrganizationQuery,
-  ProductQuery,
-  ProductSort,
+import {
+  type CitationClass,
+  type OpenAireOrganizationQuery,
+  PROJECT_DELIVERABLE_TYPE,
+  type ProductQuery,
+  type ProductSort,
 } from './types.js';
 
 /** Every parameter this server sends. OpenAIRE refuses a request with one it does not know. */
@@ -21,6 +22,7 @@ export type OpenAireParams = Partial<
     | 'citationCountClass'
     | 'fromPublicationDate'
     | 'includeStats'
+    | 'instanceType'
     | 'isPeerReviewed'
     | 'legalName'
     | 'page'
@@ -138,6 +140,11 @@ export function productParams(query: ProductQuery): OpenAireParams {
     ...(orcid && { authorId: anyOf([...new Set([orcid, orcid.toLowerCase()])]) }),
     ...(query.query && { search: toSearch(parseQuery(query.query)) }),
     ...(query.type && { type: query.type }),
+    ...(query.project_deliverables !== null && {
+      instanceType: query.project_deliverables
+        ? quoted(PROJECT_DELIVERABLE_TYPE)
+        : `NOT ${quoted(PROJECT_DELIVERABLE_TYPE)}`,
+    }),
     ...(query.published_from && { fromPublicationDate: query.published_from }),
     ...(query.published_to && { toPublicationDate: query.published_to }),
     ...(query.open_access !== null && {

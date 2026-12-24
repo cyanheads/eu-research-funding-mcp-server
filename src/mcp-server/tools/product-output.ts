@@ -32,7 +32,9 @@ export const TOTAL_CITATIONS =
   "OpenAIRE's own count of the citations of all of these outputs, which can differ from the sum of their citation_count. Null when OpenAIRE gives none.";
 
 export const CountsByTypeSchema = z.object({
-  publication: z.number().describe('Articles, books, theses, reports, and other texts.'),
+  publication: z
+    .number()
+    .describe('Articles, books, theses, reports, project deliverables, and other texts.'),
   dataset: z.number().describe('Datasets.'),
   software: z.number().describe('Software.'),
   other: z.number().describe('Everything else, such as slides and videos.'),
@@ -42,6 +44,11 @@ export const OutputSchema = z
   .object({
     openaire_id: z.string().describe('Identifier of the record in OpenAIRE.'),
     type: z.enum(PRODUCT_TYPES).describe('Type of output.'),
+    resource_types: z
+      .array(z.string())
+      .describe(
+        'Distinct OpenAIRE instance types of the copies, such as Article or Project deliverable. Empty when none is published.',
+      ),
     title: z.string().describe('Title, as plain text.'),
     doi: z.string().nullable().describe('DOI. Not in pids when only a repository reports it.'),
     pids: z
@@ -72,7 +79,7 @@ export const OutputSchema = z
       .string()
       .nullable()
       .describe(
-        'How the publisher makes it open: gold, hybrid, or bronze. Null for a copy that is open in a repository only.',
+        'How the publisher makes it open: gold, hybrid, or bronze. Null when it does not, also when a repository has an open copy.',
       ),
     peer_reviewed: z
       .boolean()
@@ -212,7 +219,7 @@ export function formatOutput(output: Output): string {
   const cited = citation_count === null ? 'not stated' : formatCount(citation_count);
   return [
     `### ${url === null ? escapeMarkdownInline(title) : markdownLink(title, url)}`,
-    `- ${output.type}, published ${output.published ?? 'on an unknown date'}; venue: ${formatText(output.venue)}`,
+    `- ${output.type}, published ${output.published ?? 'on an unknown date'}; venue: ${formatText(output.venue)}; resource types: ${listOrNone(output.resource_types.map(escapeMarkdownInline), ', ')}`,
     `- Citations: ${cited}; class: ${citation_class ?? 'not stated'}; peer reviewed: ${formatFlag(output.peer_reviewed)}`,
     `- Access: ${formatText(output.access_right)}; colour at the publisher: ${output.open_access_colour === null ? 'none' : escapeMarkdownInline(output.open_access_colour)}`,
     formatAuthors(output),

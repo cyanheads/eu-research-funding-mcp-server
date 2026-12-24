@@ -22,6 +22,7 @@ const KNOWN_PARAMETERS = new Set([
   'citationCountClass',
   'fromPublicationDate',
   'includeStats',
+  'instanceType',
   'isPeerReviewed',
   'page',
   'pageSize',
@@ -35,6 +36,30 @@ const KNOWN_PARAMETERS = new Set([
   'toPublicationDate',
   'type',
 ]);
+
+/** Whether a product record has any instance typed "Project deliverable". */
+function hasDeliverableInstance(record: Record<string, unknown> | undefined): boolean {
+  const instances = record?.instances;
+  if (!Array.isArray(instances)) return false;
+  return instances.some(
+    (instance) =>
+      typeof instance === 'object' &&
+      instance !== null &&
+      typeof (instance as { type?: unknown }).type === 'string' &&
+      (instance as { type: string }).type.trim() === 'Project deliverable',
+  );
+}
+
+/** Matches OpenAIRE's `instanceType` filter, where quotes around multi-word values are required. */
+export function matchesInstanceType(
+  record: Record<string, unknown> | undefined,
+  filter: string | undefined,
+): boolean {
+  if (filter === undefined) return true;
+  if (filter === '"Project deliverable"') return hasDeliverableInstance(record);
+  if (filter === 'NOT "Project deliverable"') return !hasDeliverableInstance(record);
+  return false;
+}
 
 /** Latest first. Products without a date come last, and equal dates keep the order of the list. */
 function newestFirst(a: FakeProduct, b: FakeProduct): number {
@@ -56,13 +81,27 @@ export function searchOver(products: readonly FakeProduct[]): (request: Request)
     if (page * pageSize > 10_000) {
       return errorAnswer(400, 'Page * pageSize must be less than or equal to 10000');
     }
-    const { fromPublicationDate: from, sortBy = '' } = params;
+    const { fromPublicationDate: from, instanceType, sortBy = '' } = params;
     const ordered = sortBy.startsWith('publicationDate DESC') ? byDate : products;
-    const found = from ? ordered.filter(({ date }) => date !== null && date >= from) : ordered;
+    const found = ordered.filter(
+      (item) =>
+        (!from || (item.date !== null && item.date >= from)) &&
+        matchesInstanceType(item.record, instanceType),
+    );
     const results = found
       .slice((page - 1) * pageSize, page * pageSize)
       .map(({ date, id, record }) => productRecord({ id, publicationDate: date, ...record }));
-    const stats = { countsByType: { publication: found.length }, totalCitationsCount: 7 };
+    const countsByType: Record<string, number> = {
+      publication: 0,
+      dataset: 0,
+      software: 0,
+      other: 0,
+    };
+    for (const item of found) {
+      const type = typeof item.record?.type === 'string' ? item.record.type : 'publication';
+      if (type in countsByType) countsByType[type] = (countsByType[type] ?? 0) + 1;
+    }
+    const stats = { countsByType, totalCitationsCount: 7 };
     return answerPage(results, {
       numFound: found.length,
       page,

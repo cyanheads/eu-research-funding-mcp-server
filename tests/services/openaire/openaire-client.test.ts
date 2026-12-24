@@ -287,6 +287,8 @@ describe('the cursor of a product search', () => {
     ['a type', { type: 'dataset' }],
     ['a date', { published_from: '2020-01-01' }],
     ['open access only', { open_access: true }],
+    ['deliverables only', { project_deliverables: true }],
+    ['without deliverables', { project_deliverables: false }],
   ])('is refused with %s', async (_, change) => {
     const { client } = clientOver(PRODUCTS);
     const cursor = await firstCursor(client);
@@ -410,6 +412,22 @@ describe('the cache of product searches', () => {
     await failureOf(client.searchProducts(productQuery(), callScope()));
     expect((await search(client)).products).toHaveLength(1);
     expect(upstream.calls).toHaveLength(2);
+  });
+
+  it('caches project_deliverables unset, true, and false separately', async () => {
+    const { client, upstream } = clientOver([
+      { id: 'art', date: '2025-05-01', record: { instances: [{ type: 'Article' }] } },
+      { id: 'deliv', date: '2025-04-01', record: { instances: [{ type: 'Project deliverable' }] } },
+    ]);
+    const all = await search(client);
+    const onlyDeliverables = await search(client, { project_deliverables: true });
+    const noDeliverables = await search(client, { project_deliverables: false });
+    expect([all.total, onlyDeliverables.total, noDeliverables.total]).toEqual([2, 1, 1]);
+    expect(upstream.calls).toHaveLength(3);
+    // Repeated calls hit cache with zero extra requests.
+    expect((await search(client, { project_deliverables: true })).total).toBe(1);
+    expect((await search(client, { project_deliverables: false })).total).toBe(1);
+    expect(upstream.calls).toHaveLength(3);
   });
 });
 

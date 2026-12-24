@@ -163,6 +163,83 @@ export function result(collection: string, overrides: Json = {}): Json {
   };
 }
 
+/** A published report summary in the form of `/result/id/<id>?format=json`. */
+export function reportRecord(overrides: Json = {}): Json {
+  return {
+    availableLanguages: 'en',
+    contentCreationDate: '2025-01-10 09:00:00',
+    contentUpdateDate: '2025-03-15 12:30:00',
+    contenttype: 'result',
+    description: 'periodic',
+    finalResults: 'The invented cells reached 95% efficiency.',
+    id: '101000001_PSHORIZON',
+    language: 'en',
+    lastUpdateDate: '2026-03-27 15:10:23',
+    periodFrom: '2022-09-01',
+    periodTo: '2024-08-31',
+    periodNumber: '1',
+    rcn: '664896',
+    relations: {
+      associations: [{ contenttype: 'project', id: '101000001', rcn: '237915' }],
+      categories: [category('collection', 'pubsum', 'Report Summary')],
+    },
+    reportTypeDescription: 'Periodic Reporting for period 1',
+    sourceUpdateDate: '2025-03-10 10:00:00',
+    summary: 'Invented cells were tested across two pilot sites.',
+    teaser: 'Invented cells were tested across two pilot sites.',
+    title: 'Periodic Reporting for period 1 - INVENT1 (Invented cells in the field)',
+    workPerformed: 'We built and ran two field test rigs.',
+    ...overrides,
+  };
+}
+
+const DEFAULT_ARTICLE: readonly [id: string, title: string] = [
+  '450496-establishing-leadership-in-invented-cells',
+  'Establishing leadership in invented cells',
+];
+
+const ARTICLE_DEFAULTS: ReadonlyMap<string, readonly [id: string, title: string]> = new Map([
+  [
+    'projectDescription',
+    ['423549-launching-invented-cells-in-europe', 'Launching invented cells in Europe'],
+  ],
+  [
+    'resultsPack',
+    ['422014-invented-energy-promising-technologies', 'Invented energy: Promising technologies'],
+  ],
+  ['news', ['463143-demonstrating-invented-cells', 'Demonstrating invented cells at sea']],
+]);
+
+/**
+ * An editorial article association on a project record: `brief`, `projectDescription`,
+ * `resultsPack`, or `news`. Pass `null` for a sparse entry with no collection category.
+ */
+export function article(
+  kind: string | null = 'brief',
+  { relations, ...overrides }: Json & { relations?: Json } = {},
+): Json {
+  const [defaultId, defaultTitle] = (kind ? ARTICLE_DEFAULTS.get(kind) : null) ?? DEFAULT_ARTICLE;
+  return {
+    attributes: { source: 'editorial', type: 'relatedArticle' },
+    availableLanguages: 'de,en,es,fr,it,pl',
+    contenttype: 'article',
+    id: defaultId,
+    rcn: defaultId.split('-')[0],
+    ...(kind === 'projectDescription'
+      ? {}
+      : { teaser: 'Invented cells advance clean energy storage across Europe.' }),
+    title: defaultTitle,
+    ...overrides,
+    relations: {
+      categories: [
+        ...(kind === null ? [] : [category('collection', kind, kind)]),
+        category('source', 'editorial', 'Editorial'),
+      ],
+      ...relations,
+    },
+  };
+}
+
 /** A Horizon Europe project. `relations` replace the lists given, and other fields whole. */
 export function projectRecord({ relations, ...overrides }: Json & { relations?: Json } = {}): Json {
   return {

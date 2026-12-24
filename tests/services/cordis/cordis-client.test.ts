@@ -7,7 +7,7 @@ import { JsonRpcErrorCode } from '@cyanheads/mcp-ts-core/errors';
 import type { FetchMockResponder } from '@cyanheads/mcp-ts-core/testing';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createCordisClient } from '@/services/cordis/cordis-client.js';
-import { programmePart, projectRecord } from '../../fixtures/cordis.js';
+import { programmePart, projectRecord, reportRecord } from '../../fixtures/cordis.js';
 import { allText, captureLog, linesWith } from '../../helpers/captured-text.js';
 import { callScope, failureOf, settle } from '../../helpers/live-request.js';
 import {
@@ -157,5 +157,89 @@ describe('getProject', () => {
     await settle(client.getProject('101000001', callScope()));
     expect(log()).toContain('500');
     expect(linesWith(log(), /Trace 1234|<html/)).toEqual([]);
+  });
+});
+
+describe('getReport', () => {
+  const reportResponse = () => Response.json(reportRecord());
+
+  it('reads the JSON of the result page and sets the project reporting URL', async () => {
+    const upstream = answerRequests(reportResponse());
+    const report = await settle(client.getReport('101136257_PSHORIZON', '101136257', callScope()));
+    expect(report).toMatchObject({
+      title: 'Periodic Reporting for period 1 - INVENT1 (Invented cells in the field)',
+      period_from: '2022-09-01',
+      period_to: '2024-08-31',
+      url: 'https://cordis.europa.eu/project/id/101136257/reporting',
+    });
+    const request = upstream.calls[0]?.request;
+    expect(request?.url).toBe('https://cordis.europa.eu/result/id/101136257_PSHORIZON?format=json');
+    expect(request?.headers.get('accept')).toBe('application/json');
+  });
+
+  it('keeps the report ID one part of the address', async () => {
+    const upstream = answerRequests(reportResponse());
+    await settle(client.getReport('../../admin?x=1#y', '815012', callScope()));
+    expect(upstream.calls[0]?.request.url).toBe(
+      'https://cordis.europa.eu/result/id/..%2F..%2Fadmin%3Fx%3D1%23y?format=json',
+    );
+  });
+
+  it('gives null for an HTML 404 page without retrying', async () => {
+    const upstream = answerRequests(htmlPage(404, 'CORDIS | European Commission'));
+    expect(await settle(client.getReport('999999999_PS', '999999999', callScope()))).toBeNull();
+    expect(upstream.calls).toHaveLength(1);
+  });
+
+  it.each<[string, FetchMockResponder]>([
+    ['an HTML page with status 200', htmlPage()],
+    ['status 502', htmlPage(502)],
+    ['status 429', new Response(null, { status: 429, headers: { 'retry-after': '2' } })],
+    ['a broken connection', () => Promise.reject(new TypeError('fetch failed'))],
+  ])('asks again after %s', async (_, failure) => {
+    const upstream = answerRequests(failure, reportResponse());
+    const report = await settle(client.getReport('815012_PS', '815012', callScope()));
+    expect(report?.url).toBe('https://cordis.europa.eu/project/id/815012/reporting');
+    expect(upstream.calls).toHaveLength(2);
+  });
+
+  it('fails once for a report in an unknown form, without leaking its content', async () => {
+    const upstream = answerRequests(Response.json({ title: '', summary: 'Secret summary text' }));
+    const error = await failureOf(client.getReport('815012_PS', '815012', callScope()));
+    expect(error).toMatchObject({
+      code: JsonRpcErrorCode.ServiceUnavailable,
+      data: { reason: 'cordis_unavailable', retryable: false },
+      message: 'CORDIS answered with a report in an unknown form.',
+    });
+    expect(allText(error)).not.toContain('Secret summary text');
+    expect(upstream.calls).toHaveLength(1);
+  });
+
+  it('fails within 25 seconds when CORDIS does not answer', async () => {
+    installRoutes({ match: /^/, respond: noAnswer });
+    const error = await failureOf(client.getReport('815012_PS', '815012', callScope()));
+    expect(error).toMatchObject(UNAVAILABLE);
+    expect(Date.now() - START).toBeLessThanOrEqual(25_100);
+  });
+
+  it('fails without a request when the call has no time left', async () => {
+    const upstream = answerRequests();
+    const error = await failureOf(
+      client.getReport('815012_PS', '815012', callScope({ budgetMs: 0 })),
+    );
+    expect(error).toMatchObject(UNAVAILABLE);
+    expect(upstream.calls).toHaveLength(0);
+  });
+
+  it('ends with the reason of the signal when cancelled', async () => {
+    const reason = new Error('The caller left.');
+    const controller = new AbortController();
+    const upstream = answerRequests((request) => {
+      setTimeout(() => controller.abort(reason), 300);
+      return noAnswer(request);
+    });
+    const call = client.getReport('815012_PS', '815012', callScope({ signal: controller.signal }));
+    expect(await failureOf(call)).toBe(reason);
+    expect(upstream.calls).toHaveLength(1);
   });
 });

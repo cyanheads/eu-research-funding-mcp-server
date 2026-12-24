@@ -113,6 +113,26 @@ describe('productParams', () => {
       type: 'dataset',
     });
   });
+
+  it('omits instanceType and preserves exact query encoding when no deliverable filter is set', () => {
+    const params = paramsFor({
+      programmes: ['H2020'],
+      project_ids: ['815012'],
+      open_access: true,
+    });
+    expect(params).not.toHaveProperty('instanceType');
+    expect(new URLSearchParams(params).toString()).toBe(
+      'relFundingLevel0Id=%22ec__________%3A%3AEC%3A%3AH2020%22&relProjectCode=%22815012%22&accessRightLabel=%22Open+Access%22+OR+%22Open+Source%22&sortBy=citationCount+DESC%2Cpopularity+DESC%2CpublicationDate+DESC',
+    );
+  });
+
+  it('sends quoted instanceType for project_deliverables true and NOT quoted for false', () => {
+    expect(paramsFor({ project_deliverables: true }).instanceType).toBe('"Project deliverable"');
+    expect(paramsFor({ project_deliverables: false }).instanceType).toBe(
+      'NOT "Project deliverable"',
+    );
+    expect(paramsFor({ project_deliverables: null })).not.toHaveProperty('instanceType');
+  });
 });
 
 describe('the search text sent to OpenAIRE', () => {

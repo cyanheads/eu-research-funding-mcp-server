@@ -19,6 +19,7 @@ export function productQuery(overrides: Partial<ProductQuery> = {}): ProductQuer
     organization: null,
     peer_reviewed: null,
     programmes: ['HORIZON'],
+    project_deliverables: null,
     project_ids: ['101000001'],
     published_from: null,
     published_to: null,

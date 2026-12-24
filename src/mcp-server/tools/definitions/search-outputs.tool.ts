@@ -41,6 +41,7 @@ import {
   projectsWithoutNotice,
   unconfirmedNotice,
   uncoveredNotice,
+  undatedOutputsNotice,
   zeroHitNotice,
 } from '../product-notices.js';
 import {
@@ -68,13 +69,23 @@ function appliedFilters(
   projects: readonly AskedProject[],
   affiliation: Affiliation | null,
 ): AppliedFilters {
-  const { citation_class, open_access, peer_reviewed, published_from, published_to } = query;
+  const {
+    citation_class,
+    open_access,
+    peer_reviewed,
+    project_deliverables,
+    published_from,
+    published_to,
+  } = query;
   return {
     ...(projects.length > 0 && { projects: projects.map(describeProject) }),
     ...(affiliation && { organization: affiliation.names }),
     ...(query.author_orcid !== null && { author_orcid: query.author_orcid }),
     ...(query.query !== null && { query: query.query }),
     ...(query.type !== null && { type: query.type }),
+    ...(project_deliverables !== null && {
+      project_deliverables: String(project_deliverables),
+    }),
     programmes: query.programmes,
     ...(published_from !== null && { published_from }),
     ...(published_to !== null && { published_to }),
@@ -89,7 +100,7 @@ function appliedFilters(
 export const searchOutputs = tool('euresearch_search_outputs', {
   title: 'Search outputs of EU projects',
   description:
-    'List the publications, datasets, software, and other outputs that OpenAIRE links to EU projects of FP7, Horizon 2020, and Horizon Europe, with citations, open access, and counts by type over the whole search. Search by projects, by organization (where an author works, which need not be the organization that got the grant), by author_orcid, or by words in query; at least one is needed, and together they all have to match. Only outputs linked to an EU project are found, not everything a person or institution published. For what projects reported themselves, including deliverables that never became a paper, use euresearch_search_reports. To find projects by subject or participant, use euresearch_search_projects.',
+    'List the publications (which include project deliverables; use project_deliverables to keep or exclude them), datasets, software, and other outputs that OpenAIRE links to EU projects of FP7, Horizon 2020, and Horizon Europe, with citations, open access, and counts by type over the whole search. Search by projects, by organization (where an author works, which need not be the organization that got the grant), by author_orcid, or by words in query; at least one is needed, and together they all have to match. Only outputs linked to an EU project are found, not everything a person or institution published. For what projects reported themselves, including deliverables that never became a paper, use euresearch_search_reports. To find projects by subject or participant, use euresearch_search_projects.',
   annotations: { readOnlyHint: true, openWorldHint: true },
   input: z.object({
     projects: z
@@ -109,11 +120,17 @@ export const searchOutputs = tool('euresearch_search_outputs', {
       .string()
       .optional()
       .describe(
-        'Words to find in the record of an output, such as its title, abstract, or authors. All are required; "..." is a phrase, OR separates alternatives, NOT excludes.',
+        'Words to find in the record of an output, such as its title, abstract, or authors. All are required, except small words such as "of" or "the"; "..." is a phrase, OR separates alternatives, NOT excludes.',
       ),
     type: blankAsUnset(z.enum(PRODUCT_TYPES).optional()).describe(
       'Type of output. All when left out.',
     ),
+    project_deliverables: z
+      .boolean()
+      .optional()
+      .describe(
+        'true: only outputs with a copy typed "Project deliverable". false: everything else (datasets, software, and other types stay intact). An output counts as a deliverable when any copy is typed "Project deliverable", even if another copy is typed "Article".',
+      ),
     programmes: z
       .array(ShortText)
       .max(MAX_LISTED_VALUES)
@@ -122,10 +139,10 @@ export const searchOutputs = tool('euresearch_search_outputs', {
         'FP7, H2020, or HORIZON: programmes of the linked projects. All three when left out.',
       ),
     published_from: ShortText.optional().describe(
-      'Earliest date of publication, as YYYY-MM-DD or YYYY. An output known by year only counts as 1 January.',
+      'Earliest date of publication, as YYYY-MM-DD, YYYY-MM, or YYYY. An output known by year only counts as 1 January. Outputs without a publication date never match.',
     ),
     published_to: ShortText.optional().describe(
-      'Latest date of publication, as YYYY-MM-DD or YYYY.',
+      'Latest date of publication, as YYYY-MM-DD, YYYY-MM, or YYYY. Outputs without a publication date never match.',
     ),
     open_access: z
       .boolean()
@@ -377,6 +394,7 @@ export const searchOutputs = tool('euresearch_search_outputs', {
       organization: affiliation && { openaire_ids: affiliation.openaire_ids },
       peer_reviewed: input.peer_reviewed ?? null,
       programmes: covered.length > 0 ? covered : [...OPENAIRE_PROGRAMMES],
+      project_deliverables: input.project_deliverables ?? null,
       project_ids: projects.map(({ id }) => id),
       published_from: from,
       published_to: to,
@@ -396,6 +414,7 @@ export const searchOutputs = tool('euresearch_search_outputs', {
           uncoveredNotice(uncovered, true),
           unconfirmedNotice(page, projects),
           otherProgrammesNotice(projects, query.programmes),
+          undatedOutputsNotice(query),
           affiliation && affiliationNotice(affiliation),
           projectsWithoutNotice(page, projects, cursor),
           citationOrderNotice(page, query),

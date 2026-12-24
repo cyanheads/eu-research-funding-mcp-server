@@ -105,26 +105,40 @@ function recordLoaded(
   `).run(id, last_modified, etag, new Date().toISOString(), rows, fileRevision(db) + 1);
 }
 
+/** Empties the write-ahead log. SQLite only does so by itself once no other connection is open. */
+function emptyLog(db: SqliteHandle): void {
+  db.prepare('PRAGMA wal_checkpoint(TRUNCATE)').get();
+}
+
 /** Gives the query planner its statistics and empties the write-ahead log. */
 function tidy(db: SqliteHandle): void {
   db.exec('PRAGMA analysis_limit = 1000; ANALYZE;');
-  db.prepare('PRAGMA wal_checkpoint(TRUNCATE)').get();
+  emptyLog(db);
 }
 
 // --- Steps ---
 
-/** Replaces the dataset's rows with those of the file. Readers see the old ones until it commits. */
+/**
+ * Replaces the dataset's rows with those of the file. Readers see the old ones until it commits. A
+ * load that fails gives back the space of what it wrote, which on a full disk is what filled it.
+ */
 async function loadFile(build: Build, { path, version }: Download): Promise<number> {
   const { dataset, setStep, signal } = build;
   await setStep('load');
   signal.throwIfAborted();
   return withDataFile(build, (db) => {
-    const rows = db.transaction(() => {
-      db.exec(DDL[dataset.file]);
-      const result = loadDownload(db, dataset, path);
-      recordLoaded(db, dataset, version, result.rows);
-      return result.rows;
-    }, 'immediate');
+    let rows: number;
+    try {
+      rows = db.transaction(() => {
+        db.exec(DDL[dataset.file]);
+        const result = loadDownload(db, dataset, path);
+        recordLoaded(db, dataset, version, result.rows);
+        return result.rows;
+      }, 'immediate');
+    } catch (error) {
+      emptyLog(db);
+      throw error;
+    }
     tidy(db);
     return rows;
   });

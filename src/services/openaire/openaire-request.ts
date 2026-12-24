@@ -31,14 +31,28 @@ const QUOTA_HEADERS = ['x-ratelimit-limit', 'x-ratelimit-used'] as const;
 /** Bytes of a refusal to read, enough for its message and the request it repeats. */
 const REFUSAL_BYTES = 4000;
 
+/** At most one optional request in flight so the second pacer slot stays free for primary calls. */
+const MAX_OPTIONAL_CONCURRENT = 1;
+
 export interface OpenAireGet {
   readonly entity: 'organizations' | 'research-products';
+  /**
+   * Optional lookups yield to primary requests in the shared pacer, cap at one in flight, fail fast
+   * during a cooldown or quota pause, and never retry.
+   */
+  readonly isOptional?: boolean;
   /**
    * The parameters hold text that a caller typed for an organization. A refusal repeats the whole
    * request, so then none of it reaches an error or a log.
    */
   readonly isPrivate: boolean;
   readonly params: OpenAireParams;
+}
+
+interface OptionalWaiter {
+  readonly cleanup: () => void;
+  readonly reject: (error: unknown) => void;
+  readonly resolve: () => void;
 }
 
 /** Sends one request and returns the JSON of the answer. Rejects as `OpenAireClient` describes. */
@@ -74,11 +88,80 @@ export function createOpenAireRequester(auth: OpenAireAuth | null): OpenAireRequ
     cooldown: { baseMs: 5000, maxMs: 60_000 },
   });
   let quotaOpensAt = 0;
+  let primaryPending = 0;
+  let optionalActive = 0;
+  const optionalQueue: OptionalWaiter[] = [];
+
+  function pauseRemainingMs(): number {
+    return Math.max(0, quotaOpensAt - Date.now(), pacer.cooldown.remainingMs);
+  }
+
+  function pausedError(pauseMs: number): McpError {
+    return rateLimited('The request quota is spent.', {
+      retryAfter: Math.ceil(pauseMs / 1000),
+      retryable: false,
+    });
+  }
+
+  function drainOptionalQueue(): void {
+    const pauseMs = pauseRemainingMs();
+    if (pauseMs > 0) {
+      const error = pausedError(pauseMs);
+      for (const waiter of optionalQueue.splice(0)) {
+        waiter.cleanup();
+        waiter.reject(error);
+      }
+      return;
+    }
+    while (primaryPending === 0 && optionalActive < MAX_OPTIONAL_CONCURRENT) {
+      const waiter = optionalQueue.shift();
+      if (!waiter) break;
+      waiter.cleanup();
+      optionalActive += 1;
+      waiter.resolve();
+    }
+  }
+
+  function acquireOptionalSlot(deadlineAt: number, signal: AbortSignal): Promise<void> {
+    signal.throwIfAborted();
+    const pauseMs = pauseRemainingMs();
+    if (pauseMs > 0) return Promise.reject(pausedError(pauseMs));
+    const waitMs = deadlineAt - Date.now();
+    if (waitMs <= 0) return Promise.reject(new Error('The call has no time left.'));
+    if (primaryPending === 0 && optionalActive < MAX_OPTIONAL_CONCURRENT) {
+      optionalActive += 1;
+      return Promise.resolve();
+    }
+    return new Promise<void>((resolve, reject) => {
+      const remove = () => {
+        const index = optionalQueue.indexOf(waiter);
+        if (index !== -1) optionalQueue.splice(index, 1);
+      };
+      const cleanup = () => {
+        clearTimeout(timer);
+        signal.removeEventListener('abort', onAbort);
+      };
+      const onAbort = () => {
+        remove();
+        cleanup();
+        reject(signal.reason);
+      };
+      const timer = setTimeout(() => {
+        remove();
+        cleanup();
+        reject(new Error('The call has no time left.'));
+      }, waitMs);
+      const waiter: OptionalWaiter = { cleanup, reject, resolve };
+      optionalQueue.push(waiter);
+      signal.addEventListener('abort', onAbort, { once: true });
+    });
+  }
 
   function noteQuota(read: (name: string) => unknown): void {
     const [limit, used] = QUOTA_HEADERS.map((name) => Number(read(name) ?? Number.NaN));
     if (limit !== undefined && used !== undefined && used >= limit) {
       quotaOpensAt = Date.now() + QUOTA_PAUSE_MS;
+      drainOptionalQueue();
     }
   }
 
@@ -89,10 +172,7 @@ export function createOpenAireRequester(auth: OpenAireAuth | null): OpenAireRequ
     token: string | null,
   ): Promise<unknown> {
     const pauseMs = quotaOpensAt - Date.now();
-    if (pauseMs > 0) {
-      const retryAfter = Math.ceil(pauseMs / 1000);
-      throw rateLimited('The request quota is spent.', { retryAfter, retryable: false });
-    }
+    if (pauseMs > 0) throw pausedError(pauseMs);
     const url = `${BASE_URL}/${entity}?${new URLSearchParams(params)}`;
     const timeoutMs = Math.max(1, Math.min(ATTEMPT_TIMEOUT_MS, deadlineAt - Date.now()));
     let text: string;
@@ -160,16 +240,47 @@ export function createOpenAireRequester(auth: OpenAireAuth | null): OpenAireRequ
     );
   }
 
+  async function attemptOptional(
+    get: OpenAireGet,
+    request: LiveRequest,
+    token: string | null,
+  ): Promise<unknown> {
+    const { deadlineAt, signal } = request;
+    await acquireOptionalSlot(deadlineAt, signal);
+    try {
+      signal.throwIfAborted();
+      const pauseMs = pauseRemainingMs();
+      if (pauseMs > 0) throw pausedError(pauseMs);
+      const remainingMs = deadlineAt - Date.now();
+      if (remainingMs <= 0) throw new Error('The call has no time left.');
+      return await pacer.run((queued) => send(get, request, queued, token), {
+        signal,
+        maxWaitMs: remainingMs,
+      });
+    } finally {
+      optionalActive -= 1;
+      drainOptionalQueue();
+    }
+  }
+
   function attempt(get: OpenAireGet, request: LiveRequest, token: string | null): Promise<unknown> {
+    if (get.isOptional) return attemptOptional(get, request, token);
     const { context, deadlineAt, signal } = request;
     const deadlineMs = deadlineAt - Date.now();
     if (deadlineMs <= 0) return Promise.reject(new Error('The call has no time left.'));
     return withRetry(
-      (current) =>
-        pacer.run((queued) => send(get, request, queued, token), {
-          signal: current.signal,
-          maxWaitMs: current.remainingMs,
-        }),
+      async (current) => {
+        primaryPending += 1;
+        try {
+          return await pacer.run((queued) => send(get, request, queued, token), {
+            signal: current.signal,
+            maxWaitMs: current.remainingMs,
+          });
+        } finally {
+          primaryPending -= 1;
+          drainOptionalQueue();
+        }
+      },
       {
         maxRetries: LIVE_REQUEST_RETRIES,
         deadlineMs,
@@ -183,6 +294,10 @@ export function createOpenAireRequester(auth: OpenAireAuth | null): OpenAireRequ
   return async (get, request) => {
     const { signal } = request;
     signal.throwIfAborted();
+    if (get.isOptional) {
+      const pauseMs = pauseRemainingMs();
+      if (pauseMs > 0) throw toClientError(pausedError(pauseMs), get.isPrivate);
+    }
     let token = auth ? await auth.getToken(request) : null;
     try {
       return await attempt(get, request, token);

@@ -17,7 +17,11 @@ import {
   productQuery,
   productRecord,
 } from '../../../fixtures/openaire.js';
-import { organizationsOver, searchOver } from '../../../helpers/fake-openaire.js';
+import {
+  matchesInstanceType,
+  organizationsOver,
+  searchOver,
+} from '../../../helpers/fake-openaire.js';
 import { type ToolServer, useToolServers } from '../../../helpers/tool-server.js';
 import { unsaid } from '../../../helpers/unsaid.js';
 import { htmlPage, noAnswer, paramsOf } from '../../../helpers/upstream.js';
@@ -61,19 +65,19 @@ function productsOver(items: readonly Item[]): (request: Request) => Response {
     const params = paramsOf(request);
     const isAnyOf = (parameter: string | undefined, values: readonly string[] = []) =>
       parameter === undefined || valuesOf(parameter).some((value) => values.includes(value ?? ''));
-    const found = items.filter(
-      ({ organizations, projects = ['101000001'], type = 'publication' }) => {
-        const streams = projects.map(
-          (id) => `ec__________::EC::${PROGRAMME_OF.find(([start]) => id.startsWith(start))?.[1]}`,
-        );
-        return (
-          isAnyOf(params.relProjectCode, projects) &&
-          isAnyOf(params.relFundingLevel0Id, streams) &&
-          isAnyOf(params.relOrganizationId, organizations) &&
-          (params.type === undefined || params.type === type)
-        );
-      },
-    );
+    const found = items.filter((item) => {
+      const { organizations, projects = ['101000001'], type = 'publication' } = item;
+      const streams = projects.map(
+        (id) => `ec__________::EC::${PROGRAMME_OF.find(([start]) => id.startsWith(start))?.[1]}`,
+      );
+      return (
+        isAnyOf(params.relProjectCode, projects) &&
+        isAnyOf(params.relFundingLevel0Id, streams) &&
+        isAnyOf(params.relOrganizationId, organizations) &&
+        (params.type === undefined || params.type === type) &&
+        matchesInstanceType(item.record, params.instanceType)
+      );
+    });
     const [page, size] = [Number(params.page), Number(params.pageSize)];
     const count = (type: string) =>
       found.filter((item) => (item.type ?? 'publication') === type).length;
@@ -183,6 +187,7 @@ describe('an output', () => {
         {
           openaire_id: 'full',
           type: 'publication',
+          resource_types: ['Article'],
           title: 'Cells at 10⁵ Pa: a new [test]',
           doi: '10.5555/invented.1',
           pids: [
@@ -209,6 +214,7 @@ describe('an output', () => {
         {
           openaire_id: 'bare',
           type: 'dataset',
+          resource_types: [],
           title: 'No title published',
           doi: null,
           pids: [],
@@ -240,7 +246,7 @@ describe('an output', () => {
 **2 outputs** (covered): 1 publication, 1 dataset, 0 software, 0 other. OpenAIRE counts 24 citations of all of them, which can differ from the sum of citation_count. Shown: 2.
 
 ### [Cells at 10⁵ Pa: a new \\[test\\]](<https://doi.org/10.5555/invented.1>)
-- publication, published 2025-03-01; venue: Journal of Invented Results
+- publication, published 2025-03-01; venue: Journal of Invented Results; resource types: Article
 - Citations: 12; class: top_10; peer reviewed: yes
 - Access: Open Access; colour at the publisher: gold
 - Authors (2): A. Example; B. Sample
@@ -253,7 +259,7 @@ describe('an output', () => {
 > They \\*last\\*.
 
 ### No title published
-- dataset, published on an unknown date; venue: not published
+- dataset, published on an unknown date; venue: not published; resource types: none published
 - Citations: not stated; class: not stated; peer reviewed: unknown
 - Access: not published; colour at the publisher: none
 - Authors (0): none published
@@ -825,7 +831,9 @@ describe('filters', () => {
       sdg: '7',
       sort: 'newest',
     });
-    expect(data.notice).toBe(`Left out: FP6. ${COVERED}.`);
+    expect(data.notice).toBe(
+      `Left out: FP6. ${COVERED}. published_from and published_to leave out outputs without a publication date. Repeat the call without them to see undated outputs.`,
+    );
     expect(lastSearch(server)).toMatchObject({
       accessRightLabel: 'NOT ("Open Access" OR "Open Source")',
       citationCountClass: 'C3',
@@ -862,6 +870,107 @@ describe('filters', () => {
       programmes: ALL_PROGRAMMES,
       sort: 'citations',
     });
+  });
+
+  it('sends no instanceType and keeps counts_by_type intact when no deliverable filter is set', async () => {
+    const mixed: Item[] = [
+      { id: 'art', record: { instances: [{ type: 'Article' }] } },
+      { id: 'deliv', record: { instances: [{ type: 'Project deliverable' }] } },
+      { id: 'ds', type: 'dataset', record: { instances: [{ type: 'Dataset' }] } },
+    ];
+    const server = await servers.start({ openaire: graph(mixed) });
+    const { data } = await server.answer(searchOutputs, { projects: ['101000001'] });
+    expect(lastSearch(server)).not.toHaveProperty('instanceType');
+    expect(data.total).toBe(3);
+    expect(data.counts_by_type).toEqual({ publication: 2, dataset: 1, software: 0, other: 0 });
+    expect(idsOf(data)).toEqual(['art', 'deliv', 'ds']);
+    expect(data.applied_filters).not.toHaveProperty('project_deliverables');
+  });
+
+  it.each<[string, Input, Record<string, string>, Record<string, string>]>([
+    [
+      'year bounds',
+      { published_from: '2024', published_to: '2025' },
+      { published_from: '2024-01-01', published_to: '2025-12-31' },
+      { fromPublicationDate: '2024-01-01', toPublicationDate: '2025-12-31' },
+    ],
+    [
+      'month bounds',
+      { published_from: '2024-02', published_to: '2024-02' },
+      { published_from: '2024-02-01', published_to: '2024-02-29' },
+      { fromPublicationDate: '2024-02-01', toPublicationDate: '2024-02-29' },
+    ],
+    [
+      'day bounds',
+      { published_from: '2024-03-15', published_to: '2024-06-30' },
+      { published_from: '2024-03-15', published_to: '2024-06-30' },
+      { fromPublicationDate: '2024-03-15', toPublicationDate: '2024-06-30' },
+    ],
+  ])('normalizes published date %s identically', async (_, dateInput, applied, params) => {
+    const server = await servers.start({ openaire: graph(items(2)) });
+    const { data } = await server.answer(searchOutputs, { query: 'cells', ...dateInput });
+    expect(data.total).toBe(2);
+    expect(data.applied_filters).toMatchObject(applied);
+    expect(lastSearch(server)).toMatchObject(params);
+  });
+
+  it('documents that published_from and published_to never match outputs without a publication date', () => {
+    const { shape } = searchOutputs.input;
+    expect(shape.published_from.description).toMatch(/without a publication date never match/i);
+    expect(shape.published_to.description).toMatch(/without a publication date never match/i);
+  });
+
+  it.each<[string, Input, string]>([
+    [
+      'published_from alone',
+      { published_from: '2024' },
+      'published_from leaves out outputs without a publication date. Repeat the call without it to see undated outputs.',
+    ],
+    [
+      'published_to alone',
+      { published_to: '2025' },
+      'published_to leaves out outputs without a publication date. Repeat the call without it to see undated outputs.',
+    ],
+    [
+      'both published_from and published_to',
+      { published_from: '2024', published_to: '2025' },
+      'published_from and published_to leave out outputs without a publication date. Repeat the call without them to see undated outputs.',
+    ],
+  ])(
+    'warns about undated outputs for %s with no extra OpenAIRE request',
+    async (_, dateInput, notice) => {
+      const server = await servers.start({ openaire: graph(items(2)) });
+      const { data, text } = await server.answer(searchOutputs, {
+        query: 'cells',
+        ...dateInput,
+      });
+      expect(data.coverage).toBe('covered');
+      expect(data.notice).toBe(notice);
+      expect(text).toContain(`> ${notice}`);
+      expect(
+        server.requests().filter((request) => request.includes('/research-products')),
+      ).toHaveLength(1);
+    },
+  );
+
+  it('omits the undated-outputs notice when no publication date filter is set or coverage is not_covered', async () => {
+    const server = await servers.start({ openaire: graph(items(2)) });
+    const withoutDate = await server.answer(searchOutputs, { query: 'cells' });
+    expect(withoutDate.data.notice).toBeUndefined();
+    expect(withoutDate.text).not.toContain('without a publication date');
+
+    const notCovered = await server.answer(searchOutputs, {
+      programmes: ['FP6'],
+      query: 'cells',
+      published_from: '2004',
+      published_to: '2006',
+    });
+    expect(notCovered.data.coverage).toBe('not_covered');
+    expect(notCovered.data.notice).not.toContain('without a publication date');
+    expect(notCovered.text).not.toContain('without a publication date');
+    expect(
+      server.requests().filter((request) => request.includes('/research-products')),
+    ).toHaveLength(1);
   });
 
   it.each([{}, BLANK, { programmes: ['HORIZON'], type: 'dataset', sdg: 7 }])(
@@ -1046,7 +1155,7 @@ describe('an empty answer', () => {
       programmes: ['HORIZON'],
     });
     expect(data.notice).toBe(
-      'No output matches all filters. Without open_access, programmes, published_from, and type there are 3: 3 publications, 0 datasets, 0 software, 0 other.',
+      'published_from leaves out outputs without a publication date. Repeat the call without it to see undated outputs. No output matches all filters. Without open_access, programmes, published_from, and type there are 3: 3 publications, 0 datasets, 0 software, 0 other.',
     );
   });
 
@@ -1258,5 +1367,199 @@ describe('an organization that is not found for certain', () => {
     const failure = await server.failure(searchOutputs, { organization: 'Raw Institute' });
     expect((failure.data as { candidates: unknown[] }).candidates).toHaveLength(10);
     expect(failure.message).toContain('4 more fit and are not listed.');
+  });
+});
+
+describe('project deliverables and resource_types', () => {
+  // Grounded in live OpenAIRE captures for 815012, 955768, and H2020 top-100 deliverables.
+  const MIXED: Item[] = [
+    {
+      id: 'article-only',
+      projects: ['800001'],
+      record: {
+        mainTitle: 'Autonomous inland shipping study',
+        instances: [
+          { type: 'Article', urls: ['https://doi.org/10.5555/invented.1'] },
+          { type: 'Article', urls: ['https://example.org/repo/1'] },
+        ],
+      },
+    },
+    {
+      id: 'deliverable-only',
+      projects: ['800001'],
+      record: {
+        mainTitle: 'Initial demonstrator report',
+        pids: [],
+        instances: [
+          {
+            type: 'Project deliverable',
+            urls: [
+              'https://ec.europa.eu/research/participants/documents/downloadPublic?documentIds=1',
+            ],
+          },
+        ],
+      },
+    },
+    {
+      id: 'dual-article-deliverable',
+      projects: ['800001'],
+      record: {
+        mainTitle: 'Effects of crosswind and burner aspect ratio',
+        instances: [
+          { type: 'Article', urls: ['https://doi.org/10.5555/invented.1'] },
+          { type: 'Project deliverable', urls: ['https://example.org/deliverable'] },
+          { type: 'Other literature type', urls: null },
+          { type: 'Article', urls: ['https://example.org/article'] },
+        ],
+      },
+    },
+    {
+      id: 'dataset-item',
+      projects: ['800001'],
+      type: 'dataset',
+      record: {
+        mainTitle: 'AUTOBarge telemetry dataset',
+        instances: [{ type: 'Dataset', urls: ['https://doi.org/10.5555/invented.1'] }],
+      },
+    },
+    {
+      id: 'other-item',
+      projects: ['800001'],
+      type: 'other',
+      record: {
+        mainTitle: 'Project workshop slides',
+        pids: [],
+        instances: [{ type: 'Other ORP type', urls: ['https://example.org/slides'] }],
+      },
+    },
+  ];
+
+  it('documents that publications include project deliverables and how multi-copy records count', () => {
+    expect(searchOutputs.description).toMatch(/project deliverable/i);
+    const countsByType = searchOutputs.output.shape.counts_by_type.unwrap();
+    expect(countsByType.shape.publication.description).toMatch(/project deliverable/i);
+    const filterDesc = searchOutputs.input.shape.project_deliverables.description;
+    expect(filterDesc).toMatch(/Project deliverable/);
+    expect(filterDesc).toMatch(/Article/);
+  });
+
+  it('filters deliverables in or out while keeping datasets and other types intact under false', async () => {
+    const server = await servers.start({ openaire: graph(MIXED) });
+
+    const onlyDeliverables = await server.answer(searchOutputs, {
+      projects: ['800001'],
+      project_deliverables: true,
+    });
+    expect(lastSearch(server).instanceType).toBe('"Project deliverable"');
+    expect(idsOf(onlyDeliverables.data)).toEqual(['deliverable-only', 'dual-article-deliverable']);
+    expect(onlyDeliverables.data.applied_filters.project_deliverables).toBe('true');
+    expect(onlyDeliverables.data.outputs[1]?.resource_types).toEqual([
+      'Article',
+      'Project deliverable',
+      'Other literature type',
+    ]);
+    expect(unsaid(onlyDeliverables.data, onlyDeliverables.text)).toEqual([]);
+
+    const withoutDeliverables = await server.answer(searchOutputs, {
+      projects: ['800001'],
+      project_deliverables: false,
+    });
+    expect(lastSearch(server).instanceType).toBe('NOT "Project deliverable"');
+    expect(idsOf(withoutDeliverables.data)).toEqual(['article-only', 'dataset-item', 'other-item']);
+    expect(withoutDeliverables.data.counts_by_type).toEqual({
+      publication: 1,
+      dataset: 1,
+      software: 0,
+      other: 1,
+    });
+    expect(withoutDeliverables.data.applied_filters.project_deliverables).toBe('false');
+    expect(unsaid(withoutDeliverables.data, withoutDeliverables.text)).toEqual([]);
+  });
+
+  it('renders empty and hostile Markdown resource_types safely on both surfaces', async () => {
+    const hostile: Item[] = [
+      {
+        id: 'hostile-rt',
+        projects: ['800001'],
+        record: {
+          pids: [],
+          instances: [
+            { type: '*Deliverable* | [x](https://example.org)' },
+            { type: '# Not a heading' },
+          ],
+        },
+      },
+      {
+        id: 'empty-rt',
+        projects: ['800001'],
+        record: { pids: [], instances: [] },
+      },
+    ];
+    const server = await servers.start({ openaire: graph(hostile) });
+    const { data, text } = await server.answer(searchOutputs, { projects: ['800001'] });
+    expect(data.outputs[0]?.resource_types).toEqual([
+      '*Deliverable* | [x](https://example.org)',
+      '# Not a heading',
+    ]);
+    expect(data.outputs[1]?.resource_types).toEqual([]);
+    expect(unsaid(data, text)).toEqual([]);
+    expect(text).not.toMatch(/^# Not a heading/m);
+  });
+
+  it('combines project_deliverables with other filters, rejects mismatched cursors, and clears it in zeroHitNotice', async () => {
+    const server = await servers.start({ openaire: graph(MIXED) });
+
+    // Combined with type: 'dataset', open_access, and published_from.
+    const combined = await server.answer(searchOutputs, {
+      projects: ['800001'],
+      type: 'dataset',
+      open_access: true,
+      published_from: '2024',
+      project_deliverables: false,
+    });
+    expect(idsOf(combined.data)).toEqual(['dataset-item']);
+    expect(combined.data.applied_filters).toMatchObject({
+      type: 'dataset',
+      open_access: 'true',
+      published_from: '2024-01-01',
+      project_deliverables: 'false',
+    });
+    expect(combined.data.notice).toContain(
+      'published_from leaves out outputs without a publication date.',
+    );
+
+    // Zero-hit notice names and clears project_deliverables alongside published_from.
+    const empty = await server.answer(searchOutputs, {
+      projects: ['800001'],
+      type: 'dataset',
+      published_from: '2024',
+      project_deliverables: true,
+    });
+    expect(empty.data.total).toBe(0);
+    expect(empty.data.notice).toContain(
+      'published_from leaves out outputs without a publication date.',
+    );
+    expect(empty.data.notice).toContain(
+      'Without project_deliverables, published_from, and type there are 5: 3 publications, 1 dataset, 0 software, 1 other.',
+    );
+
+    // Changing project_deliverables invalidates a cursor.
+    const paged = await server.answer(searchOutputs, { projects: ['800001'], limit: 2 });
+    const mismatch = await server.failure(searchOutputs, {
+      projects: ['800001'],
+      limit: 2,
+      cursor: paged.data.next_cursor,
+      project_deliverables: false,
+    });
+    expect(mismatch).toMatchObject({
+      code: JsonRpcErrorCode.ValidationError,
+      reason: 'invalid_cursor',
+    });
+
+    // project_deliverables alone is not a scope.
+    expect(await server.failure(searchOutputs, { project_deliverables: true })).toMatchObject({
+      code: JsonRpcErrorCode.ValidationError,
+      reason: 'missing_scope',
+    });
   });
 });

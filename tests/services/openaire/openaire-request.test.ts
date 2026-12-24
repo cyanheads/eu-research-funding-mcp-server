@@ -580,3 +580,188 @@ describe('organization lookups', () => {
     ).toMatchObject(RATE_LIMITED);
   });
 });
+
+describe('primary-over-optional priority', () => {
+  function searchOptional(client: OpenAireClient, scope = callScope(), project = '101000001') {
+    return client.searchProducts(productQuery({ project_ids: [project] }), scope, {
+      isOptional: true,
+    });
+  }
+
+  function projectCodeOf(request: Request): string {
+    return new URL(request.url).searchParams.get('relProjectCode')?.replaceAll('"', '') ?? '';
+  }
+
+  it('runs sustained primary arrivals ahead of queued optional calls and caps optional concurrency at 1', async () => {
+    const order: string[] = [];
+    let optionalOpen = 0;
+    let maxOptionalOpen = 0;
+    installRoutes({
+      match: /^/,
+      respond: async (request) => {
+        const code = projectCodeOf(request);
+        const isOpt = code.startsWith('opt');
+        order.push(code);
+        if (isOpt) {
+          optionalOpen += 1;
+          maxOptionalOpen = Math.max(maxOptionalOpen, optionalOpen);
+        }
+        await new Promise((resolve) => setTimeout(resolve, 1000));
+        if (isOpt) optionalOpen -= 1;
+        return onePage();
+      },
+    });
+    const client = createOpenAireClient({ auth: null });
+    const p1 = search(client, callScope(), 'p1');
+    const p2 = search(client, callScope(), 'p2');
+    const opt1 = searchOptional(client, callScope(), 'opt1');
+    const opt2 = searchOptional(client, callScope(), 'opt2');
+    const p3 = search(client, callScope(), 'p3');
+    const p4 = search(client, callScope(), 'p4');
+    await settle(Promise.all([p1, p2, opt1, opt2, p3, p4]));
+    expect(order).toEqual(['p1', 'p2', 'p3', 'p4', 'opt1', 'opt2']);
+    expect(maxOptionalOpen).toBe(1);
+  });
+
+  it('lets a primary start immediately in the reserved second slot while an optional is in flight', async () => {
+    const events: string[] = [];
+    const { promise: opt1Gate, resolve: releaseOpt1 } = Promise.withResolvers<void>();
+    installRoutes({
+      match: /^/,
+      respond: async (request) => {
+        const code = projectCodeOf(request);
+        events.push(`start:${code}`);
+        if (code === 'opt1') {
+          await opt1Gate;
+        } else {
+          await new Promise((resolve) => setTimeout(resolve, 100));
+        }
+        events.push(`end:${code}`);
+        return onePage();
+      },
+    });
+    const client = createOpenAireClient({ auth: null });
+    const opt1 = searchOptional(client, callScope(), 'opt1');
+    const opt2 = searchOptional(client, callScope(), 'opt2');
+    // Let opt1 enter flight; opt2 must wait to reserve slot 2 for arriving primaries.
+    await vi.advanceTimersByTimeAsync(100);
+    expect(events).toEqual(['start:opt1']);
+
+    const p1 = search(client, callScope(), 'p1');
+    await vi.advanceTimersByTimeAsync(700);
+    // Primary finished in slot 2 while opt1 was still in flight; opt2 has not started.
+    expect(events).toEqual(['start:opt1', 'start:p1', 'end:p1']);
+    await p1;
+
+    releaseOpt1();
+    await settle(Promise.all([opt1, opt2]));
+    expect(events).toEqual([
+      'start:opt1',
+      'start:p1',
+      'end:p1',
+      'end:opt1',
+      'start:opt2',
+      'end:opt2',
+    ]);
+  });
+
+  it('sheds queued and arriving optional calls on 429 cooldown without stalling primary recovery', async () => {
+    const sent: string[] = [];
+    let primaryHits = 0;
+    installRoutes({
+      match: /^/,
+      respond: (request) => {
+        const code = projectCodeOf(request);
+        sent.push(code);
+        if (code === 'p1' && primaryHits === 0) {
+          primaryHits += 1;
+          return tooMany({ 'retry-after': '8' });
+        }
+        return onePage();
+      },
+    });
+    const client = createOpenAireClient({ auth: null });
+    const p1 = search(client, callScope(), 'p1');
+    const queuedOptError = failureOf(searchOptional(client, callScope(), 'opt-queued'));
+
+    // Queued optional fails fast as soon as p1 hits 429; never sent to OpenAIRE.
+    expect(await queuedOptError).toMatchObject(RATE_LIMITED);
+    // An optional arriving mid-cooldown also fails fast with zero HTTP requests.
+    expect(await failureOf(searchOptional(client, callScope(), 'opt-arriving'))).toMatchObject(
+      RATE_LIMITED,
+    );
+    // Primary still waits out the 8 s cooldown and succeeds.
+    expect((await settle(p1)).products).toHaveLength(1);
+    expect(sent).toEqual(['p1', 'p1']);
+  });
+
+  it('sheds queued and arriving optional calls when quota headers report exhaustion', async () => {
+    const sent: string[] = [];
+    installRoutes({
+      match: /^/,
+      respond: (request) => {
+        const code = projectCodeOf(request);
+        sent.push(code);
+        const answer = onePage();
+        answer.headers.set('x-ratelimit-limit', '60');
+        answer.headers.set('x-ratelimit-used', '60');
+        return answer;
+      },
+    });
+    const client = createOpenAireClient({ auth: null });
+    const p1 = search(client, callScope(), 'p1');
+    const queuedOptError = failureOf(searchOptional(client, callScope(), 'opt-queued'));
+
+    expect((await settle(p1)).products).toHaveLength(1);
+    expect(await queuedOptError).toMatchObject(RATE_LIMITED);
+    expect(await failureOf(searchOptional(client, callScope(), 'opt-arriving'))).toMatchObject(
+      RATE_LIMITED,
+    );
+    expect(sent).toEqual(['p1']);
+  });
+
+  it('removes an aborted optional call from the wait queue cleanly without stranding others', async () => {
+    const controller = new AbortController();
+    const reason = new Error('Caller left while optional was queued.');
+    const sent: string[] = [];
+    installRoutes({
+      match: /^/,
+      respond: async (request) => {
+        const code = projectCodeOf(request);
+        sent.push(code);
+        await new Promise((resolve) => setTimeout(resolve, 1000));
+        return onePage();
+      },
+    });
+    const client = createOpenAireClient({ auth: null });
+    const p1 = search(client, callScope(), 'p1');
+    const aborted = searchOptional(client, callScope({ signal: controller.signal }), 'opt-aborted');
+    const survivor = searchOptional(client, callScope(), 'opt-survivor');
+
+    controller.abort(reason);
+    expect(await failureOf(aborted)).toBe(reason);
+    await settle(Promise.all([p1, survivor]));
+    expect(sent).toEqual(['p1', 'opt-survivor']);
+  });
+
+  it('expires a queued optional call at its own deadline without stranding later optionals', async () => {
+    const sent: string[] = [];
+    installRoutes({
+      match: /^/,
+      respond: async (request) => {
+        const code = projectCodeOf(request);
+        sent.push(code);
+        await new Promise((resolve) => setTimeout(resolve, 3000));
+        return onePage();
+      },
+    });
+    const client = createOpenAireClient({ auth: null });
+    const p1 = search(client, callScope(), 'p1');
+    const shortOpt = searchOptional(client, callScope({ budgetMs: 500 }), 'opt-short');
+    const patientOpt = searchOptional(client, callScope({ budgetMs: 10_000 }), 'opt-patient');
+
+    expect(await failureOf(shortOpt)).toMatchObject(UNAVAILABLE);
+    await settle(Promise.all([p1, patientOpt]));
+    expect(sent).toEqual(['p1', 'opt-patient']);
+  });
+});

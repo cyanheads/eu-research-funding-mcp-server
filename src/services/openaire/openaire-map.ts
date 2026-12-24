@@ -49,6 +49,7 @@ const ProductSchema = z.object({
       accessRight: z.object({ label: Text }).nullish(),
       alternateIdentifiers: Pids,
       refereed: Text,
+      type: Text,
       urls: list(Line),
     }),
   ),
@@ -160,6 +161,7 @@ export function mapProduct(record: unknown): Product {
     ),
     // The year 9999 stands for no date.
     published: isCalendarDate(date) && !date.startsWith('9999') ? date : null,
+    resource_types: [...new Set(instances.flatMap(({ type }) => (type ? [type] : [])))],
     title: published(product.mainTitle) ?? product.otherTitles?.find(published) ?? NO_TITLE,
     type: product.type,
     url: urlOf(instances, access),

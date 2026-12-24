@@ -408,6 +408,25 @@ describe('a build that fails', () => {
     });
   });
 
+  it('gives back the disk space of a load that did not finish, while a reader is open', async () => {
+    await givenACopy('Plan A');
+    const reader = await openSqliteHandle(paths.cordis);
+    onTestFinished(() => reader.close());
+    // More than the page cache of 16 MB holds, so that rows are written before the last one fails.
+    const long = Array.from({ length: 20_000 }, (_, n) => ({
+      projectID: '101000001',
+      description: `Plan ${n} ${'for the invented field tests '.repeat(40)}`,
+    }));
+    const bundle = zipOf(deliverableBundle([...long, { projectID: '', description: 'Plan Z' }]));
+    answerRequests(wholeFile(bundle, TUESDAY));
+    expect(await build(DELIVERABLES)).toBe('failed');
+    expect(await stateOf(paths, DELIVERABLES)).toMatchObject({
+      failure: { code: 'unexpected_format' },
+    });
+    expect(statSync(`${paths.cordis}-wal`).size).toBe(0);
+    expect(reader.prepare('SELECT title FROM doc').all()).toEqual([{ title: 'Plan A' }]);
+  });
+
   it('resumes a cut transfer at the next attempt', async () => {
     await failureOf([cut]);
     const upstream = answerRequests((request) =>

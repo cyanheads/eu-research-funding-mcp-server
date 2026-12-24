@@ -8,7 +8,13 @@
  */
 
 import { z } from '@cyanheads/mcp-ts-core';
-import { cordisResultsUrl, DOCUMENT_PROGRAMMES, shareOf } from '@/services/mirror/programmes.js';
+import {
+  cordisArticleUrl,
+  cordisProjectUrl,
+  cordisResultsUrl,
+  DOCUMENT_PROGRAMMES,
+  shareOf,
+} from '@/services/mirror/programmes.js';
 import { PROGRAMME_CODES, type ProgrammeCode } from '@/services/mirror/types.js';
 import { isCalendarDate } from '@/services/text/dates.js';
 import { oneLineText, organizationKey, parseEuroCents } from '@/services/text/normalize.js';
@@ -30,7 +36,9 @@ import {
   type LiveProject,
   neverStarted,
   POLICY_PRIORITIES,
+  type ProjectArticle,
   type ProjectParticipant,
+  type ProjectReport,
 } from './types.js';
 
 const Text = z.string().nullish();
@@ -47,7 +55,7 @@ const RegionSchema = z.object({
   nutsCode: Text,
 });
 
-/** An organization, programme part, topic, call, or result, told apart by `contenttype`. */
+/** An organization, programme part, topic, call, result, or article, told apart by `contenttype`. */
 const AssociationSchema = z.object({
   address: z.object({ city: Text, country: Text, url: Text }).nullish(),
   attributes: z
@@ -64,6 +72,7 @@ const AssociationSchema = z.object({
     .nullish(),
   code: Text,
   contenttype: Text,
+  contentUpdateDate: Text,
   description: Text,
   frameworkProgramme: Text,
   id: Text,
@@ -78,6 +87,8 @@ const AssociationSchema = z.object({
     })
     .nullish(),
   shortName: Text,
+  sourceUpdateDate: Text,
+  teaser: Text,
   title: Text,
   /** Read only to leave out a short name that repeats it. */
   vatNumber: Text,
@@ -101,6 +112,18 @@ const RecordSchema = z.object({
   terminationDate: Text,
   title: z.string().min(1),
   totalCost: Text,
+});
+
+const ReportSchema = z.object({
+  finalResults: Text,
+  periodFrom: Text,
+  periodTo: Text,
+  summary: Text,
+  title: z
+    .string()
+    .transform((text) => oneLineText(unquoted(text)))
+    .pipe(z.string().min(1)),
+  workPerformed: Text,
 });
 
 type Association = z.infer<typeof AssociationSchema>;
@@ -241,6 +264,73 @@ function deliverablesOf(results: Association[], projectId: string): Deliverable[
 }
 
 /**
+ * The latest published report summary ID among a project's `pubsum` results, or null when none
+ * carries an ID. Ordered by update timestamp descending, then numeric RCN descending.
+ */
+function reportIdOf(pubsums: Association[]): string | null {
+  const candidates = pubsums.flatMap((entry) => {
+    const id = published(entry.id);
+    if (!id) return [];
+    const updated = published(entry.contentUpdateDate) ?? published(entry.sourceUpdateDate) ?? '';
+    const rcnText = published(entry.rcn);
+    const parsedRcn = rcnText !== null ? Number(rcnText) : Number.NaN;
+    const rcn = Number.isFinite(parsedRcn) ? parsedRcn : -1;
+    return [{ id, updated, rcn }];
+  });
+  candidates.sort((a, b) => {
+    if (a.updated !== b.updated) return b.updated < a.updated ? -1 : 1;
+    return b.rcn - a.rcn;
+  });
+  return candidates[0]?.id ?? null;
+}
+
+/**
+ * Editorial articles listed directly on the project record, in CORDIS order and deduplicated by
+ * `id ?? rcn`. Nested article associations inside a `resultsPack` or `brief` are never followed.
+ */
+function articlesOf(associations: Association[]): ProjectArticle[] {
+  const seen = new Set<string>();
+  const items: ProjectArticle[] = [];
+  for (const entry of associations) {
+    const title = published(entry.title);
+    if (!title) continue;
+    const slug = published(entry.id) ?? published(entry.rcn);
+    if (slug !== null) {
+      if (seen.has(slug)) continue;
+      seen.add(slug);
+    }
+    const kind = published(categoriesOf(entry.relations?.categories, 'collection')[0]?.code);
+    const url = kind === 'projectDescription' || slug === null ? null : cordisArticleUrl(slug);
+    items.push({
+      title,
+      teaser: published(entry.teaser),
+      url,
+      kind,
+    });
+  }
+  return items;
+}
+
+/**
+ * Maps a project's live report JSON (`/result/id/<id>?format=json`) to a {@link ProjectReport}.
+ *
+ * Throws a `ZodError` when the payload is not an object, lacks a non-empty title, or has a field
+ * of an unexpected type.
+ */
+export function mapCordisReport(json: unknown, projectId: string): ProjectReport {
+  const report = ReportSchema.parse(json);
+  return {
+    title: report.title,
+    period_from: day(report.periodFrom),
+    period_to: day(report.periodTo),
+    summary: publishedProse(unquoted(report.summary)),
+    work_performed: publishedProse(unquoted(report.workPerformed)),
+    final_results: publishedProse(unquoted(report.finalResults)),
+    url: `${cordisProjectUrl(projectId)}/reporting`,
+  };
+}
+
+/**
  * Maps a project's live record. Null for a project of no framework programme, which nothing in this
  * server covers.
  *
@@ -276,16 +366,24 @@ export function mapCordisRecord(json: unknown): LiveProject | null {
   const startDate = day(record.startDate);
   const terminationDate = day(record.terminationDate);
   const publishesDeliverables = DOCUMENT_PROGRAMMES.deliverable.some((code) => code === programme);
+  const publishesReports = DOCUMENT_PROGRAMMES.report.some((code) => code === programme);
   const results = linked('result');
   const deliverables = publishesDeliverables ? deliverablesOf(results, record.id) : [];
+  const pubsums = publishesReports
+    ? results.filter((result) => isInCollection(result, 'pubsum'))
+    : [];
+  const reportId = reportIdOf(pubsums);
+  const articles = articlesOf(linked('article'));
 
   return {
+    articles,
     deliverables,
+    reportId,
     project: {
       acronym: published(record.acronym),
       available: {
         deliverables: deliverables.length > 0,
-        report: results.some((result) => isInCollection(result, 'pubsum')),
+        report: pubsums.length > 0,
       },
       call: published(call?.identifier),
       coordinator: coordinatorOf(participants, programme, grantCents),

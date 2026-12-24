@@ -209,7 +209,7 @@ export interface Dataset {
   url: string | null;
 }
 
-/** The largest bundle has 182 MB. */
+/** About three times the largest bundle. */
 const MAX_BUNDLE_BYTES = 600_000_000;
 
 const LATEST_FIRST = PROGRAMME_CODES.toReversed();
@@ -227,7 +227,7 @@ export const DATASETS: readonly Dataset[] = [
     kind: 'calls',
     file: 'calls',
     programme: null,
-    // The list has 132 MB.
+    // About twice the size of the list.
     maxBytes: 300_000_000,
     url: `${PORTAL_DATA}/referenceData/grantsTenders.json`,
   },
@@ -321,6 +321,16 @@ export function cordisProjectUrl(id: string): string {
 /** CORDIS page of a project's results, the link of a deliverable published without one. */
 export function cordisResultsUrl(id: string): string {
   return `${cordisProjectUrl(id)}/results`;
+}
+
+/** CORDIS page of a result, such as a report summary. Add `?format=json` for its live record. */
+export function cordisResultUrl(id: string): string {
+  return `${CORDIS}/result/id/${encodeURIComponent(id)}`;
+}
+
+/** CORDIS page of an editorial article about a project. */
+export function cordisArticleUrl(id: string): string {
+  return `${CORDIS}/article/id/${encodeURIComponent(id)}`;
 }
 
 // --- What each programme publishes ---

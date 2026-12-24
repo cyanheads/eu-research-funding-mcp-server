@@ -8,11 +8,13 @@ import { JsonRpcErrorCode } from '@cyanheads/mcp-ts-core/errors';
 import { describe, expect, it } from 'vitest';
 import { getProjects } from '@/mcp-server/tools/definitions/get-projects.tool.js';
 import {
+  article,
   category,
   PRIVATE,
   participant,
   programmePart,
   projectRecord,
+  reportRecord,
   result,
   topic,
 } from '../../../fixtures/cordis.js';
@@ -25,7 +27,7 @@ import { stateOf } from '../../../helpers/mirror.js';
 import { shownText } from '../../../helpers/shown-text.js';
 import { type Answer, everyDatasetBut, useToolServers } from '../../../helpers/tool-server.js';
 import { unsaid } from '../../../helpers/unsaid.js';
-import { noAnswer } from '../../../helpers/upstream.js';
+import { htmlPage, noAnswer } from '../../../helpers/upstream.js';
 
 const servers = useToolServers();
 
@@ -35,6 +37,8 @@ type Found = Extract<Result, { outcome: 'found' }>;
 
 const ALL_PARTS = ['deliverables', 'report', 'outputs', 'links'] as const;
 const CORDIS = 'https://cordis.europa.eu/project/id';
+const CORDIS_RESULT = 'https://cordis.europa.eu/result/id';
+const CORDIS_ARTICLE = 'https://cordis.europa.eu/article/id';
 const CALL_PAGES =
   'https://ec.europa.eu/info/funding-tenders/opportunities/portal/screen/opportunities/topic-details';
 const NET_AND_GROSS =
@@ -47,6 +51,7 @@ const notInCopy = (id: string) =>
 /** The file of every deliverable that `result()` makes. */
 const FILE = 'https://ec.europa.eu/research/participants/documents/downloadPublic?documentIds=1';
 const liveRequest = (id: string) => `GET ${CORDIS}/${id}?format=json`;
+const liveReportRequest = (id: string) => `GET ${CORDIS_RESULT}/${id}?format=json`;
 
 /** The one project of an answer, which has to be found. */
 function only({ results }: Data): Found {
@@ -376,6 +381,8 @@ describe('projects from the local copy and read live in one call', () => {
 –: not published.
 
 ${NET_AND_GROSS}
+
+An associatedPartner takes part without EU money of its own, so an amount of 0 there is not a missing one.
 
 > ${notInCopy(NEW_PROJECT)}
 
@@ -941,6 +948,7 @@ describe('the parts that include adds', () => {
       status: 'ok',
       total: 7,
       counts_by_type: { publication: 7, dataset: 0, software: 0, other: 0 },
+      project_deliverables: 0,
       total_citations: 7,
     });
     // By the counts that are shown, whatever order OpenAIRE has them in.
@@ -984,9 +992,9 @@ describe('the parts that include adds', () => {
 
 ### Outputs in OpenAIRE (7), status ok
 
-7 publications, 0 datasets, 0 software, 0 other. OpenAIRE counts 7 citations of all of them, which can differ from the sum of citation_count. Most cited:
+7 publications, 0 datasets, 0 software, 0 other. 0 project deliverables included in publications. OpenAIRE counts 7 citations of all of them, which can differ from the sum of citation_count. Most cited:
 
-- [Output 1](<https://doi.org/10.5555/invented.1>): publication, 2024-01-02, venue Journal of Invented Results, citations 900, DOI 10.5555/output.1
+- [Output 1](<https://doi.org/10.5555/invented.1>): publication (Article), 2024-01-02, venue Journal of Invented Results, citations 900, DOI 10.5555/output.1
 `);
     expect(section(text, '### Links')).toBe(`\
 - [CORDIS](<${CORDIS}/800001>)
@@ -1015,7 +1023,13 @@ describe('the parts that include adds', () => {
         available: { deliverables: false, report: false },
         deliverables: { status: 'not_covered', items: [] },
         report: { status: 'not_covered', content: null },
-        outputs: { status: 'not_covered', total: null, counts_by_type: null, most_cited: [] },
+        outputs: {
+          status: 'not_covered',
+          total: null,
+          counts_by_type: null,
+          project_deliverables: null,
+          most_cited: [],
+        },
         links: { grant_doi_url: null, call_url: null },
       },
     ],
@@ -1046,7 +1060,7 @@ describe('the parts that include adds', () => {
         available: { deliverables: false, report: false },
         deliverables: { status: 'not_covered', items: [] },
         report: { status: 'none_published', content: null },
-        outputs: { status: 'none_published', total: 0, most_cited: [] },
+        outputs: { status: 'none_published', total: 0, project_deliverables: 0, most_cited: [] },
         links: { call_url: null },
       },
     ],
@@ -1110,6 +1124,16 @@ describe('the parts that include adds', () => {
     expect(server.requests()).toHaveLength(2);
   });
 
+  it('makes one OpenAIRE request per unique covered project when all outputs fit on the primary page', async () => {
+    const server = await servers.start({ openaire: searchOver(cited) });
+    const { data } = await server.answer(getProjects, {
+      projects: ['800001', '800001', '6001'],
+      include: ['outputs'],
+    });
+    expect(data.results).toHaveLength(2);
+    expect(server.requests()).toHaveLength(1);
+  });
+
   it('count outputs that cannot be listed, rather than say that there are none', async () => {
     const server = await servers.start({
       openaire: () =>
@@ -1124,11 +1148,17 @@ describe('the parts that include adds', () => {
       include: ['outputs'],
     });
     expect(only(data)).toMatchObject({
-      outputs: { status: 'ok', total: 1, total_citations: 3, most_cited: [] },
+      outputs: {
+        status: 'ok',
+        total: 1,
+        project_deliverables: 0,
+        total_citations: 3,
+        most_cited: [],
+      },
     });
     expect(text).toContain('### Outputs in OpenAIRE (1), status ok');
     expect(text).toContain(
-      '0 publications, 0 datasets, 0 software, 1 other. OpenAIRE counts 3 citations of all of them, which can differ from the sum of citation_count. None of the most cited has a record that can be shown.',
+      '0 publications, 0 datasets, 0 software, 1 other. 0 project deliverables included in publications. OpenAIRE counts 3 citations of all of them, which can differ from the sum of citation_count. None of the most cited has a record that can be shown.',
     );
   });
 
@@ -1176,13 +1206,46 @@ describe('the parts that include adds', () => {
     expect(server.requests()).toEqual([]);
   });
 
-  it('of a project that is read live come from its record, but for the report', async () => {
-    const server = await servers.start({ cordis: { [NEW_PROJECT]: newRecord() } });
+  it('read a loaded report or links without any live CORDIS request', async () => {
+    const server = await servers.start({ cordis: 'down' });
+    const { data } = await server.answer(getProjects, {
+      projects: ['800001'],
+      include: ['report', 'report', 'links'],
+    });
+    expect(only(data)).toMatchObject({
+      source: 'cordis_mirror',
+      report: {
+        status: 'ok',
+        content: {
+          title: 'Periodic Reporting for period 2 - RECELL (Battery recycling)',
+          url: `${CORDIS}/800001/reporting`,
+        },
+      },
+      links: {
+        cordis_url: `${CORDIS}/800001`,
+        grant_doi_url: 'https://doi.org/10.3030/800001',
+        call_url: `${CALL_PAGES}/H2020-INV-2019-1`,
+      },
+    });
+    expect(data.source).toEqual(['cordis_mirror']);
+    expect(data.mirror_as_of).toEqual({
+      'projects:H2020': '2026-06-04',
+      'reports:H2020': '2026-06-04',
+    });
+    expect(server.requests()).toEqual([]);
+  });
+
+  it('of a project that is read live come from CORDIS, report included', async () => {
+    const server = await servers.start({
+      cordis: { [NEW_PROJECT]: newRecord() },
+      cordisReports: { '101000001_1_pubsum': reportRecord() },
+    });
     const { data, text } = await server.answer(getProjects, {
       projects: [NEW_PROJECT],
       include: ['deliverables', 'report', 'links'],
     });
     expect(only(data)).toMatchObject({
+      source: 'cordis_live',
       available: { deliverables: true, report: true },
       deliverables: {
         status: 'ok',
@@ -1195,6 +1258,41 @@ describe('the parts that include adds', () => {
           },
         ],
       },
+      report: {
+        status: 'ok',
+        content: {
+          title: 'Periodic Reporting for period 1 - INVENT1 (Invented cells in the field)',
+          period_from: '2022-09-01',
+          period_to: '2024-08-31',
+          summary: 'Invented cells were tested across two pilot sites.',
+          work_performed: 'We built and ran two field test rigs.',
+          final_results: 'The invented cells reached 95% efficiency.',
+          url: `${CORDIS}/${NEW_PROJECT}/reporting`,
+        },
+      },
+      links: { call_url: `${CALL_PAGES}/HORIZON-INV-2025-02-07` },
+    });
+    expect([data.source, data.mirror_as_of]).toEqual([['cordis_live'], {}]);
+    expect(data.notice).toBe(`${notInCopy(NEW_PROJECT)} ${WRITTEN_BY_PROJECTS}`);
+    expect(notInText(data, text)).toEqual([]);
+    expect(server.requests()).toEqual([
+      liveRequest(NEW_PROJECT),
+      liveReportRequest('101000001_1_pubsum'),
+    ]);
+  });
+
+  it('fall back to unavailable when a stale copy lacks the live report and CORDIS cannot serve it', async () => {
+    const server = await servers.start({
+      cordis: { [NEW_PROJECT]: newRecord() },
+      cordisReports: { '101000001_1_pubsum': null },
+    });
+    const { data, text } = await server.answer(getProjects, {
+      projects: [NEW_PROJECT],
+      include: ['deliverables', 'report', 'links'],
+    });
+    expect(only(data)).toMatchObject({
+      available: { deliverables: true, report: true },
+      deliverables: { status: 'ok' },
       report: { status: 'unavailable', content: null },
       links: { call_url: `${CALL_PAGES}/HORIZON-INV-2025-02-07` },
     });
@@ -1205,15 +1303,20 @@ describe('the parts that include adds', () => {
     );
     expect(section(text, '### Report')).toBe('unavailable: it could not be read.');
     expect(notInText(data, text)).toEqual([]);
-    expect(server.requests()).toEqual([liveRequest(NEW_PROJECT)]);
+    expect(server.requests()).toEqual([
+      liveRequest(NEW_PROJECT),
+      liveReportRequest('101000001_1_pubsum'),
+    ]);
   });
 
   describe('while the documents are not loaded', () => {
     const loaded = everyDatasetBut('deliverables:H2020', 'reports:H2020');
-    it('take the deliverables from CORDIS, and say where to find the report', async () => {
+
+    it('read both deliverables and the single report live without queueing bulk downloads', async () => {
       const server = await servers.start({
         loaded,
         cordis: { '800001': recorded, '101000001': projectRecord() },
+        cordisReports: { '101000001_1_pubsum': reportRecord() },
       });
       const { data, text } = await server.answer(getProjects, {
         projects: ['800001', '101000002'],
@@ -1222,12 +1325,18 @@ describe('the parts that include adds', () => {
       expect(data.results).toMatchObject([
         {
           source: 'cordis_mirror',
-          available: { deliverables: true, report: null },
+          available: { deliverables: true, report: true },
           deliverables: {
             status: 'ok',
             items: [{ title: 'D1.1 Plan', description: 'Read from the live record.' }, {}],
           },
-          report: { status: 'loading', content: null },
+          report: {
+            status: 'ok',
+            content: {
+              title: 'Periodic Reporting for period 1 - INVENT1 (Invented cells in the field)',
+              url: `${CORDIS}/800001/reporting`,
+            },
+          },
         },
         {
           available: { deliverables: false, report: false },
@@ -1235,13 +1344,8 @@ describe('the parts that include adds', () => {
           report: { status: 'none_published', content: null },
         },
       ]);
-      const notice = `Not loaded yet: report of 800001. Repeat this call in 30 seconds, or look on CORDIS: ${CORDIS}/800001/reporting`;
-      expect(data.notice).toBe(notice);
-      expect(text).toContain(notice);
-      expect(text).toContain('- Deliverables: published; report: not loaded yet, so unknown\n');
-      expect(section(text, '### Report')).toBe(
-        'loading: the local copy of it is still being built.',
-      );
+      expect(data.notice).toBe(WRITTEN_BY_PROJECTS);
+      expect(text).toContain('- Deliverables: published; report: published\n');
       expect(data.source).toEqual(['cordis_mirror', 'cordis_live']);
       expect(Object.keys(data.mirror_as_of).toSorted()).toEqual([
         'deliverables:HORIZON',
@@ -1249,9 +1353,184 @@ describe('the parts that include adds', () => {
         'projects:HORIZON',
         'reports:HORIZON',
       ]);
-      for (const dataset of ['deliverables:H2020', 'reports:H2020'] as const) {
-        await until(async () => (await stateOf(server.paths, dataset))?.state === 'queued');
+      expect(notInText(data, text)).toEqual([]);
+      expect(server.requests()).toEqual([
+        liveRequest('800001'),
+        liveReportRequest('101000001_1_pubsum'),
+      ]);
+      // Neither bulk dataset is queued because both were answered live.
+      expect(await stateOf(server.paths, 'deliverables:H2020')).toBeUndefined();
+      expect(await stateOf(server.paths, 'reports:H2020')).toBeUndefined();
+    });
+
+    it.each<[string, 'down' | null | ((req: Request) => Promise<Response> | Response)]>([
+      ['returns 404', null],
+      ['is down (503)', 'down'],
+      ['times out', noAnswer],
+      ['returns malformed JSON', () => Response.json({ title: '' })],
+      ['returns HTML 200', () => htmlPage()],
+    ])(
+      'fall back to loading and queue reports:H2020 when the live report %s',
+      async (_, answer) => {
+        const server = await servers.start({
+          loaded,
+          cordis: { '800001': recorded },
+          cordisReports: { '101000001_1_pubsum': answer },
+        });
+        const { data, text } = await server.answer(getProjects, {
+          projects: ['800001'],
+          include: ['deliverables', 'report'],
+        });
+        expect(only(data)).toMatchObject({
+          source: 'cordis_mirror',
+          available: { deliverables: true, report: true },
+          deliverables: { status: 'ok' },
+          report: { status: 'loading', content: null },
+        });
+        expect(data.source).toEqual(['cordis_mirror', 'cordis_live']);
+        const notice = `Not loaded yet: report of 800001. Repeat this call in 30 seconds, or look on CORDIS: ${CORDIS}/800001/reporting`;
+        expect(data.notice).toBe(notice);
+        expect(text).toContain(notice);
+        expect(section(text, '### Report')).toBe(
+          'loading: the local copy of it is still being built.',
+        );
+        await until(async () => (await stateOf(server.paths, 'reports:H2020'))?.state === 'queued');
+        expect(await stateOf(server.paths, 'deliverables:H2020')).toBeUndefined();
+      },
+    );
+
+    it('read a single report live across FP6, FP7, H2020, and HORIZON with include: ["report"] alone', async () => {
+      const sparseReport = (title: string, summary: string) => ({ title, summary });
+      const server = await servers.start({
+        loaded: everyDatasetBut('reports:FP6', 'reports:FP7', 'reports:H2020', 'reports:HORIZON'),
+        cordis: {
+          '6001': projectRecord({
+            id: '6001',
+            relations: {
+              associations: [
+                programmePart('FP6', 'FP6-PART', null, true),
+                result('pubsum', { id: '6001_PS' }),
+              ],
+            },
+          }),
+          '700001': projectRecord({
+            id: '700001',
+            relations: {
+              associations: [
+                programmePart('FP7', 'FP7-ENERGY', 'Energy', true),
+                result('pubsum', { id: '700001_PS' }),
+              ],
+            },
+          }),
+          '800001': projectRecord({
+            id: '800001',
+            relations: {
+              associations: [
+                programmePart('H2020', 'H2020-EU.3.3.', 'Energy', true),
+                result('pubsum', { id: '800001_PS' }),
+              ],
+            },
+          }),
+          '101000001': projectRecord({
+            id: '101000001',
+            relations: {
+              associations: [
+                programmePart('HORIZON', 'HORIZON.2.5', 'Climate', true),
+                result('pubsum', { id: '101000001_PSHORIZON' }),
+              ],
+            },
+          }),
+        },
+        cordisReports: {
+          '6001_PS': sparseReport('Final Report Summary - FP6', 'FP6 live summary.'),
+          '700001_PS': sparseReport('Final Report Summary - FP7', 'FP7 live summary.'),
+          '800001_PS': reportRecord({ id: '800001_PS', summary: 'H2020 live summary.' }),
+          '101000001_PSHORIZON': reportRecord({
+            id: '101000001_PSHORIZON',
+            summary: 'HORIZON live summary.',
+          }),
+        },
+      });
+      const { data, text } = await server.answer(getProjects, {
+        projects: ['6001', '700001', '800001', '101000001'],
+        include: ['report'],
+      });
+      expect(data.results).toMatchObject([
+        {
+          id: '6001',
+          source: 'cordis_mirror',
+          available: { report: true },
+          report: {
+            status: 'ok',
+            content: {
+              summary: 'FP6 live summary.',
+              work_performed: null,
+              final_results: null,
+              url: `${CORDIS}/6001/reporting`,
+            },
+          },
+        },
+        {
+          id: '700001',
+          source: 'cordis_mirror',
+          available: { report: true },
+          report: {
+            status: 'ok',
+            content: { summary: 'FP7 live summary.', url: `${CORDIS}/700001/reporting` },
+          },
+        },
+        {
+          id: '800001',
+          source: 'cordis_mirror',
+          available: { report: true },
+          report: {
+            status: 'ok',
+            content: { summary: 'H2020 live summary.', url: `${CORDIS}/800001/reporting` },
+          },
+        },
+        {
+          id: '101000001',
+          source: 'cordis_mirror',
+          available: { report: true },
+          report: {
+            status: 'ok',
+            content: { summary: 'HORIZON live summary.', url: `${CORDIS}/101000001/reporting` },
+          },
+        },
+      ]);
+      expect(data.source).toEqual(['cordis_mirror', 'cordis_live']);
+      expect(Object.keys(data.mirror_as_of).toSorted()).toEqual([
+        'projects:FP6',
+        'projects:FP7',
+        'projects:H2020',
+        'projects:HORIZON',
+      ]);
+      expect(notInText(data, text)).toEqual([]);
+      for (const dataset of [
+        'reports:FP6',
+        'reports:FP7',
+        'reports:H2020',
+        'reports:HORIZON',
+      ] as const) {
+        expect(await stateOf(server.paths, dataset)).toBeUndefined();
       }
+    });
+
+    it('keep FP1 to FP5 reports not_covered with zero live requests', async () => {
+      const server = await servers.start({
+        loaded: everyDatasetBut('reports:FP6', 'reports:FP7', 'reports:H2020', 'reports:HORIZON'),
+        cordis: 'down',
+      });
+      const { data } = await server.answer(getProjects, {
+        projects: ['1001', '2001'],
+        include: ['report'],
+      });
+      expect(data.results).toMatchObject([
+        { id: '1001', report: { status: 'not_covered', content: null } },
+        { id: '2001', report: { status: 'not_covered', content: null } },
+      ]);
+      expect(server.requests()).toEqual([]);
+      expect(data.source).toEqual(['cordis_mirror']);
     });
 
     it('are still loading when CORDIS cannot be read either', async () => {
@@ -1272,6 +1551,9 @@ describe('the parts that include adds', () => {
         '- Deliverables: not loaded yet, so unknown; report: not loaded yet, so unknown\n',
       );
       expect(data.source).toEqual(['cordis_mirror']);
+      for (const dataset of ['deliverables:H2020', 'reports:H2020'] as const) {
+        await until(async () => (await stateOf(server.paths, dataset))?.state === 'queued');
+      }
     });
 
     it('could not be read when their build failed', async () => {
@@ -1293,7 +1575,7 @@ describe('the parts that include adds', () => {
       expect(text).toContain(notice);
     });
 
-    it('have no report when the live record lists none', async () => {
+    it('have no report when the live record lists none, without queueing a download', async () => {
       const without = projectRecord({
         id: '800001',
         relations: { associations: [programmePart('H2020', 'H2020-EU.3.3.', 'Energy', true)] },
@@ -1301,13 +1583,257 @@ describe('the parts that include adds', () => {
       const server = await servers.start({ loaded, cordis: { '800001': without } });
       const { data } = await server.answer(getProjects, {
         projects: ['800001'],
-        include: ['deliverables', 'report'],
+        include: ['report'],
       });
       expect(only(data)).toMatchObject({
-        available: { deliverables: false, report: false },
-        deliverables: { status: 'none_published' },
-        report: { status: 'none_published' },
+        available: { report: false },
+        report: { status: 'none_published', content: null },
       });
+      expect(data.source).toEqual(['cordis_mirror', 'cordis_live']);
+      expect(server.requests()).toEqual([liveRequest('800001')]);
+      expect(await stateOf(server.paths, 'reports:H2020')).toBeUndefined();
+    });
+  });
+
+  it('override a stale loaded report copy when a live record in hand names a report, omitting reports:<prog> from mirror_as_of', async () => {
+    const staleRecord = projectRecord({
+      id: '101000002',
+      relations: {
+        associations: [
+          programmePart('HORIZON', 'HORIZON.2.5', 'Climate', true),
+          result('pubsum', { id: '101000002_PSHORIZON' }),
+          article('brief'),
+        ],
+      },
+    });
+    const server = await servers.start({
+      cordis: { '101000002': staleRecord },
+      cordisReports: { '101000002_PSHORIZON': reportRecord({ id: '101000002_PSHORIZON' }) },
+    });
+    const { data, text } = await server.answer(getProjects, {
+      projects: ['101000002'],
+      include: ['report', 'articles'],
+    });
+    expect(only(data)).toMatchObject({
+      source: 'cordis_mirror',
+      available: { report: true },
+      report: {
+        status: 'ok',
+        content: {
+          title: 'Periodic Reporting for period 1 - INVENT1 (Invented cells in the field)',
+          url: `${CORDIS}/101000002/reporting`,
+        },
+      },
+      articles: { status: 'ok', items: [{ kind: 'brief' }] },
+    });
+    expect(data.source).toEqual(['cordis_mirror', 'cordis_live']);
+    expect(data.mirror_as_of).toEqual({ 'projects:HORIZON': '2026-06-04' });
+    expect(notInText(data, text)).toEqual([]);
+    expect(server.requests()).toEqual([
+      liveRequest('101000002'),
+      liveReportRequest('101000002_PSHORIZON'),
+    ]);
+  });
+
+  it('keeps available.report true when a live record shows a newer report whose live read fails', async () => {
+    const newerRecord = projectRecord({
+      id: '101000002',
+      relations: {
+        associations: [
+          programmePart('HORIZON', 'HORIZON.2.5', null, true),
+          result('pubsum', { id: '101000002_PSHORIZON' }),
+          article('brief', { id: '450496-brief', title: 'Summary brief' }),
+        ],
+      },
+    });
+    const server = await servers.start({
+      cordis: { '101000002': newerRecord },
+      cordisReports: { '101000002_PSHORIZON': 'down' },
+    });
+    const { data, text } = await server.answer(getProjects, {
+      projects: ['101000002'],
+      include: ['report', 'articles'],
+    });
+    expect(only(data)).toMatchObject({
+      available: { report: true },
+      report: { status: 'unavailable', content: null },
+      articles: { status: 'ok', items: [{ kind: 'brief' }] },
+    });
+    expect(notInText(data, text)).toEqual([]);
+  });
+
+  describe('articles', () => {
+    const withAllArticleKinds = projectRecord({
+      id: '800001',
+      relations: {
+        associations: [
+          programmePart('H2020', 'H2020-EU.3.3.', 'Energy', true),
+          result('deliverable', { title: 'D1.1 Plan', description: 'Live deliverable.' }),
+          result('pubsum', { id: '800001_PS' }),
+          article('projectDescription', {
+            id: '423549-launching-next-gen',
+            rcn: '423549',
+            title: 'Launching next-gen ships',
+          }),
+          article('brief', {
+            id: '450496-establishing-leadership',
+            rcn: '450496',
+            title: 'Establishing leadership',
+            teaser: 'Autonomous shipping advances.',
+          }),
+          article('resultsPack', {
+            id: '422014-ocean-energy',
+            rcn: '422014',
+            title: 'Ocean Energy Pack',
+            teaser: 'Ten EU-funded projects.',
+            relations: {
+              associations: [
+                article('brief', { id: undefined, rcn: '421947', title: 'Other project brief' }),
+              ],
+              categories: [category('collection', 'resultsPack', 'Results Pack')],
+            },
+          }),
+          article('news', {
+            id: '463143-demonstrating-clean-energy',
+            rcn: '463143',
+            title: 'Demonstrating clean energy',
+            teaser: 'First demonstration complete.',
+          }),
+        ],
+      },
+    });
+
+    it('list top-level editorial articles in both surfaces without nested pack items', async () => {
+      const server = await servers.start({ cordis: { '800001': withAllArticleKinds } });
+      const { data, text } = await server.answer(getProjects, {
+        projects: ['800001'],
+        include: ['articles'],
+      });
+      const project = only(data);
+      expect(project.source).toBe('cordis_mirror');
+      expect(project.available).toEqual({ deliverables: true, report: true });
+      expect(project.articles).toEqual({
+        status: 'ok',
+        items: [
+          {
+            title: 'Launching next-gen ships',
+            teaser: null,
+            url: null,
+            kind: 'projectDescription',
+          },
+          {
+            title: 'Establishing leadership',
+            teaser: 'Autonomous shipping advances.',
+            url: `${CORDIS_ARTICLE}/450496-establishing-leadership`,
+            kind: 'brief',
+          },
+          {
+            title: 'Ocean Energy Pack',
+            teaser: 'Ten EU-funded projects.',
+            url: `${CORDIS_ARTICLE}/422014-ocean-energy`,
+            kind: 'resultsPack',
+          },
+          {
+            title: 'Demonstrating clean energy',
+            teaser: 'First demonstration complete.',
+            url: `${CORDIS_ARTICLE}/463143-demonstrating-clean-energy`,
+            kind: 'news',
+          },
+        ],
+      });
+      expect(data.source).toEqual(['cordis_mirror', 'cordis_live']);
+      expect(data.mirror_as_of).toEqual({ 'projects:H2020': '2026-06-04' });
+      expect(data).not.toHaveProperty('notice');
+      expect(section(text, '### Articles (4), status ok')).toBe(`\
+- Launching next-gen ships (projectDescription)
+- [Establishing leadership](<${CORDIS_ARTICLE}/450496-establishing-leadership>) (brief): Autonomous shipping advances.
+- [Ocean Energy Pack](<${CORDIS_ARTICLE}/422014-ocean-energy>) (resultsPack): Ten EU-funded projects.
+- [Demonstrating clean energy](<${CORDIS_ARTICLE}/463143-demonstrating-clean-energy>) (news): First demonstration complete.`);
+      expect(text).not.toContain('Other project brief');
+      expect(notInText(data, text)).toEqual([]);
+      expect(server.requests()).toEqual([liveRequest('800001')]);
+    });
+
+    it('share one getProject fetch across deliverables, report, articles, and links', async () => {
+      // Unloaded local documents: 1 getProject + 1 getReport total, zero downloads queued.
+      const unloaded = await servers.start({
+        loaded: everyDatasetBut('deliverables:H2020', 'reports:H2020'),
+        cordis: { '800001': withAllArticleKinds },
+        cordisReports: { '800001_PS': reportRecord({ id: '800001_PS' }) },
+      });
+      const liveRes = await unloaded.answer(getProjects, {
+        projects: ['800001'],
+        include: ['deliverables', 'report', 'articles', 'links'],
+      });
+      expect(only(liveRes.data)).toMatchObject({
+        deliverables: { status: 'ok', items: [{ title: 'D1.1 Plan' }] },
+        report: { status: 'ok', content: { url: `${CORDIS}/800001/reporting` } },
+        articles: { status: 'ok', items: [{}, {}, {}, {}] },
+        links: { cordis_url: `${CORDIS}/800001` },
+      });
+      expect(unloaded.requests()).toEqual([liveRequest('800001'), liveReportRequest('800001_PS')]);
+      expect(notInText(liveRes.data, liveRes.text)).toEqual([]);
+      expect(await stateOf(unloaded.paths, 'deliverables:H2020')).toBeUndefined();
+      expect(await stateOf(unloaded.paths, 'reports:H2020')).toBeUndefined();
+
+      // Loaded local report: 1 getProject + 0 getReport total; reports:H2020 stays in mirror_as_of.
+      const loaded = await servers.start({ cordis: { '800001': withAllArticleKinds } });
+      const copyRes = await loaded.answer(getProjects, {
+        projects: ['800001'],
+        include: ['deliverables', 'report', 'articles', 'links'],
+      });
+      expect(only(copyRes.data)).toMatchObject({
+        deliverables: { status: 'ok' },
+        report: {
+          status: 'ok',
+          content: { title: 'Periodic Reporting for period 2 - RECELL (Battery recycling)' },
+        },
+        articles: { status: 'ok', items: [{}, {}, {}, {}] },
+      });
+      expect(loaded.requests()).toEqual([liveRequest('800001')]);
+      expect(copyRes.data.mirror_as_of).toEqual({
+        'projects:H2020': '2026-06-04',
+        'reports:H2020': '2026-06-04',
+      });
+      expect(notInText(copyRes.data, copyRes.text)).toEqual([]);
+    });
+
+    it('return none_published (not not_covered) when a live record across FP1–HORIZON has zero articles', async () => {
+      const fp1Record = projectRecord({
+        id: '1001',
+        relations: { associations: [programmePart('FP1', 'FP1-PART', null, true)] },
+      });
+      const server = await servers.start({ cordis: { '1001': fp1Record } });
+      const { data, text } = await server.answer(getProjects, {
+        projects: ['1001'],
+        include: ['articles'],
+      });
+      expect(only(data).articles).toEqual({ status: 'none_published', items: [] });
+      expect(section(text, '### Articles')).toBe(
+        'none_published: the source has none for this project.',
+      );
+      expect(data.source).toEqual(['cordis_mirror', 'cordis_live']);
+      expect(data).not.toHaveProperty('notice');
+      expect(notInText(data, text)).toEqual([]);
+    });
+
+    it('return unavailable with a notice naming the project when CORDIS cannot be read', async () => {
+      const server = await servers.start({ cordis: 'down' });
+      const { data, text } = await server.answer(getProjects, {
+        projects: ['800001', '700001'],
+        include: ['articles'],
+      });
+      expect(data.results).toMatchObject([
+        { id: '800001', articles: { status: 'unavailable', items: [] } },
+        { id: '700001', articles: { status: 'unavailable', items: [] } },
+      ]);
+      const notice =
+        'CORDIS could not be read, so the articles of 800001 and 700001 are missing. Repeat this call in a minute.';
+      expect(data.notice).toBe(notice);
+      expect(text).toContain(notice);
+      expect(section(text, '### Articles')).toBe('unavailable: it could not be read.');
+      expect(data.source).toEqual(['cordis_mirror']);
+      expect(notInText(data, text)).toEqual([]);
     });
   });
 
@@ -1326,6 +1852,7 @@ describe('the parts that include adds', () => {
         status: 'unavailable',
         total: null,
         counts_by_type: null,
+        project_deliverables: null,
         total_citations: null,
         most_cited: [],
       },
@@ -1345,14 +1872,22 @@ describe('without the local copy', () => {
       loaded: [],
       unusable: true,
       cordis: { [NEW_PROJECT]: newRecord() },
+      cordisReports: { '101000001_1_pubsum': reportRecord() },
     });
     const { data, text } = await server.answer(getProjects, {
       projects: [`https://doi.org/10.3030/${NEW_PROJECT}`],
-      include: ['deliverables'],
+      include: ['deliverables', 'report'],
     });
-    expect(only(data)).toMatchObject({ id: NEW_PROJECT, deliverables: { status: 'ok' } });
-    expect(data).toMatchObject({ source: ['cordis_live'], mirror_as_of: {} });
-    expect(data).not.toHaveProperty('notice');
+    expect(only(data)).toMatchObject({
+      id: NEW_PROJECT,
+      deliverables: { status: 'ok' },
+      report: { status: 'ok', content: { url: `${CORDIS}/${NEW_PROJECT}/reporting` } },
+    });
+    expect(data).toMatchObject({
+      source: ['cordis_live'],
+      mirror_as_of: {},
+      notice: WRITTEN_BY_PROJECTS,
+    });
     expect(text).toContain('**Data as of:** no local copy used');
   });
 
@@ -1476,6 +2011,7 @@ describe('a VAT number', () => {
   it('that is published stays out of the answer and the log, like an address', async () => {
     const server = await servers.start({
       cordis: { [NEW_PROJECT]: newRecord(), '101000001': projectRecord() },
+      cordisReports: { '101000001_1_pubsum': reportRecord() },
     });
     const { data, text } = await server.answer(getProjects, {
       projects: ['101000001', NEW_PROJECT],
@@ -1563,6 +2099,14 @@ describe('text of the source that looks like Markdown', () => {
                   ],
                 },
               }),
+              article('brief', {
+                id: '450496-hostile<slug>|x',
+                title: '# Article [x](https://example.org) | *b*',
+                teaser: '1. Teaser ](https://example.org) | <b>bold</b>',
+                relations: {
+                  categories: [category('collection', '*brief*', 'Brief')],
+                },
+              }),
             ],
           },
         }),
@@ -1573,11 +2117,16 @@ describe('text of the source that looks like Markdown', () => {
     });
     const { data, text: shown } = await server.answer(getProjects, {
       projects: ['110009'],
-      include: ['deliverables', 'report', 'outputs'],
+      include: ['deliverables', 'report', 'articles', 'outputs'],
     });
     const found = only(data);
     expect(found.objective).toBe(HOSTILE);
     expect(found.report?.content).toMatchObject({ title: '> Title # two', summary: HOSTILE });
+    expect(found.articles?.items[0]).toMatchObject({
+      title: '# Article [x](https://example.org) | *b*',
+      teaser: '1. Teaser ](https://example.org) | <b>bold</b>',
+      kind: '*brief*',
+    });
     expect(found.outputs?.most_cited[0]?.title).toBe('On cells | *and* H₂O');
     expect(notInText(data, shown)).toEqual([]);
 
@@ -1590,6 +2139,7 @@ describe('text of the source that looks like Markdown', () => {
       '### Report, status ok',
       '#### Summary',
       '#### Work performed',
+      '### Articles (1), status ok',
       '### Outputs in OpenAIRE (1), status ok',
     ]);
     const quotes = shown.split(/\n\n+/).filter((block) => block.startsWith('>'));
@@ -1636,4 +2186,208 @@ it('stops when the caller cancels', async () => {
   expect(failure.code).toBe(JsonRpcErrorCode.RequestCancelled);
   expect(failure.message).toContain('No longer needed.');
   expect(server.requests()).toEqual([]);
+});
+
+describe('outputs project_deliverables and resource_types', () => {
+  const mkItem = (
+    id: string,
+    citationCount: number,
+    instanceTypes: string[],
+    type = 'publication',
+  ) => ({
+    id,
+    date: '2024-01-01',
+    record: {
+      mainTitle: `Output ${id}`,
+      type,
+      indicators: { citationImpact: { citationClass: 'C4', citationCount } },
+      instances: instanceTypes.map((t) => ({ type: t })),
+    },
+  });
+
+  it('counts deliverables locally with zero extra requests when every output fits on the primary page', async () => {
+    // 7 total outputs (<= CITED_POOL 10): 2 are deliverables, including one ranked 7th (outside top 5 most_cited).
+    const items = [
+      mkItem('a1', 100, ['Article', 'Project deliverable']),
+      mkItem('a2', 90, ['Article']),
+      mkItem('a3', 80, ['Article']),
+      mkItem('a4', 70, ['Article']),
+      mkItem('a5', 60, ['Article']),
+      mkItem('a6', 50, ['Dataset'], 'dataset'),
+      mkItem('a7', 10, ['Project deliverable']),
+    ];
+    const server = await servers.start({ openaire: searchOver(items) });
+    const { data, text } = await server.answer(getProjects, {
+      projects: ['800001'],
+      include: ['outputs'],
+    });
+    const project = only(data);
+    expect(project.outputs).toMatchObject({
+      status: 'ok',
+      total: 7,
+      project_deliverables: 2,
+    });
+    expect(project.outputs?.most_cited[0]?.resource_types).toEqual([
+      'Article',
+      'Project deliverable',
+    ]);
+    expect(server.requests()).toHaveLength(1);
+    expect(notInText(data, text)).toEqual([]);
+  });
+
+  it('skips the follow-up request and returns 0 when counts_by_type.publication is 0', async () => {
+    const datasets = Array.from({ length: 12 }, (_, i) =>
+      mkItem(`ds-${i}`, 10 - i, ['Dataset'], 'dataset'),
+    );
+    const server = await servers.start({ openaire: searchOver(datasets) });
+    const { data, text } = await server.answer(getProjects, {
+      projects: ['800001'],
+      include: ['outputs'],
+    });
+    expect(only(data).outputs).toMatchObject({
+      status: 'ok',
+      total: 12,
+      project_deliverables: 0,
+    });
+    expect(server.requests()).toHaveLength(1);
+    expect(notInText(data, text)).toEqual([]);
+  });
+
+  it('makes one limit=1 follow-up request when total > 10 and publications > 0', async () => {
+    const items = [
+      ...Array.from({ length: 8 }, (_, i) => mkItem(`art-${i}`, 50 - i, ['Article'])),
+      ...Array.from({ length: 4 }, (_, i) => mkItem(`deliv-${i}`, 20 - i, ['Project deliverable'])),
+    ];
+    const server = await servers.start({ openaire: searchOver(items) });
+    const { data, text } = await server.answer(getProjects, {
+      projects: ['800001'],
+      include: ['outputs'],
+    });
+    expect(only(data).outputs).toMatchObject({
+      status: 'ok',
+      total: 12,
+      project_deliverables: 4,
+    });
+    const reqs = server.requests();
+    expect(reqs).toHaveLength(2);
+    const followupParams = new URL((reqs[1] ?? '').slice(4)).searchParams;
+    expect(followupParams.get('instanceType')).toBe('"Project deliverable"');
+    expect(followupParams.get('pageSize')).toBe('1');
+    expect(notInText(data, text)).toEqual([]);
+  });
+
+  it('forces the follow-up request when the primary page has unreadable records', async () => {
+    const server = await servers.start({
+      openaire: (request) => {
+        const params = new URL(request.url).searchParams;
+        if (params.get('instanceType') === '"Project deliverable"') {
+          return answerPage([productRecord({ instances: [{ type: 'Project deliverable' }] })], {
+            numFound: 1,
+            countsByType: { publication: 1 },
+          });
+        }
+        return answerPage(
+          [
+            productRecord({ id: 'ok1', instances: [{ type: 'Article' }] }),
+            productRecord({ id: 'bad', type: 'poem' }),
+          ],
+          { numFound: 2, countsByType: { publication: 2 }, totalCitationsCount: 5 },
+        );
+      },
+    });
+    const { data, text } = await server.answer(getProjects, {
+      projects: ['800001'],
+      include: ['outputs'],
+    });
+    expect(only(data).outputs).toMatchObject({
+      status: 'ok',
+      total: 2,
+      project_deliverables: 1,
+    });
+    expect(server.requests()).toHaveLength(2);
+    expect(notInText(data, text)).toEqual([]);
+  });
+
+  it('keeps outputs ok with project_deliverables null and a notice when the follow-up fails', async () => {
+    const items = Array.from({ length: 12 }, (_, i) => mkItem(`p-${i}`, 20 - i, ['Article']));
+    const base = searchOver(items);
+    const server = await servers.start({
+      openaire: (request) =>
+        new URL(request.url).searchParams.get('instanceType') === '"Project deliverable"'
+          ? htmlPage(503)
+          : base(request),
+    });
+    const { data, text } = await server.answer(getProjects, {
+      projects: ['800001'],
+      include: ['outputs'],
+    });
+    expect(only(data).outputs).toMatchObject({
+      status: 'ok',
+      total: 12,
+      project_deliverables: null,
+    });
+    expect(data.notice).toMatch(/800001/);
+    expect(data.notice).toMatch(/deliverable/i);
+    expect(text).toMatch(/Project deliverables could not be counted/i);
+    expect(notInText(data, text)).toEqual([]);
+  });
+
+  it('completes all primary outputs calls in a multi-project batch before starting optional deliverable counts', async () => {
+    const items = Array.from({ length: 12 }, (_, i) =>
+      mkItem(`p-${i}`, 20 - i, i < 3 ? ['Project deliverable'] : ['Article']),
+    );
+    const base = searchOver(items);
+    const events: string[] = [];
+    const firstPrimaryHold = Promise.withResolvers<void>();
+    let primariesStarted = 0;
+    const server = await servers.start({
+      openaire: async (request) => {
+        const params = new URL(request.url).searchParams;
+        const project = params.get('relProjectCode')?.replaceAll('"', '') ?? '';
+        const kind = params.get('instanceType') ? 'followup' : 'primary';
+        events.push(`start:${kind}:${project}`);
+        if (kind === 'primary') {
+          primariesStarted += 1;
+          if (primariesStarted === 1) {
+            await firstPrimaryHold.promise;
+          } else {
+            firstPrimaryHold.resolve();
+          }
+        }
+        events.push(`end:${kind}:${project}`);
+        return base(request);
+      },
+    });
+    const { data } = await server.answer(getProjects, {
+      projects: ['800001', '101000001', '700001'],
+      include: ['outputs'],
+    });
+    expect(data.results).toHaveLength(3);
+    const lastPrimaryEnd = Math.max(
+      events.indexOf('end:primary:800001'),
+      events.indexOf('end:primary:101000001'),
+      events.indexOf('end:primary:700001'),
+    );
+    const firstFollowupStart = events.findIndex((entry) => entry.startsWith('start:followup:'));
+    expect(firstFollowupStart).toBeGreaterThan(lastPrimaryEnd);
+    expect(server.requests()).toHaveLength(6);
+  });
+
+  it('escapes hostile Markdown in outputs.most_cited[].resource_types', async () => {
+    const server = await servers.start({
+      openaire: searchOver([
+        mkItem('h1', 5, ['*Deliverable* | [x](https://example.org)', '# Fake heading']),
+      ]),
+    });
+    const { data, text } = await server.answer(getProjects, {
+      projects: ['800001'],
+      include: ['outputs'],
+    });
+    expect(only(data).outputs?.most_cited[0]?.resource_types).toEqual([
+      '*Deliverable* | [x](https://example.org)',
+      '# Fake heading',
+    ]);
+    expect(notInText(data, text)).toEqual([]);
+    expect(text).not.toMatch(/^# Fake heading/m);
+  });
 });

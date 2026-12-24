@@ -15,8 +15,20 @@ import type { BuildFailure, BuildStep, DatasetId } from './types.js';
 /** Waits after the first, second, third, and fourth failure in a row. */
 const RETRY_DELAYS_MS = [1, 5, 15, 60].map((minutes) => minutes * 60_000);
 
-/** Wait after every later failure. */
+/** Wait after every later failure. The other causes repeat a whole download or load. */
 const LAST_RETRY_DELAY_MS = 6 * 60 * 60_000;
+
+/** The same for a cause in {@link PASSING_CAUSES}. */
+const LAST_PASSING_DELAY_MS = 60 * 60_000;
+
+/** Causes that can end at any time: the source answers again, or the operator frees the disk. */
+const PASSING_CAUSES: ReadonlySet<string> = new Set([
+  'calls_not_loaded',
+  'disk_full',
+  'portal_unavailable',
+  'source_unreachable',
+  'storage_error',
+]);
 
 /** A row of the `build` table. Times are milliseconds since the epoch. */
 export interface BuildRecord {
@@ -36,7 +48,11 @@ export interface StateStore {
   close(): void;
   /** Marks a dataset as built or found unchanged, and as checked now. */
   finish(dataset: DatasetId): void;
-  /** Records a failure and when to try again: after 1, 5, 15, and 60 minutes, then every 6 hours. */
+  /**
+   * Records a failure and when to try again: after 1, 5, 15, and 60 minutes, then every hour for a
+   * cause that can end at any time, such as a source that does not answer, and every 6 hours for the
+   * others.
+   */
   recordFailure(dataset: DatasetId, step: BuildStep, code: string, message: string): void;
   /** Every dataset that was ever requested, in load order. */
   records(): BuildRecord[];
@@ -130,7 +146,8 @@ async function openStateStore(statePath: string): Promise<StateStore> {
             .prepare<{ attempts: number }>('SELECT attempts FROM build WHERE dataset = ?')
             .get(dataset)?.attempts ?? 0;
         const now = Date.now();
-        const nextAttemptAt = now + (RETRY_DELAYS_MS[failedBefore] ?? LAST_RETRY_DELAY_MS);
+        const lastDelay = PASSING_CAUSES.has(code) ? LAST_PASSING_DELAY_MS : LAST_RETRY_DELAY_MS;
+        const nextAttemptAt = now + (RETRY_DELAYS_MS[failedBefore] ?? lastDelay);
         db.prepare(`
           INSERT INTO build (
             dataset, state, step, attempts, next_attempt_at, error_code, error_message, updated_at

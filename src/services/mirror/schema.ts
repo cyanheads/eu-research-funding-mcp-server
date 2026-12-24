@@ -257,7 +257,8 @@ CREATE VIRTUAL TABLE IF NOT EXISTS doc_fts USING fts5(
  * `call_topic.programme` has no year suffix, `topic_key` is the topic in lower case,
  * `budget_shared` is 1 when `budget_eur` holds money that other topics draw on too, and
  * `detail_loaded` is 1 once `call_detail` has a row for the topic. `call_topic_update.ord` counts
- * from 0 with the newest update first.
+ * from 0 with the newest update first. Nothing uses `stages`, since `deadline_model` tells them. It
+ * can go with the next change that raises the version.
  */
 export const CALLS_DDL = `
 CREATE TABLE IF NOT EXISTS call_topic (

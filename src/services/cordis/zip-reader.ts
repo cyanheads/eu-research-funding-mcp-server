@@ -9,8 +9,8 @@ import { notFound } from '@cyanheads/mcp-ts-core/errors';
 import { corruptDownload, unexpectedFormat } from './load-errors.js';
 
 /**
- * Largest archive this reader accepts. Sizes are decompressed bytes. Of the real ones, the largest
- * table has 79 MB, the largest archive 567 MB, and the one with most files 33,909.
+ * Largest archive this reader accepts. Sizes are decompressed bytes. The bundles of CORDIS reach
+ * about 600 MB, with tables of 80 MB, and 34,000 files.
  */
 const ZIP_LIMITS = {
   archiveBytes: 2 * 1024 ** 3,

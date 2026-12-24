@@ -1,6 +1,6 @@
 /**
  * @fileoverview Reads projects in full: objective, money, participants, and on request their
- * deliverables, report, outputs, and links.
+ * deliverables, report, articles, outputs, and links.
  * @module mcp-server/tools/definitions/get-projects.tool
  */
 
@@ -27,6 +27,7 @@ import {
   type PartStatus,
   PROJECT_PARTS,
   type ProjectParts,
+  readDeliverableCounts,
   readProjectParts,
 } from '../project-parts.js';
 
@@ -204,9 +205,21 @@ function noticeOf(
       ),
       sayOf(
         entries,
+        ({ articles }) => articles?.status === 'unavailable',
+        (numbers) =>
+          `CORDIS could not be read, so the articles of ${numbers} are missing. Repeat this call in a minute.`,
+      ),
+      sayOf(
+        entries,
         ({ outputs }) => outputs?.status === 'unavailable',
         (numbers) =>
           `OpenAIRE could not be read, so the outputs of ${numbers} are missing. Repeat this call in a minute.`,
+      ),
+      sayOf(
+        entries,
+        ({ outputs }) => outputs?.status === 'ok' && outputs.project_deliverables === null,
+        (numbers, isOne) =>
+          `OpenAIRE could not be read for the deliverable ${isOne ? 'count' : 'counts'} of ${numbers}, so project_deliverables is null. Repeat this call in a minute.`,
       ),
     ],
     limits: limitNotice,
@@ -231,7 +244,11 @@ function sourcesOf(entries: readonly Entry[]): Source[] {
   const isCopied = ({ answer, parts }: Entry) =>
     answer.datasets.length > 0 || (parts?.datasets.length ?? 0) > 0;
   const isLive = ({ answer, parts }: Entry) =>
-    answer.isLive || parts?.deliverables?.isLive === true;
+    answer.isLive ||
+    Boolean(parts?.liveAvailable) ||
+    parts?.deliverables?.isLive === true ||
+    parts?.report?.isLive === true ||
+    parts?.articles?.isLive === true;
   const isLinked = ({ parts }: Entry) => Boolean(parts?.outputs?.page);
   const sources: Source[] = [
     ...(entries.some(isCopied) ? (['cordis_mirror'] as const) : []),
@@ -274,7 +291,7 @@ function keyOf(value: string): string {
 export const getProjects = tool('euresearch_get_projects', {
   title: 'Read EU-funded projects',
   description:
-    "Read EU-funded research projects in full, from FP1 to Horizon Europe, by grant number, grant DOI, CORDIS link, or acronym: objective, status and dates, the whole grant, and every participant with its role, country, and EU money. Set include for deliverables with links to the files, the project's own report on its results, its publications and other outputs in brief, or links to the CORDIS, DOI, and call pages. A grant number is read right away, also for a project too new to be in searches; an acronym may have to wait while the local copy loads. Find projects by subject, participant, or call with euresearch_search_projects, and list all outputs with euresearch_search_outputs.",
+    "Read EU-funded research projects in full, from FP1 to Horizon Europe, by grant number, grant DOI, CORDIS link, or acronym: objective, status and dates, the whole grant, and every participant with its role, country, and EU money. Set include for deliverables with links to the files, the project's own report on its results (read live from CORDIS when the local copy lacks it), CORDIS editorial articles about the project, its publications and other outputs in brief, or links to the CORDIS, DOI, and call pages. A grant number is read right away, also for a project too new to be in searches; an acronym may have to wait while the local copy loads. Find projects by subject, participant, or call with euresearch_search_projects, and list all outputs with euresearch_search_outputs.",
   annotations: { readOnlyHint: true, openWorldHint: true },
   input: z.object({
     projects: z
@@ -289,7 +306,7 @@ export const getProjects = tool('euresearch_get_projects', {
       .max(MAX_LISTED_VALUES)
       .default([])
       .describe(
-        'Parts to add. deliverables: titles, descriptions, and files (H2020, HORIZON). report: the latest report in full, which for some projects is over 200,000 characters (FP6 to HORIZON). outputs: counts, citations, and the 5 most cited (FP7 to HORIZON). links: CORDIS, grant DOI, and call page.',
+        'Parts to add. deliverables: titles, descriptions, and files (H2020, HORIZON). report: the latest report in full, read live from CORDIS when the local copy lacks it; for some projects it is over 200,000 characters (FP6 to HORIZON). articles: CORDIS editorial summaries, news, and Results Packs about the project (FP1 to HORIZON, read live). outputs: counts, citations, and the 5 most cited (FP7 to HORIZON). links: CORDIS, grant DOI, and call page.',
       ),
     participants: z
       .enum(PARTICIPANT_CHOICES)
@@ -390,6 +407,15 @@ export const getProjects = tool('euresearch_get_projects', {
     const entries = groups.flatMap(([first]) => first ?? []);
     const errors = entries.flatMap(({ answer }) => ('error' in answer ? [answer.error] : []));
     if (errors.length === entries.length) throw errors[0];
+
+    await readDeliverableCounts(
+      entries.flatMap(({ answer, parts }) =>
+        parts?.outputs?.needsDeliverableCount
+          ? [{ outputs: parts.outputs, project: answer.project }]
+          : [],
+      ),
+      call,
+    );
 
     const today = brusselsDate();
     const datasets = entries.flatMap(({ answer, parts }) => [

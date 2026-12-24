@@ -103,6 +103,19 @@ export function unconfirmedNotice(
   return `CORDIS could not be read, so it is not certain that ${numbers} ${unsure.length === 1 ? 'exists' : 'exist'}.`;
 }
 
+/** Says when a publication date filter leaves out outputs that carry no publication date. */
+export function undatedOutputsNotice({
+  published_from,
+  published_to,
+}: Pick<ProductQuery, 'published_from' | 'published_to'>): string | null {
+  const inputs = [
+    ...(published_from === null ? [] : ['published_from']),
+    ...(published_to === null ? [] : ['published_to']),
+  ];
+  if (inputs.length === 0) return null;
+  return `${listInWords(inputs)} ${inputs.length === 1 ? 'leaves' : 'leave'} out outputs without a publication date. Repeat the call without ${inputs.length === 1 ? 'it' : 'them'} to see undated outputs.`;
+}
+
 /** Names the projects without an output, when every output of the search is on the page. */
 export function projectsWithoutNotice(
   page: ProductPage,
@@ -123,6 +136,7 @@ const NOT_NARROWED = {
   open_access: null,
   peer_reviewed: null,
   programmes: [...OPENAIRE_PROGRAMMES],
+  project_deliverables: null,
   published_from: null,
   published_to: null,
   sdg: null,
@@ -193,6 +207,7 @@ export async function zeroHitNotice(
           limit: 1,
         },
         { ...call, signal },
+        { isOptional: true },
       ),
   );
   if (unfiltered === null) return 'No output matches all filters. Leave some of them out.';

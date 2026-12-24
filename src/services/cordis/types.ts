@@ -209,6 +209,16 @@ export interface ProjectReport {
   work_performed: string | null;
 }
 
+/** An editorial article published by CORDIS about a project. */
+export interface ProjectArticle {
+  /** CORDIS collection code, such as `brief`, `projectDescription`, `resultsPack`, or `news`. */
+  kind: string | null;
+  teaser: string | null;
+  title: string;
+  /** Page on CORDIS, or null when CORDIS has no article page for this kind or no identifier. */
+  url: string | null;
+}
+
 /** Documents of one project. Empty and null mean that the loaded datasets hold none. */
 export interface ProjectDocuments {
   /** Grant number as stored. */
@@ -220,6 +230,8 @@ export interface ProjectDocuments {
 
 /** A project as its live CORDIS record gives it. The personal data that the local copy leaves out is left out here too. */
 export interface LiveProject {
+  /** Editorial articles listed on the project page. */
+  articles: ProjectArticle[];
   /** The live record gives a title apart from the description. It goes in front when they differ. */
   deliverables: Deliverable[];
   /**
@@ -227,9 +239,11 @@ export interface LiveProject {
    * record lists.
    */
   project: ProjectRecord;
+  /** Identifier of the latest published report summary for `/result/id/<id>?format=json`, or null. */
+  reportId: string | null;
 }
 
-/** Live project records from CORDIS. */
+/** Live project and report records from CORDIS. */
 export interface CordisClient {
   /**
    * Reads one project by its exact grant number; other spellings are the caller's to try. Null when
@@ -239,6 +253,17 @@ export interface CordisClient {
    * are used up, and with the signal's reason when the call is cancelled.
    */
   getProject(id: string, request: LiveRequest): Promise<LiveProject | null>;
+  /**
+   * Reads one project report summary by its CORDIS result ID. Null when CORDIS has no such report.
+   *
+   * Rejects with `ServiceUnavailable`, reason `cordis_unavailable`, once retries or the time left
+   * are used up, and with the signal's reason when the call is cancelled.
+   */
+  getReport(
+    reportId: string,
+    projectId: string,
+    request: LiveRequest,
+  ): Promise<ProjectReport | null>;
 }
 
 // --- Reads ---

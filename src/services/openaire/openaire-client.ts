@@ -26,6 +26,7 @@ import {
   type Product,
   type ProductPage,
   type ProductQuery,
+  type SearchProductsOptions,
 } from './types.js';
 
 /** Products of one search that can be paged through, in any order. OpenAIRE's own limit. */
@@ -35,6 +36,9 @@ const MAX_REACHABLE_PRODUCTS = 10_000;
 export function reachableProducts(limit: number): number {
   return Math.floor(MAX_REACHABLE_PRODUCTS / limit) * limit;
 }
+
+/** Longest an optional OpenAIRE lookup may take, including queue wait and fetch. */
+const OPTIONAL_REQUEST_BUDGET_MS = 10_000;
 
 const HOUR_MS = 3_600_000;
 const PRODUCTS_TTL_MS = HOUR_MS;
@@ -60,6 +64,7 @@ interface Answer<T> {
 
 /** Everything that stays the same over the pages of one search. */
 interface Search {
+  isOptional: boolean;
   limit: number;
   params: OpenAireParams;
   request: LiveRequest;
@@ -112,7 +117,7 @@ export function createOpenAireClient({ auth }: OpenAireClientOptions): OpenAireC
 
   /** Reads `count` products from a position in OpenAIRE's order. Its pages start at multiples of their size. */
   async function read(
-    { limit, params, request }: Search,
+    { isOptional, limit, params, request }: Search,
     start: number,
     count: number,
   ): Promise<Answer<Product>> {
@@ -123,6 +128,7 @@ export function createOpenAireClient({ auth }: OpenAireClientOptions): OpenAireC
       ask(
         {
           entity: 'research-products',
+          isOptional,
           params: {
             ...params,
             includeStats: 'true',
@@ -147,16 +153,29 @@ export function createOpenAireClient({ auth }: OpenAireClientOptions): OpenAireC
    * How many products carry a date too late to be true, such as 9999-01-01 for an unknown one. In
    * order of date they come first, so a search for the newest serves them last.
    */
-  async function countPostponed({ params, request }: Search, lastYear: number): Promise<number> {
+  async function countPostponed(
+    { isOptional, params, request }: Search,
+    lastYear: number,
+  ): Promise<number> {
     const later = { ...params, fromPublicationDate: `${lastYear + 1}-01-01` };
-    return (await read({ params: later, request, limit: 1 }, 0, 1)).header.numFound;
+    return (await read({ isOptional, params: later, request, limit: 1 }, 0, 1)).header.numFound;
   }
 
-  async function searchProducts(query: ProductQuery, call: LiveRequest): Promise<ProductPage> {
+  async function searchProducts(
+    query: ProductQuery,
+    call: LiveRequest,
+    options?: SearchProductsOptions,
+  ): Promise<ProductPage> {
+    const isOptional = options?.isOptional === true;
     const params = productParams(query);
     const queryKey = new URLSearchParams(params).toString();
-    const request = withLookupBudget(call);
-    const search = { limit: Math.min(query.limit, MAX_PRODUCTS_PER_PAGE), params, request };
+    const request = withLookupBudget(call, isOptional);
+    const search: Search = {
+      isOptional,
+      limit: Math.min(query.limit, MAX_PRODUCTS_PER_PAGE),
+      params,
+      request,
+    };
     const { limit } = search;
     const position = query.cursor ? decodeCursor(query.cursor, queryKey) : null;
     const offset = position?.offset ?? 0;
@@ -220,7 +239,8 @@ export function createOpenAireClient({ auth }: OpenAireClientOptions): OpenAireC
 }
 
 /** The request with the time one lookup may take, over all its requests, retries, and waits. */
-function withLookupBudget(request: LiveRequest): LiveRequest {
-  const deadlineAt = Math.min(request.deadlineAt, Date.now() + LIVE_REQUEST_BUDGET_MS);
+function withLookupBudget(request: LiveRequest, isOptional = false): LiveRequest {
+  const budgetMs = isOptional ? OPTIONAL_REQUEST_BUDGET_MS : LIVE_REQUEST_BUDGET_MS;
+  const deadlineAt = Math.min(request.deadlineAt, Date.now() + budgetMs);
   return { ...request, deadlineAt };
 }

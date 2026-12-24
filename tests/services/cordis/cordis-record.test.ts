@@ -5,9 +5,10 @@
  */
 
 import { describe, expect, it } from 'vitest';
-import { mapCordisRecord } from '@/services/cordis/cordis-record.js';
+import { mapCordisRecord, mapCordisReport } from '@/services/cordis/cordis-record.js';
 import type { LiveProject } from '@/services/cordis/types.js';
 import {
+  article,
   call,
   categories,
   category,
@@ -15,6 +16,7 @@ import {
   participant,
   programmePart,
   projectRecord,
+  reportRecord,
   result,
   topic,
 } from '../../fixtures/cordis.js';
@@ -37,7 +39,9 @@ function projectOf(programme: string, participants: object[], overrides: object 
 describe('mapCordisRecord', () => {
   it('finds each fact in its place', () => {
     expect(mapped(projectRecord())).toEqual({
+      articles: [],
       deliverables: [],
+      reportId: null,
       project: {
         acronym: 'INVENT1',
         available: { deliverables: false, report: false },
@@ -557,11 +561,85 @@ describe('the documents of a live record', () => {
     expect(project.available).toEqual({ deliverables: true, report: false });
   });
 
-  it('says whether there is a report', () => {
-    expect(withResults(result('pubsum')).project.available).toEqual({
+  it('says whether there is a report and keeps its ID', () => {
+    const live = withResults(result('pubsum', { id: '101136257_PSHORIZON' }));
+    expect(live.project.available).toEqual({
       deliverables: false,
       report: true,
     });
+    expect(live.reportId).toBe('101136257_PSHORIZON');
+  });
+
+  it('picks the latest pubsum report ID by update timestamp then numeric RCN', () => {
+    const byDate = withResults(
+      result('pubsum', {
+        id: '815012_PS_OLD',
+        rcn: '999999',
+        contentUpdateDate: '2023-05-01 00:00:00',
+      }),
+      result('pubsum', {
+        id: '815012_PS_NEW',
+        rcn: '100',
+        contentUpdateDate: '2024-09-11 16:35:01',
+      }),
+      result('pubsum', { id: null, rcn: '9999999', contentUpdateDate: '2026-01-01 00:00:00' }),
+    );
+    expect(byDate.reportId).toBe('815012_PS_NEW');
+
+    const bySourceDate = withResults(
+      result('pubsum', {
+        id: '226248_PS_1',
+        rcn: '200',
+        contentUpdateDate: null,
+        sourceUpdateDate: '2017-07-24 11:30:06',
+      }),
+      result('pubsum', {
+        id: '226248_PS_2',
+        rcn: '100',
+        contentUpdateDate: null,
+        sourceUpdateDate: '2018-01-02 00:00:00',
+      }),
+    );
+    expect(bySourceDate.reportId).toBe('226248_PS_2');
+
+    const byNumericRcn = withResults(
+      result('pubsum', { id: '502889_PS_A', rcn: '999' }),
+      result('pubsum', { id: '502889_PS_B', rcn: '1000' }),
+    );
+    expect(byNumericRcn.reportId).toBe('502889_PS_B');
+  });
+
+  it('keeps available.report true with null reportId when a pubsum entry carries no ID', () => {
+    const live = withResults(result('pubsum', { id: null }));
+    expect(live.project.available.report).toBe(true);
+    expect(live.reportId).toBeNull();
+  });
+
+  it.each([
+    ['HORIZON', true, '101136257_PSHORIZON'],
+    ['H2020', true, '815012_PS'],
+    ['FP7', true, '226248_PS'],
+    ['FP6', true, '502889_PS'],
+    ['FP5', false, null],
+    ['FP1', false, null],
+  ])('handles pubsum report coverage for %s', (programme, available, expectedId) => {
+    const associations = [
+      programmePart(programme, 'PART', null),
+      result('pubsum', { id: expectedId ?? '999_PS' }),
+    ];
+    const live = mapped(projectRecord({ relations: { associations } }));
+    expect(live.project.available.report).toBe(available);
+    expect(live.reportId).toBe(expectedId);
+  });
+
+  it('treats blank or null RCN as missing when tie-breaking pubsum reports', () => {
+    const associations = [
+      programmePart('HORIZON', 'PART', null),
+      result('pubsum', { id: 'blank_rcn', rcn: '', contentUpdateDate: '2026-01-01' }),
+      result('pubsum', { id: 'zero_rcn', rcn: '0', contentUpdateDate: '2026-01-01' }),
+      result('pubsum', { id: 'null_rcn', rcn: null, contentUpdateDate: '2026-01-01' }),
+    ];
+    expect(mapped(projectRecord({ relations: { associations } })).reportId).toBe('zero_rcn');
   });
 
   it.each([
@@ -575,4 +653,211 @@ describe('the documents of a live record', () => {
     expect(deliverables).toHaveLength(count);
     expect(project.available.deliverables).toBe(count > 0);
   });
+});
+
+describe('articles in a live record', () => {
+  const withArticles = (programme: string, ...entries: object[]) =>
+    mapped(
+      projectRecord({
+        relations: { associations: [programmePart(programme, 'PART', null), ...entries] },
+      }),
+    ).articles;
+
+  it('maps brief, resultsPack, news, and projectDescription with canonical URLs', () => {
+    const articles = withArticles(
+      'H2020',
+      article('projectDescription', {
+        id: '423549-launching-next-gen-autonomous-ships',
+        rcn: '423549',
+        title: 'Launching next-gen autonomous ships',
+      }),
+      article('brief', {
+        id: '450496-establishing-european-leadership',
+        rcn: '450496',
+        title: 'Establishing European leadership',
+        teaser: 'Advances in autonomous navigation.',
+      }),
+      article('resultsPack', {
+        id: '422014-ocean-energy-promising-technologies',
+        rcn: '422014',
+        title: 'Ocean Energy: Promising technologies',
+        teaser: 'Ten EU-funded projects in ocean energy.',
+      }),
+      article('news', {
+        id: '463143-demonstrating-clean-energy',
+        rcn: '463143',
+        title: 'Demonstrating clean energy',
+        teaser: 'First demonstration completed.',
+      }),
+    );
+    expect(articles).toEqual([
+      {
+        title: 'Launching next-gen autonomous ships',
+        teaser: null,
+        url: null,
+        kind: 'projectDescription',
+      },
+      {
+        title: 'Establishing European leadership',
+        teaser: 'Advances in autonomous navigation.',
+        url: 'https://cordis.europa.eu/article/id/450496-establishing-european-leadership',
+        kind: 'brief',
+      },
+      {
+        title: 'Ocean Energy: Promising technologies',
+        teaser: 'Ten EU-funded projects in ocean energy.',
+        url: 'https://cordis.europa.eu/article/id/422014-ocean-energy-promising-technologies',
+        kind: 'resultsPack',
+      },
+      {
+        title: 'Demonstrating clean energy',
+        teaser: 'First demonstration completed.',
+        url: 'https://cordis.europa.eu/article/id/463143-demonstrating-clean-energy',
+        kind: 'news',
+      },
+    ]);
+  });
+
+  it('does not recurse into nested article associations inside a resultsPack or brief', () => {
+    const nestedChild = article('brief', {
+      id: undefined,
+      rcn: '421947',
+      title: 'Lower energy cost for future wave energy',
+      relations: {
+        associations: [
+          article('news', {
+            id: '463999-deeply-nested',
+            rcn: '463999',
+            title: 'Deeply nested unrelated article',
+          }),
+        ],
+        categories: [category('collection', 'brief', 'Brief')],
+      },
+    });
+    const articles = withArticles(
+      'H2020',
+      article('resultsPack', {
+        id: '422014-ocean-energy',
+        rcn: '422014',
+        title: 'Ocean Energy Pack',
+        relations: {
+          associations: [nestedChild],
+          categories: [category('collection', 'resultsPack', 'Results Pack')],
+        },
+      }),
+      article('brief', {
+        id: '421948-tackling-turbine-failures',
+        rcn: '421948',
+        title: 'Tackling turbine failures',
+        relations: {
+          associations: [
+            article('news', { id: '463143-related', rcn: '463143', title: 'Related news' }),
+          ],
+          categories: [category('collection', 'brief', 'Brief')],
+        },
+      }),
+    );
+    expect(articles.map(({ title }) => title)).toEqual([
+      'Ocean Energy Pack',
+      'Tackling turbine failures',
+    ]);
+  });
+
+  it('handles rcn fallback, missing ids, sparse kind/teaser, skipping blank titles, and dedup', () => {
+    const articles = withArticles(
+      'FP5',
+      article('brief', { id: '450496-slug', rcn: '450496', title: '   ' }),
+      article('brief', { id: '450496-slug', rcn: '450496', title: 'First valid' }),
+      article('brief', { id: '450496-slug', rcn: '450496', title: 'Duplicate ignored' }),
+      article('brief', { id: null, rcn: '450497', title: 'RCN fallback', teaser: 'N/A' }),
+      article('brief', { id: null, rcn: '450497', title: 'Duplicate by RCN ignored' }),
+      article(null, { id: null, rcn: null, title: 'No identifier at all', teaser: null }),
+      article('brief', { id: '450498', rcn: '450498', title: '-' }),
+    );
+    expect(articles).toEqual([
+      {
+        title: 'First valid',
+        teaser: 'Invented cells advance clean energy storage across Europe.',
+        url: 'https://cordis.europa.eu/article/id/450496-slug',
+        kind: 'brief',
+      },
+      {
+        title: 'RCN fallback',
+        teaser: null,
+        url: 'https://cordis.europa.eu/article/id/450497',
+        kind: 'brief',
+      },
+      {
+        title: 'No identifier at all',
+        teaser: null,
+        url: null,
+        kind: null,
+      },
+    ]);
+  });
+});
+
+describe('mapCordisReport', () => {
+  it('maps a full H2020/HORIZON report with periods and all prose sections', () => {
+    expect(mapCordisReport(reportRecord(), '101136257')).toEqual({
+      title: 'Periodic Reporting for period 1 - INVENT1 (Invented cells in the field)',
+      period_from: '2022-09-01',
+      period_to: '2024-08-31',
+      summary: 'Invented cells were tested across two pilot sites.',
+      work_performed: 'We built and ran two field test rigs.',
+      final_results: 'The invented cells reached 95% efficiency.',
+      url: 'https://cordis.europa.eu/project/id/101136257/reporting',
+    });
+  });
+
+  it('maps a sparse FP6/FP7 report without relations, periods, or extra sections', () => {
+    expect(
+      mapCordisReport(
+        {
+          title: 'Final Report Summary - ATP (Arctic Tipping Points)',
+          summary: 'Executive Summary:\nRoughly 50 % of the Arctic sea ice has melted.',
+        },
+        '226248',
+      ),
+    ).toEqual({
+      title: 'Final Report Summary - ATP (Arctic Tipping Points)',
+      period_from: null,
+      period_to: null,
+      summary: 'Executive Summary:\nRoughly 50 % of the Arctic sea ice has melted.',
+      work_performed: null,
+      final_results: null,
+      url: 'https://cordis.europa.eu/project/id/226248/reporting',
+    });
+  });
+
+  it('handles timestamped dates, invalid dates, CSV quoting, and XML markup', () => {
+    expect(
+      mapCordisReport(
+        {
+          title: '"Final ""Report""\nPeriod 3"',
+          periodFrom: '2021-12-01 00:00:00',
+          periodTo: '2025-02-30',
+          summary: '"Line 1<br/>R&amp;amp;D &lt; 2"',
+          workPerformed: 'N/A',
+          finalResults: null,
+        },
+        '815012',
+      ),
+    ).toEqual({
+      title: 'Final "Report" Period 3',
+      period_from: '2021-12-01',
+      period_to: null,
+      summary: 'Line 1\nR&D < 2',
+      work_performed: null,
+      final_results: null,
+      url: 'https://cordis.europa.eu/project/id/815012/reporting',
+    });
+  });
+
+  it.each([null, [], 'text', {}, { title: '' }, { title: '   ' }, { title: 'Ok', summary: ['x'] }])(
+    'throws for malformed report payload %j',
+    (payload) => {
+      expect(() => mapCordisReport(payload, '815012')).toThrow();
+    },
+  );
 });

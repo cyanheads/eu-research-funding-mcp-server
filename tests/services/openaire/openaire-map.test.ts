@@ -33,6 +33,7 @@ describe('mapProduct', () => {
       pids: [{ scheme: 'doi', value: '10.5555/invented.1' }],
       projects: [{ acronym: 'INVENT1', id: '101000001' }],
       published: '2025-03-01',
+      resource_types: ['Article'],
       title: 'Invented cells under load',
       type: 'publication',
       url: 'https://doi.org/10.5555/invented.1',
@@ -55,6 +56,7 @@ describe('mapProduct', () => {
       pids: [],
       projects: [],
       published: null,
+      resource_types: [],
       title: 'No title published',
       type: 'other',
       url: null,
@@ -225,6 +227,55 @@ describe('mapProduct', () => {
 
   it.each([null, 'text', [], undefined])('throws for %j', (record) => {
     expect(() => mapProduct(record)).toThrow(UNKNOWN_FORM);
+  });
+
+  it('maps a multi-instance publication with mixed instance types without losing core facts', () => {
+    const record = productRecord({
+      id: 'doi_dedup___::0e63f0866becb46c54fc42bbd8e1502b',
+      mainTitle: 'Effects of crosswind and burner aspect ratio on flame characteristics',
+      instances: [
+        { type: 'Article', refereed: 'peerReviewed', urls: ['https://example.org/a'] },
+        { type: 'Article', refereed: 'peerReviewed', urls: ['https://example.org/b'] },
+        {
+          type: 'Project deliverable',
+          refereed: 'nonPeerReviewed',
+          urls: ['https://example.org/d'],
+        },
+        { type: 'Other literature type', refereed: null, urls: null },
+      ],
+    });
+    expect(mapProduct(record)).toMatchObject({
+      openaire_id: 'doi_dedup___::0e63f0866becb46c54fc42bbd8e1502b',
+      type: 'publication',
+      peer_reviewed: true,
+      url: 'https://example.org/a',
+    });
+  });
+
+  it('deduplicates non-empty instances[].type in first-seen order and returns empty when absent', () => {
+    const multi = mapProduct(
+      productRecord({
+        instances: [
+          { type: '  ' },
+          { type: 'Article' },
+          { type: null },
+          { type: 'Article' },
+          { type: '  Project deliverable  ' },
+          { type: 'Other\nliterature  type' },
+          { type: 'Project deliverable' },
+          { type: '' },
+        ],
+      }),
+    );
+    expect(multi.resource_types).toEqual([
+      'Article',
+      'Project deliverable',
+      'Other literature type',
+    ]);
+    expect(mapProduct(productRecord({ instances: [] })).resource_types).toEqual([]);
+    expect(
+      mapProduct(productRecord({ instances: [{ urls: null }, { type: '   ' }] })).resource_types,
+    ).toEqual([]);
   });
 });
 

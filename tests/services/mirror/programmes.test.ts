@@ -6,7 +6,9 @@
 
 import { describe, expect, it } from 'vitest';
 import {
+  cordisArticleUrl,
   cordisProjectUrl,
+  cordisResultUrl,
   DATASETS,
   documentKey,
   documentKeyRange,
@@ -153,6 +155,14 @@ describe('what each programme publishes', () => {
 describe('addresses', () => {
   it('keep a code one part of the path', () => {
     expect(cordisProjectUrl('a/b?c')).toBe('https://cordis.europa.eu/project/id/a%2Fb%3Fc');
+    expect(cordisResultUrl('a/b?c')).toBe('https://cordis.europa.eu/result/id/a%2Fb%3Fc');
+    expect(cordisResultUrl('101136257_PSHORIZON')).toBe(
+      'https://cordis.europa.eu/result/id/101136257_PSHORIZON',
+    );
+    expect(cordisArticleUrl('a/b?c')).toBe('https://cordis.europa.eu/article/id/a%2Fb%3Fc');
+    expect(cordisArticleUrl('450496-establishing-leadership')).toBe(
+      'https://cordis.europa.eu/article/id/450496-establishing-leadership',
+    );
     expect(topicDetailsUrl('HORIZON-X/1')).toMatch(/\/topicDetails\/horizon-x%2F1\.json$/);
     expect(portalTopicUrl('HORIZON-X/1')).toMatch(/\/topic-details\/HORIZON-X%2F1$/);
   });

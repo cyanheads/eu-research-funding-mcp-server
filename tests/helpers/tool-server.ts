@@ -59,7 +59,7 @@ import { acquireBuildLock } from '@/services/mirror/build-lock.js';
 import type { BuildExit, BuildRunner } from '@/services/mirror/build-runner.js';
 import { createMirrorManager } from '@/services/mirror/mirror-manager.js';
 import { type MirrorPaths, mirrorPaths } from '@/services/mirror/paths.js';
-import { cordisProjectUrl, DATASETS } from '@/services/mirror/programmes.js';
+import { cordisProjectUrl, cordisResultUrl, DATASETS } from '@/services/mirror/programmes.js';
 import type { ReaderPool, ReadOpName, RowOpName } from '@/services/mirror/read-ops.js';
 import { withStateStore } from '@/services/mirror/state-store.js';
 import type { DatasetId, MirrorFile, MirrorManager } from '@/services/mirror/types.js';
@@ -77,6 +77,7 @@ import { htmlPage, installRoutes } from './upstream.js';
 const OPENAIRE = 'https://api.openaire.eu/graph/v3';
 const PORTAL = 'https://ec.europa.eu/info/funding-tenders/opportunities/data/topicDetails/';
 const CORDIS = 'https://cordis.europa.eu/project/id/';
+const CORDIS_RESULT = 'https://cordis.europa.eu/result/id/';
 
 /** Fake time that passes in one step while a call waits for a retry. */
 const STEP_MS = 50;
@@ -118,6 +119,9 @@ export interface Outcome {
   text: string;
 }
 
+type RequestResponder = (request: Request) => Promise<Response> | Response;
+type CordisEntry = Record<string, unknown> | 'down' | null | RequestResponder;
+
 export interface ServerSetup {
   /** Runs before every read of the local copy. With `replaceCopy()` it can change the data in between. */
   beforeRead?: (op: ReadOpName | RowOpName) => Promise<void> | void;
@@ -126,7 +130,9 @@ export interface ServerSetup {
   /** `EURESEARCH_CLAMP_LIMITS`. On unless this says otherwise. */
   clampLimits?: boolean;
   /** Live records of projects by grant number. Null is a project that CORDIS does not know. */
-  cordis?: 'down' | Readonly<Record<string, object | 'down' | null>>;
+  cordis?: 'down' | Readonly<Record<string, CordisEntry>>;
+  /** Live report records by result ID (`/result/id/<id>?format=json`). Null is 404. */
+  cordisReports?: 'down' | Readonly<Record<string, CordisEntry>>;
   /** Datasets whose last build failed a moment ago. */
   failed?: readonly DatasetId[];
   /** Datasets with a copy. All of them unless this says otherwise. */
@@ -178,7 +184,7 @@ const isDown = () => htmlPage(503);
 /** Answers for a host whose every address is known or down, and none for an address that is neither. */
 function hostRoutes(
   start: string,
-  answers: 'down' | ((url: string) => ((request: Request) => Response) | undefined),
+  answers: 'down' | ((url: string) => RequestResponder | undefined),
 ): FetchMockRoute {
   const find = (url: string) => (answers === 'down' ? isDown : answers(url));
   return {
@@ -187,24 +193,38 @@ function hostRoutes(
   };
 }
 
-function upstreamRoutes({ cordis = {}, openaire, portal = {} }: ServerSetup): FetchMockRoute[] {
+function upstreamRoutes({
+  cordis = {},
+  cordisReports,
+  openaire,
+  portal = {},
+}: ServerSetup): FetchMockRoute[] {
   const portalAnswer = (url: string) => {
     if (portal === 'down') return isDown;
     const topic = Object.entries(portal).find(([code]) => topicAddress(code) === url)?.[1];
     if (topic === undefined) return;
     return topic === 'down' ? isDown : ({ method }: Request) => answerTopic(topic, method);
   };
-  const cordisAnswer = (url: string) => {
-    if (cordis === 'down') return isDown;
-    const address = (id: string) => `${cordisProjectUrl(id)}?format=json`;
-    const record = Object.entries(cordis).find(([id]) => address(id) === url)?.[1];
-    if (record === undefined) return;
-    if (record === 'down') return isDown;
-    return () => (record === null ? htmlPage(404, 'Not found') : Response.json(record));
-  };
+  const cordisJsonAnswer =
+    (
+      entries: 'down' | Readonly<Record<string, CordisEntry>>,
+      toUrl: (id: string) => string,
+    ): ((url: string) => RequestResponder | undefined) =>
+    (url) => {
+      if (entries === 'down') return isDown;
+      const record = Object.entries(entries).find(
+        ([id]) => `${toUrl(id)}?format=json` === url,
+      )?.[1];
+      if (record === undefined) return;
+      if (record === 'down') return isDown;
+      if (typeof record === 'function') return record;
+      return () => (record === null ? htmlPage(404, 'Not found') : Response.json(record));
+    };
+  const reports = cordisReports ?? (cordis === 'down' ? 'down' : {});
   return [
     hostRoutes(PORTAL, portalAnswer),
-    hostRoutes(CORDIS, cordisAnswer),
+    hostRoutes(CORDIS, cordisJsonAnswer(cordis, cordisProjectUrl)),
+    hostRoutes(CORDIS_RESULT, cordisJsonAnswer(reports, cordisResultUrl)),
     ...(openaire
       ? [
           {

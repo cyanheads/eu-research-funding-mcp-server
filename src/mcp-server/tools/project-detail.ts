@@ -56,7 +56,10 @@ const ParticipantSchema = z
       ),
     name: z.string().describe('Legal name as published.'),
     short_name: z.string().nullable().describe('Short name.'),
-    country: z.string().nullable().describe('EU country code: EL is Greece, UK is Britain.'),
+    country: z
+      .string()
+      .nullable()
+      .describe('EU country code: EL is Greece, UK the United Kingdom.'),
     city: z.string().nullable().describe('City.'),
     nuts: z.string().nullable().describe('NUTS code of the region.'),
     role: z.string().describe(ROLE_MEANINGS),
@@ -133,10 +136,44 @@ const ReportSchema = z.object({
     .describe('The latest report in full, as the project wrote it.'),
 });
 
+const ArticlesSchema = z.object({
+  status: PartStatusSchema,
+  items: z
+    .array(
+      z
+        .object({
+          title: z.string().describe('Title of the article.'),
+          teaser: z.string().nullable().describe('Short summary published with the article.'),
+          url: z
+            .string()
+            .nullable()
+            .describe(
+              'Article page on CORDIS. Null for projectDescription entries, which have no standalone page.',
+            ),
+          kind: z
+            .string()
+            .nullable()
+            .describe(
+              'CORDIS article collection, such as brief, projectDescription, news, or resultsPack (which covers several projects).',
+            ),
+        })
+        .describe('An editorial article published by CORDIS about the project.'),
+    )
+    .describe('Editorial articles listed on the CORDIS project page, in the order of CORDIS.'),
+});
+
 const OutputsSchema = z.object({
   status: PartStatusSchema,
   total: z.number().nullable().describe('Outputs that OpenAIRE links to the project.'),
   counts_by_type: CountsByTypeSchema.nullable().describe('The same outputs by type.'),
+  project_deliverables: z
+    .number()
+    .int()
+    .nonnegative()
+    .nullable()
+    .describe(
+      'Publications with a copy typed "Project deliverable", included in counts_by_type.publication. Null when outputs are not covered or unavailable, or when the deliverable count could not be read.',
+    ),
   total_citations: z.number().nullable().describe(TOTAL_CITATIONS),
   most_cited: z
     .array(
@@ -144,6 +181,11 @@ const OutputsSchema = z.object({
         .object({
           title: z.string().describe('Title.'),
           type: z.enum(PRODUCT_TYPES).describe('Type of output.'),
+          resource_types: z
+            .array(z.string())
+            .describe(
+              'Distinct OpenAIRE instance types of the copies, such as Article or Project deliverable. Empty when none is published.',
+            ),
           published: z
             .string()
             .nullable()
@@ -218,6 +260,9 @@ export const PROJECT_DETAIL_FIELDS = {
     .describe('What include can add. Null while the data that would tell is not loaded.'),
   deliverables: DeliverablesSchema.optional().describe('Only when included.'),
   report: ReportSchema.optional().describe('Only when included.'),
+  articles: ArticlesSchema.optional().describe(
+    'Only when included. Editorial articles from CORDIS.',
+  ),
   outputs: OutputsSchema.optional().describe('Only when included. From OpenAIRE.'),
   links: LinksSchema.optional().describe('Only when included.'),
 };
@@ -241,10 +286,11 @@ function toParticipant(row: ProjectParticipant): Participant {
 type CitedOutput = z.infer<typeof OutputsSchema>['most_cited'][number];
 
 function toCitedOutput(product: Product): CitedOutput {
-  const { citation_count, doi, published, title, type, url, venue } = product;
+  const { citation_count, doi, published, resource_types, title, type, url, venue } = product;
   return {
     title: toPlainLine(title),
     type,
+    resource_types,
     published,
     venue: venue === null ? null : toPlainLine(venue),
     citation_count,
@@ -255,12 +301,14 @@ function toCitedOutput(product: Product): CitedOutput {
 
 function toOutputs({
   page,
+  project_deliverables,
   status,
 }: NonNullable<ProjectParts['outputs']>): ProjectDetail['outputs'] {
   return {
     status,
     total: page?.total ?? null,
     counts_by_type: page?.counts_by_type ?? null,
+    project_deliverables,
     total_citations: page?.total_citations ?? null,
     most_cited: page?.products.map(toCitedOutput) ?? [],
   };
@@ -297,7 +345,7 @@ export function toProjectDetail(
   { include, participants: listed, today }: DetailOptions,
 ): ProjectDetail {
   const { live, project } = found;
-  const { deliverables, outputs, report } = parts;
+  const { articles, deliverables, outputs, report } = parts;
   const facts = toProjectFacts(project, today);
   return {
     source: live ? 'cordis_live' : 'cordis_mirror',
@@ -312,13 +360,17 @@ export function toProjectDetail(
       .filter(({ role }) => listed === 'all' || role === 'coordinator')
       .map(toParticipant),
     available: {
-      deliverables: isAvailable(deliverables?.status, project.available.deliverables),
-      report: isAvailable(report?.status, project.available.report),
+      deliverables: isAvailable(
+        deliverables?.status,
+        parts.liveAvailable?.deliverables ?? project.available.deliverables,
+      ),
+      report: isAvailable(report?.status, parts.liveAvailable?.report ?? project.available.report),
     },
     ...(deliverables && {
       deliverables: { status: deliverables.status, items: deliverables.items },
     }),
-    ...(report && { report }),
+    ...(report && { report: { status: report.status, content: report.content } }),
+    ...(articles && { articles: { status: articles.status, items: articles.items } }),
     ...(outputs && { outputs: toOutputs(outputs) }),
     ...(include.has('links') && { links: toLinks(found, facts.cordis_url) }),
   };
@@ -375,6 +427,7 @@ function formatParticipants(project: ProjectDetail): string[] {
   const hasBoth = participants.some(
     (row) => row.net_eu_contribution_eur !== null && row.gross_eu_contribution_eur !== null,
   );
+  const hasUnfunded = participants.some(({ role }) => role === 'associatedPartner');
   return [
     `### Participants (${isAll ? count : `only the coordinator, of ${organizations}`})`,
     participants.length > 0
@@ -383,6 +436,11 @@ function formatParticipants(project: ProjectDetail): string[] {
     ...(hasBoth
       ? [
           "Net is an organization's own share. Gross is what the grant books to it, money for its linked third parties included, and usually 0 for a linked third party itself. They are two views of the same money and are never added.",
+        ]
+      : []),
+    ...(hasUnfunded
+      ? [
+          'An associatedPartner takes part without EU money of its own, so an amount of 0 there is not a missing one.',
         ]
       : []),
   ];
@@ -446,22 +504,56 @@ function formatReport(report: ProjectDetail['report']): string[] {
   ];
 }
 
+function formatArticles(articles: ProjectDetail['articles']): string[] {
+  if (!articles) return [];
+  const { items, status } = articles;
+  if (items.length === 0) {
+    return formatMissing('Articles', status, 'CORDIS lists articles on the live project page.');
+  }
+  return [
+    `### Articles (${formatCount(items.length)}), status ${status}`,
+    items
+      .map(({ kind, teaser, title, url }) => {
+        const label = url === null ? escapeMarkdownInline(title) : markdownLink(title, url);
+        const tag = kind === null ? '' : ` (${escapeMarkdownInline(kind)})`;
+        const summary = teaser === null ? '' : `: ${escapeMarkdownInline(teaser)}`;
+        return `- ${label}${tag}${summary}`;
+      })
+      .join('\n'),
+  ];
+}
+
 function formatCitedOutput(output: CitedOutput): string {
-  const { citation_count, doi, published, title, type, url, venue } = output;
+  const { citation_count, doi, published, resource_types, title, type, url, venue } = output;
   const label = url === null ? escapeMarkdownInline(title) : markdownLink(title, url);
   const cited = citation_count === null ? 'not stated' : formatCount(citation_count);
-  return `- ${label}: ${type}, ${formatText(published)}, venue ${formatText(venue)}, citations ${cited}, DOI ${formatText(doi)}`;
+  const kinds =
+    resource_types.length > 0
+      ? resource_types.map(escapeMarkdownInline).join(', ')
+      : 'none published';
+  return `- ${label}: ${type} (${kinds}), ${formatText(published)}, venue ${formatText(venue)}, citations ${cited}, DOI ${formatText(doi)}`;
 }
 
 function formatOutputs(outputs: ProjectDetail['outputs']): string[] {
   if (!outputs) return [];
-  const { counts_by_type: counts, most_cited, status, total, total_citations } = outputs;
+  const {
+    counts_by_type: counts,
+    most_cited,
+    project_deliverables,
+    status,
+    total,
+    total_citations,
+  } = outputs;
   if (!total || !counts) {
     return formatMissing('Outputs', status, 'OpenAIRE covers FP7, H2020, and HORIZON.');
   }
+  const deliverables =
+    project_deliverables === null
+      ? 'Project deliverables could not be counted.'
+      : `${countOf(project_deliverables, 'project deliverable', 'project deliverables')} included in publications.`;
   return [
     `### Outputs in OpenAIRE (${formatCount(total)}), status ${status}`,
-    `${formatCountsByType(counts)}. ${formatTotalCitations(total_citations)} ${most_cited.length > 0 ? 'Most cited:' : 'None of the most cited has a record that can be shown.'}`,
+    `${formatCountsByType(counts)}. ${deliverables} ${formatTotalCitations(total_citations)} ${most_cited.length > 0 ? 'Most cited:' : 'None of the most cited has a record that can be shown.'}`,
     ...(most_cited.length > 0 ? [most_cited.map(formatCitedOutput).join('\n')] : []),
   ];
 }
@@ -521,6 +613,7 @@ export function formatProjectDetail(project: ProjectDetail, requested: string): 
     ...formatParticipants(project),
     ...formatDeliverables(project.deliverables),
     ...formatReport(project.report),
+    ...formatArticles(project.articles),
     ...formatOutputs(project.outputs),
     ...formatLinks(project.links),
   ];

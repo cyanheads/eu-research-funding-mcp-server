@@ -46,17 +46,22 @@ const FAILURE: BuildFailure = {
 };
 
 describe('retries', () => {
-  it('come after 1, 5, 15, and 60 minutes, then every 6 hours, and after 1 minute again once a build worked', async () => {
+  /** Records failures with these codes, each at the time the one before said to try again. */
+  const waitsAfter = async (codes: readonly string[]) => {
     const waits: number[] = [];
-    const failAndReadWait = async () => {
-      await fail();
+    for (const code of codes) {
+      await fail(code);
       const failure = (await stateOf(paths, 'projects:HORIZON'))?.failure;
       const attemptAt = Date.parse(failure?.next_attempt_at ?? '');
       waits.push(attemptAt - Date.now());
       vi.setSystemTime(attemptAt);
-    };
-    for (let attempt = 0; attempt < 7; attempt += 1) await failAndReadWait();
-    expect(waits).toEqual([
+    }
+    return waits;
+  };
+
+  it('come after 1, 5, 15, and 60 minutes, then every 6 hours, and after 1 minute again once a build worked', async () => {
+    const codes = Array.from({ length: 7 }, () => 'unexpected_format');
+    expect(await waitsAfter(codes)).toEqual([
       MINUTE,
       5 * MINUTE,
       15 * MINUTE,
@@ -68,10 +73,24 @@ describe('retries', () => {
     expect((await stateOf(paths, 'projects:HORIZON'))?.attempts).toBe(7);
 
     await withStateStore(paths.state, (state) => state.finish('projects:HORIZON'));
-    waits.length = 0;
-    await failAndReadWait();
-    await failAndReadWait();
-    expect(waits).toEqual([MINUTE, 5 * MINUTE]);
+    expect(await waitsAfter(codes.slice(0, 2))).toEqual([MINUTE, 5 * MINUTE]);
+  });
+
+  it.each([
+    'source_unreachable',
+    'portal_unavailable',
+    'calls_not_loaded',
+    'disk_full',
+    'storage_error',
+  ])('stay an hour apart after %s, which can end at any time', async (code) => {
+    const waits = await waitsAfter(Array.from({ length: 6 }, () => code));
+    expect(waits.slice(3)).toEqual([HOUR, HOUR, HOUR]);
+  });
+
+  it('go by the cause of the last failure', async () => {
+    const early = Array.from({ length: 4 }, () => 'source_unreachable');
+    const waits = await waitsAfter([...early, 'corrupt_download', 'source_unreachable']);
+    expect(waits.slice(4)).toEqual([6 * HOUR, HOUR]);
   });
 
   it('count the attempt that runs in between, and show no failure while it runs', async () => {

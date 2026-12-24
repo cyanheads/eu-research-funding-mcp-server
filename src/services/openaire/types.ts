@@ -30,6 +30,9 @@ export const MAX_PROJECTS_PER_QUERY = 5;
 /** Most products in one page, OpenAIRE's own limit. */
 export const MAX_PRODUCTS_PER_PAGE = 100;
 
+/** OpenAIRE `instances[].type` label for a project deliverable. */
+export const PROJECT_DELIVERABLE_TYPE = 'Project deliverable';
+
 /**
  * An organization record. One that merges several institutions lists the identifiers of all of them,
  * with nothing to say which is its own, so every identifier is a list.
@@ -67,6 +70,8 @@ export interface ProductQuery {
   peer_reviewed: boolean | null;
   /** Restricts to projects of these programmes. Always at least one, since the EC also funds others. */
   programmes: OpenAireProgramme[];
+  /** True for deliverables only, false for everything else, null for no deliverable filter. */
+  project_deliverables: boolean | null;
   /** Grant numbers, at most {@link MAX_PROJECTS_PER_QUERY}. Empty for no project filter. */
   project_ids: string[];
   published_from: string | null;
@@ -103,6 +108,8 @@ export interface Product {
   projects: { acronym: string | null; id: string }[];
   /** OpenAIRE's date, which is 1 January when only the year is known. */
   published: string | null;
+  /** Distinct non-empty OpenAIRE instance types in first-seen order. */
+  resource_types: string[];
   title: string;
   type: ProductType;
   url: string | null;
@@ -120,6 +127,16 @@ export interface ProductPage {
   total_citations: number | null;
   /** Records of the page that do not have the form of a product, so that `products` lacks them. */
   unreadable: number;
+}
+
+/** Per-call scheduling options for {@link OpenAireClient.searchProducts}. */
+export interface SearchProductsOptions {
+  /**
+   * Optional lookups (such as deliverable counts alongside a project read) yield to primary
+   * requests in the OpenAIRE queue, cap at one in flight, fail fast during a cooldown or quota
+   * pause, and run once within a shorter budget.
+   */
+  readonly isOptional?: boolean;
 }
 
 /**
@@ -144,7 +161,11 @@ export interface OpenAireClient {
    * Also rejects with `ValidationError`, reason `invalid_cursor`, for a cursor that is damaged or
    * belongs to another query, and with `ValidationError` for a value that OpenAIRE refuses.
    */
-  searchProducts(query: ProductQuery, request: LiveRequest): Promise<ProductPage>;
+  searchProducts(
+    query: ProductQuery,
+    request: LiveRequest,
+    options?: SearchProductsOptions,
+  ): Promise<ProductPage>;
 }
 
 /** Issues bearer tokens for the operator's OpenAIRE service account. */
