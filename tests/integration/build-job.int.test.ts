@@ -7,9 +7,11 @@
  */
 
 import { spawn } from 'node:child_process';
+import { once } from 'node:events';
 import { mkdtempSync, readdirSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { createInterface } from 'node:readline';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { beforeAll, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { acquireBuildLock, isBuildLockHeld } from '@/services/mirror/build-lock.js';
@@ -129,6 +131,18 @@ describe('a build job in a process', () => {
       { level: 'info', message: 'Loaded a dataset.', data: { dataset: DATASET, rows: 2 } },
     ]);
     expect(readdirSync(paths.downloads)).toEqual([]);
+  });
+
+  it('gives a sign of life at its start', async () => {
+    serve(100);
+    const job = spawn(process.execPath, [...process.execArgv, fileURLToPath(jobFile), DATASET], {
+      stdio: ['pipe', 'ignore', 'pipe'],
+    });
+    onTestFinished(() => {
+      job.kill('SIGKILL');
+    });
+    const [first] = await once(createInterface({ input: job.stderr }), 'line');
+    expect(JSON.parse(first)).toEqual({ alive: true });
   });
 
   it('holds the lock until it is killed, and the next one goes on where the download ended', async () => {

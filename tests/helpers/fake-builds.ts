@@ -5,7 +5,7 @@
  */
 
 import { acquireBuildLock, type BuildLock } from '@/services/mirror/build-lock.js';
-import type { BuildExit, BuildRunner } from '@/services/mirror/build-runner.js';
+import type { BuildRunner, JobExit } from '@/services/mirror/build-runner.js';
 import type { MirrorPaths } from '@/services/mirror/paths.js';
 import { type StateStore, withStateStore } from '@/services/mirror/state-store.js';
 import type { BuildStep, DatasetId } from '@/services/mirror/types.js';
@@ -14,7 +14,7 @@ import { putCopy } from './mirror.js';
 /** A build under way. It ends with `exit()`, or when its runner is stopped. */
 export class FakeBuild {
   readonly dataset: DatasetId;
-  readonly #ended = Promise.withResolvers<BuildExit>();
+  readonly #ended = Promise.withResolvers<JobExit>();
   readonly ended = this.#ended.promise;
   readonly #lock: BuildLock;
   readonly #paths: MirrorPaths;
@@ -52,7 +52,7 @@ export class FakeBuild {
   }
 
   /** Ends the process, which frees the lock. */
-  exit(how: BuildExit): void {
+  exit(how: JobExit): void {
     this.#lock.release();
     this.#ended.resolve(how);
   }
@@ -88,7 +88,7 @@ export class FakeRunner implements BuildRunner {
     this.#paths = paths;
   }
 
-  async run(dataset: DatasetId): Promise<BuildExit> {
+  async run(dataset: DatasetId): Promise<JobExit> {
     if (this.#running) throw new Error('A build is already running.');
     const lock = await acquireBuildLock(this.#paths.buildLock);
     if (!lock) return 'lock_busy';

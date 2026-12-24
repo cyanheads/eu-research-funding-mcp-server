@@ -144,6 +144,19 @@ describe('a build that ends without saying how', () => {
     });
   });
 
+  it('because it was overdue says so, and the next dataset has its turn', async () => {
+    await queue.request(['calls', 'projects:HORIZON']);
+    const build = await runner.next();
+    await build.at('load');
+    build.exit('overdue');
+    expect((await runner.next()).dataset).toBe('projects:HORIZON');
+    expect((await stateOf(paths, 'calls'))?.failure).toMatchObject({
+      step: 'load',
+      code: 'build_overdue',
+      message: 'The build was ended at the step "load", after 30 minutes without progress.',
+    });
+  });
+
   it('is not counted twice when it did record its failure', async () => {
     await queue.request(['calls']);
     await (await runner.next()).fail();

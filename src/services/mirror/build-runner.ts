@@ -15,6 +15,7 @@ import {
   JobLogRecord,
   type JobMessage,
   type JobWorkerData,
+  SignOfLife,
   STOP_MESSAGE,
 } from './build-job.js';
 import type { BuildLog, DatasetId } from './types.js';
@@ -22,13 +23,23 @@ import type { BuildLog, DatasetId } from './types.js';
 /** How a build ended. `lock_busy` means that another process is building in the same directory. */
 export type BuildExit = 'failed' | 'finished' | 'lock_busy';
 
+/** How a job ended. One that is `overdue` was ended by the runner and wrote no cause. */
+export type JobExit = BuildExit | 'overdue';
+
+/**
+ * How long a job may be busy with one file. The largest takes about a minute on a current computer.
+ * Waiting for a source does not count, since the job gives signs of life meanwhile.
+ */
+export const BUSY_LIMIT_MINUTES = 30;
+
 export interface BuildRunner {
   /**
    * Builds one dataset and resolves when the job has ended, however it ended. The job marks a
    * finished dataset as done in `state.sqlite` and writes the cause of a failure there, unless it
-   * died before it could. One job runs at a time, and a call during another job throws.
+   * died before it could. One job runs at a time, and a call during another job throws. A job that
+   * is busy with one file for {@link BUSY_LIMIT_MINUTES} is ended.
    */
-  run(dataset: DatasetId): Promise<BuildExit>;
+  run(dataset: DatasetId): Promise<JobExit>;
   /** Asks the running job to stop, ends it by force after 5 seconds, and resolves once it is gone. */
   stop(): Promise<void>;
 }
@@ -65,8 +76,14 @@ function jobEnvironment(): NodeJS.ProcessEnv {
   return { ...process.env, OPENAIRE_CLIENT_ID: '', OPENAIRE_CLIENT_SECRET: '' };
 }
 
-/** Passes a line of the job's stderr on. One that is no log record comes from the runtime itself. */
-function relayLine(line: string, log: BuildLog): void {
+/** What the runner does with what a job says. */
+interface JobEvents {
+  readonly log: BuildLog;
+  onSignOfLife(): void;
+}
+
+/** Passes a line of the job's stderr on. One in no known form comes from the runtime itself. */
+function relayLine(line: string, { log, onSignOfLife }: JobEvents): void {
   let content: unknown;
   try {
     content = JSON.parse(line);
@@ -75,10 +92,12 @@ function relayLine(line: string, log: BuildLog): void {
   }
   const record = JobLogRecord.safeParse(content).data;
   if (record) log[record.level](record.message, record.data);
+  else if (SignOfLife.safeParse(content).success) onSignOfLife();
   else if (line.trim()) log.warning('The build job wrote to stderr.', { line });
 }
 
-function startProcess(dataset: DatasetId, log: BuildLog): Job {
+function startProcess(dataset: DatasetId, events: JobEvents): Job {
+  const { log } = events;
   const child = spawn(process.execPath, [...process.execArgv, JOB_FILE, dataset], {
     env: jobEnvironment(),
     stdio: ['pipe', 'ignore', 'pipe'],
@@ -86,7 +105,7 @@ function startProcess(dataset: DatasetId, log: BuildLog): Job {
   });
   // The pipe breaks when the job ends first.
   child.stdin.on('error', () => {});
-  createInterface({ input: child.stderr }).on('line', (line) => relayLine(line, log));
+  createInterface({ input: child.stderr }).on('line', (line) => relayLine(line, events));
 
   let isStopping = false;
 
@@ -117,7 +136,7 @@ function startProcess(dataset: DatasetId, log: BuildLog): Job {
   };
 }
 
-function startWorker(dataset: DatasetId, log: BuildLog): Job {
+function startWorker(dataset: DatasetId, { log, onSignOfLife }: JobEvents): Job {
   const workerData: JobWorkerData = { job: 'build-dataset', dataset };
   const worker = new Worker(JOB_FILE, { env: jobEnvironment(), workerData });
   // `ended` waits for the thread's exit, however it comes about.
@@ -128,6 +147,7 @@ function startWorker(dataset: DatasetId, log: BuildLog): Job {
 
   const { promise: ended, resolve } = Promise.withResolvers<BuildExit>();
   worker.on('message', (message: JobMessage) => {
+    if ('alive' in message) return onSignOfLife();
     if ('log' in message) {
       const { data, level, message: text } = message.log;
       log[level](text, data);
@@ -155,31 +175,70 @@ async function endsWithin(job: Job, limitMs: number): Promise<boolean> {
   }
 }
 
+/** Asks a job to stop, ends it by force if it does not, and resolves once it is gone. */
+async function endJob(job: Job): Promise<void> {
+  job.askToStop();
+  if (await endsWithin(job, STOP_GRACE_MS)) return;
+  job.terminate();
+  if (await endsWithin(job, TERMINATE_GRACE_MS)) return;
+  job.kill();
+  await job.ended;
+}
+
 /** Creates a runner. It starts nothing until `run()`. */
 export function createBuildRunner({ log }: BuildRunnerOptions): BuildRunner {
-  let job: Job | undefined;
+  /** Ends the running job, once however often it is called. Undefined while none runs. */
+  let endRunning: (() => Promise<void>) | undefined;
+
+  async function runJob(dataset: DatasetId): Promise<JobExit> {
+    let busyMinutes = 0;
+    const events: JobEvents = {
+      log,
+      onSignOfLife() {
+        busyMinutes = 0;
+      },
+    };
+    // The executable of an Electron app is the app itself, so nothing is started from it.
+    const start = process.versions.electron ? startWorker : startProcess;
+    const job = start(dataset, events);
+    let ending: Promise<void> | undefined;
+    const end = () => {
+      ending ??= endJob(job);
+      return ending;
+    };
+    endRunning = end;
+
+    let isOverdue = false;
+    // Counts minutes one by one, so that the time a computer sleeps is not among them.
+    const watch = setInterval(() => {
+      busyMinutes += 1;
+      if (busyMinutes < BUSY_LIMIT_MINUTES || ending) return;
+      isOverdue = true;
+      log.warning(
+        `A build job is being ended after ${BUSY_LIMIT_MINUTES} minutes without a sign of life.`,
+        { dataset },
+      );
+      end();
+    }, 60_000);
+    watch.unref();
+    try {
+      const exit = await job.ended;
+      await ending;
+      return isOverdue && exit === 'failed' ? 'overdue' : exit;
+    } finally {
+      clearInterval(watch);
+      endRunning = undefined;
+    }
+  }
+
   return {
     run(dataset) {
-      if (job) throw new Error('A build job is already running.');
-      // The executable of an Electron app is the app itself, so nothing is started from it.
-      const started = process.versions.electron
-        ? startWorker(dataset, log)
-        : startProcess(dataset, log);
-      job = started;
-      return started.ended.finally(() => {
-        job = undefined;
-      });
+      if (endRunning) throw new Error('A build job is already running.');
+      return runJob(dataset);
     },
 
     async stop() {
-      if (!job) return;
-      const running = job;
-      running.askToStop();
-      if (await endsWithin(running, STOP_GRACE_MS)) return;
-      running.terminate();
-      if (await endsWithin(running, TERMINATE_GRACE_MS)) return;
-      running.kill();
-      await running.ended;
+      await endRunning?.();
     },
   };
 }

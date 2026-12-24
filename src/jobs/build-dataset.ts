@@ -16,9 +16,12 @@ import { createPortalClient } from '@/services/calls/portal-client.js';
 import { describeFailure } from '@/services/mirror/build-failure.js';
 import {
   EXIT_CODES,
+  giveSignsOfLife,
+  type JobLogRecord,
   type JobMessage,
   type JobWorkerData,
   relayingLog,
+  type SignOfLife,
   STOP_MESSAGE,
 } from '@/services/mirror/build-job.js';
 import { acquireBuildLock, type BuildLock } from '@/services/mirror/build-lock.js';
@@ -272,8 +275,11 @@ async function runAsProcess(): Promise<never> {
   // Without a parent nobody reads the log.
   process.stderr.on('error', () => {});
 
+  const send = (line: JobLogRecord | SignOfLife) =>
+    process.stderr.write(`${JSON.stringify(line)}\n`);
+  giveSignsOfLife(send);
   const exit = await buildDataset(process.argv[2] as DatasetId, {
-    log: relayingLog((record) => process.stderr.write(`${JSON.stringify(record)}\n`)),
+    log: relayingLog(send),
     signal: stopping.signal,
   });
   await new Promise((resolve) => process.stderr.write('', resolve));
@@ -291,6 +297,7 @@ async function runAsWorker(server: MessagePort, dataset: DatasetId): Promise<voi
   server.on('message', (message) => {
     if (message === STOP_MESSAGE) stopping.abort();
   });
+  giveSignsOfLife(send);
   const exit = await buildDataset(dataset, {
     log: relayingLog((log) => send({ log })),
     signal: stopping.signal,

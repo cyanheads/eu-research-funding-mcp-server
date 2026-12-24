@@ -6,7 +6,7 @@
  */
 
 import { isBuildLockHeld } from './build-lock.js';
-import type { BuildRunner } from './build-runner.js';
+import { BUSY_LIMIT_MINUTES, type BuildRunner } from './build-runner.js';
 import type { MirrorPaths } from './paths.js';
 import { type BuildRecord, withStateStore } from './state-store.js';
 import type { BuildLog, DatasetId } from './types.js';
@@ -87,7 +87,7 @@ export function createBuildQueue({ log, paths, runner }: BuildQueueOptions): Bui
       const exit = await runner.run(dataset);
       if (isStopped) return;
       if (exit === 'lock_busy') return startIn(LOCK_RECHECK_MS);
-      if (exit === 'failed') await recordDeath(dataset);
+      if (exit !== 'finished') await recordDeath(dataset, exit);
     }
   }
 
@@ -111,14 +111,19 @@ export function createBuildQueue({ log, paths, runner }: BuildQueueOptions): Bui
   }
 
   /**
-   * Records the failure of a job that ended without a last word of its own, as one that was killed
-   * does. A job that crashed after it wrote that the dataset is done has not failed.
+   * Records the failure of a job that ended without a last word of its own, as one that was ended
+   * by force does. A job that crashed after it wrote that the dataset is done has not failed.
    */
-  async function recordDeath(dataset: DatasetId): Promise<void> {
+  async function recordDeath(dataset: DatasetId, exit: 'failed' | 'overdue'): Promise<void> {
     await withStateStore(paths.state, (state) => {
       const record = state.records().find((entry) => entry.dataset === dataset);
       if (record && (record.state === 'done' || isWaitingForRetry(record))) return;
       const step = record?.step ?? 'check';
+      if (exit === 'overdue') {
+        const message = `The build was ended at the step "${step}", after ${BUSY_LIMIT_MINUTES} minutes without progress.`;
+        state.recordFailure(dataset, step, 'build_overdue', message);
+        return;
+      }
       const message = `The build process ended without a result at the step "${step}".`;
       state.recordFailure(dataset, step, 'build_ended', message);
     });

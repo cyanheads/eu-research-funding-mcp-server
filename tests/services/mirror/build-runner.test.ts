@@ -154,6 +154,76 @@ describe('a job process', () => {
   });
 });
 
+describe('a job that gives no sign of life', () => {
+  const MINUTE = 60_000;
+  const sign = `${JSON.stringify({ alive: true })}\n`;
+
+  /** Writes to stderr and waits until the runner has read it. */
+  async function write(child: FakeChild, text: string): Promise<void> {
+    child.stderr.write(text);
+    await new Promise((resolve) => setImmediate(resolve));
+  }
+
+  it('for 30 minutes is asked to end, then ended by force, and is overdue', async () => {
+    const child = new FakeChild();
+    const run = runner.run('projects:HORIZON');
+    await vi.advanceTimersByTimeAsync(29 * MINUTE);
+    await write(child, sign);
+    await vi.advanceTimersByTimeAsync(29 * MINUTE);
+    expect(child.stdin.writableEnded).toBe(false);
+    await vi.advanceTimersByTimeAsync(MINUTE);
+    expect(child.stdin.writableEnded).toBe(true);
+    expect(child.signals).toEqual([]);
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(child.signals).toEqual(['SIGTERM']);
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(child.signals).toEqual(['SIGTERM', 'SIGKILL']);
+    await child.close(null, 'SIGKILL');
+    expect(await run).toBe('overdue');
+    expect(vi.getTimerCount()).toBe(0);
+    expect(log.records).toEqual([
+      {
+        level: 'warning',
+        message: 'A build job is being ended after 30 minutes without a sign of life.',
+        data: { dataset: 'projects:HORIZON' },
+      },
+    ]);
+  });
+
+  it('goes on for hours while it gives one now and then, which the log leaves out', async () => {
+    const child = new FakeChild();
+    const run = runner.run('projects:HORIZON');
+    for (let hour = 0; hour < 5; hour++) {
+      await vi.advanceTimersByTimeAsync(29 * MINUTE);
+      await write(child, sign);
+    }
+    expect(child.stdin.writableEnded).toBe(false);
+    await child.close(0);
+    expect(await run).toBe('finished');
+    expect(log.records).toEqual([]);
+  });
+
+  it('is not overdue when it finished in the end', async () => {
+    const child = new FakeChild();
+    const run = runner.run('calls');
+    await vi.advanceTimersByTimeAsync(30 * MINUTE);
+    await child.close(0);
+    expect(await run).toBe('finished');
+  });
+
+  it('is ended once when the server stops meanwhile', async () => {
+    const child = new FakeChild();
+    const run = runner.run('calls');
+    await vi.advanceTimersByTimeAsync(30 * MINUTE);
+    const stopped = runner.stop();
+    await vi.advanceTimersByTimeAsync(6_000);
+    expect(child.signals).toEqual(['SIGTERM', 'SIGKILL']);
+    await child.close(null, 'SIGKILL');
+    await stopped;
+    await run;
+  });
+});
+
 describe('stop', () => {
   it('has nothing to do when no job runs', async () => {
     await runner.stop();
@@ -254,6 +324,21 @@ describe('a job inside an Electron app', () => {
         data: { dataset: 'calls', problem: 'RangeError: Out of memory.' },
       },
     ]);
+  });
+
+  it('is overdue after 30 minutes without a sign of life', async () => {
+    const run = runner.run('calls');
+    const thread = FakeWorker.last;
+    await vi.advanceTimersByTimeAsync(29 * 60_000);
+    thread.say({ alive: true });
+    await vi.advanceTimersByTimeAsync(29 * 60_000);
+    expect(thread.received).toEqual([]);
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(thread.received).toEqual(['stop']);
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(thread.isTerminated).toBe(true);
+    thread.exit();
+    expect(await run).toBe('overdue');
   });
 
   it('is asked to stop, and ended by force after 5 seconds', async () => {
