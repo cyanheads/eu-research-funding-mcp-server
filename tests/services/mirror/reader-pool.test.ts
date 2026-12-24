@@ -1,21 +1,26 @@
 /**
- * @fileoverview Tests for how reads share the readers: their order, what happens to one that is given
- * up, and which reader comes after one that ended.
+ * @fileoverview Tests for how reads share the readers: their order, the reader that long ones leave to
+ * the others, what happens to one that is given up, and which reader comes after one that ended.
  * @module tests/services/mirror/reader-pool.test
  */
 
 import { internalError, JsonRpcErrorCode, type McpError } from '@cyanheads/mcp-ts-core/errors';
 import { beforeEach, describe, expect, it } from 'vitest';
-import type { ReaderPool } from '@/services/mirror/read-ops.js';
+import type { ReaderPool, ReadOpName, RowOpName } from '@/services/mirror/read-ops.js';
 import type { ReadRequest } from '@/services/mirror/read-protocol.js';
 import { poolOfReaders } from '@/services/mirror/reader-pool.js';
 import type { Reader } from '@/services/mirror/reader-thread.js';
 
-/** A reader whose replies the test gives. Like a real one it takes one request at a time. */
+/**
+ * A reader whose replies the test gives. Like a real one it takes one request at a time, and is there
+ * for some time after it has ended.
+ */
 class FakeReader implements Reader {
   #endedBy: McpError | null = null;
+  readonly #gone = Promise.withResolvers<void>();
+  isGone = false;
   #owed: PromiseWithResolvers<unknown> | null = null;
-  /** What it was asked: the first project of a read, or the kind of any other request. */
+  /** What it was asked: the name of a read, or the kind of any other request. */
   readonly asked: string[] = [];
 
   get hasEnded(): boolean {
@@ -30,9 +35,17 @@ class FakeReader implements Reader {
     return this.#owed.promise;
   }
 
-  async end(reason: McpError): Promise<void> {
+  end(reason: McpError): Promise<void> {
     this.#endedBy ??= reason;
     this.#take()?.reject(this.#endedBy);
+    return this.#gone.promise;
+  }
+
+  /** Is gone for good, after it has ended. */
+  leave(): void {
+    if (!this.#endedBy) throw new Error('This reader has not ended.');
+    this.isGone = true;
+    this.#gone.resolve();
   }
 
   #take(): PromiseWithResolvers<unknown> | null {
@@ -53,7 +66,7 @@ class FakeReader implements Reader {
 }
 
 function nameOf({ args }: Extract<ReadRequest, { kind: 'read' }>): string {
-  return 'projects' in args && args.projects ? (args.projects[0] ?? '') : '';
+  return 'name' in args ? String(args.name) : '';
 }
 
 let readers: FakeReader[];
@@ -67,17 +80,27 @@ beforeEach(() => {
 
 function poolOf(size: number): ReaderPool {
   return poolOfReaders(size, () => {
+    if (readers.filter(({ isGone }) => !isGone).length >= size) {
+      throw new Error('There are already as many readers as the pool has places.');
+    }
     const reader = new FakeReader();
     readers.push(reader);
     return reader;
   });
 }
 
-const read = (pool: ReaderPool, name: string, signal = patient): Promise<unknown> =>
-  pool.read('cordis.identifyProjects', { projects: [name] }, signal);
+const readAs = (pool: ReaderPool, op: ReadOpName, name: string, signal = patient) =>
+  pool.read(op, { name } as never, signal) as Promise<unknown>;
 
-const readRows = (pool: ReaderPool, signal = patient) =>
-  pool.readRows('cordis.projectRows', { cohort: {} as never }, signal)[Symbol.asyncIterator]();
+const read = (pool: ReaderPool, name: string, signal = patient) =>
+  readAs(pool, 'cordis.identifyProjects', name, signal);
+
+/** A read of a kind that can take long. */
+const search = (pool: ReaderPool, name: string, signal = patient) =>
+  readAs(pool, 'cordis.searchProjects', name, signal);
+
+const readRows = (pool: ReaderPool, signal = patient, op: RowOpName = 'cordis.projectRows') =>
+  pool.readRows(op, { cohort: {} as never }, signal)[Symbol.asyncIterator]();
 
 /** Lets everything happen that waits for nothing but its turn. */
 const turn = () => new Promise((resolve) => setImmediate(resolve));
@@ -143,6 +166,141 @@ describe('reads', () => {
   });
 });
 
+describe('long reads', () => {
+  it('leave one reader of several to the others, and wait in their own order', async () => {
+    const pool = poolOf(3);
+    const long = ['A', 'B', 'C', 'D'].map((name) => search(pool, name));
+    const short = ['a', 'b'].map((name) => read(pool, name));
+    await turn();
+    expect(asked()).toEqual([['A'], ['B'], ['a']]);
+    readers[2]?.reply('done');
+    await turn();
+    expect(asked()).toEqual([['A'], ['B'], ['a', 'b']]);
+    readers[2]?.reply('done');
+    await Promise.all(short);
+    await turn();
+    expect(asked()).toEqual([['A'], ['B'], ['a', 'b']]);
+    readers[1]?.reply('done');
+    await turn();
+    readers[0]?.reply('done');
+    await turn();
+    expect(asked()).toEqual([
+      ['A', 'D'],
+      ['B', 'C'],
+      ['a', 'b'],
+    ]);
+    for (const reader of readers) reader.reply('done');
+    await Promise.all(long);
+  });
+
+  it('go before others that came later, once they may run', async () => {
+    const pool = poolOf(2);
+    const results = [search(pool, 'A'), read(pool, 'a'), search(pool, 'B'), read(pool, 'b')];
+    await turn();
+    expect(asked()).toEqual([['A'], ['a']]);
+    readers[0]?.reply('done');
+    await turn();
+    expect(asked()).toEqual([['A', 'B'], ['a']]);
+    readers[1]?.reply('done');
+    await turn();
+    expect(asked()).toEqual([
+      ['A', 'B'],
+      ['a', 'b'],
+    ]);
+    for (const reader of readers) reader.reply('done');
+    await Promise.all(results);
+  });
+
+  it('do not keep the others from using every reader', async () => {
+    const pool = poolOf(3);
+    const results = ['a', 'b', 'c'].map((name) => read(pool, name));
+    await turn();
+    expect(asked()).toEqual([['a'], ['b'], ['c']]);
+    for (const reader of readers) reader.reply('done');
+    await Promise.all(results);
+  });
+
+  it('have the reader of a pool of one, in turn with the others', async () => {
+    const pool = poolOf(1);
+    const results = [search(pool, 'A'), read(pool, 'a'), search(pool, 'B')];
+    for (const _ of results) {
+      await turn();
+      readers[0]?.reply('done');
+    }
+    await Promise.all(results);
+    expect(asked()).toEqual([['A', 'a', 'B']]);
+  });
+
+  it.each<ReadOpName>([
+    'cordis.analyzeFunding',
+    'cordis.rankOrganizations',
+    'cordis.searchDocuments',
+    'cordis.searchProjects',
+  ])('are those of %s', async (op) => {
+    const pool = poolOf(2);
+    const results = [readAs(pool, op, 'A'), readAs(pool, op, 'B'), read(pool, 'a')];
+    await turn();
+    expect(asked()).toEqual([['A'], ['a']]);
+    for (const _ of results) {
+      for (const reader of readers) reader.reply('done');
+      await turn();
+    }
+    await Promise.all(results);
+  });
+
+  it.each<RowOpName>(['cordis.participationRows', 'cordis.projectRows'])(
+    'are those of %s, for as long as the caller takes the batches',
+    async (op) => {
+      const pool = poolOf(2);
+      const rows = readRows(pool, patient, op);
+      const first = rows.next();
+      const next = search(pool, 'B');
+      await turn();
+      readers[0]?.reply([1]);
+      await first;
+      const short = read(pool, 'a');
+      await turn();
+      expect(asked()).toEqual([['rows'], ['a']]);
+      readers[1]?.reply('done');
+      await short;
+      const end = rows.next();
+      await turn();
+      readers[0]?.reply(null);
+      await end;
+      await turn();
+      expect(asked()).toEqual([['rows', 'next', 'B'], ['a']]);
+      readers[0]?.reply('done');
+      await next;
+    },
+  );
+
+  it.each<ReadOpName>([
+    'calls.get',
+    'calls.loaded',
+    'calls.reference',
+    'calls.search',
+    'cordis.documents',
+    'cordis.fundedByTopic',
+    'cordis.getProjects',
+    'cordis.identifyProjects',
+    'cordis.loaded',
+    'cordis.lookupFilters',
+    'cordis.lookupOrganizations',
+    'cordis.organizationProfile',
+    'cordis.reference',
+  ])('are not those of %s', async (op) => {
+    const pool = poolOf(2);
+    const results = [search(pool, 'A'), search(pool, 'B'), readAs(pool, op, 'a')];
+    await turn();
+    expect(asked()).toEqual([['A'], ['a']]);
+    for (const _ of results) {
+      for (const reader of readers) reader.reply('done');
+      await turn();
+    }
+    await Promise.all(results);
+  });
+});
+
 describe('a read that is given up', () => {
   it('before it began starts no reader', async () => {
     const pool = poolOf(1);
@@ -168,19 +326,168 @@ describe('a read that is given up', () => {
     expect(asked()).toEqual([['a', 'c']]);
   });
 
-  it('while it runs rejects at once, and the reader is free when it has replied', async () => {
+  it('while it runs rejects at once, and finishes when no other read waits', async () => {
+    const pool = poolOf(1);
+    const stop = new AbortController();
+    const given = read(pool, 'a', stop.signal);
+    await turn();
+    stop.abort(reason);
+    await expect(given).rejects.toBe(reason);
+    expect(readers[0]?.hasEnded).toBe(false);
+    readers[0]?.fail(new Error('Nobody hears this.'));
+    await turn();
+    const next = read(pool, 'b');
+    await turn();
+    readers[0]?.reply('B');
+    expect(await next).toBe('B');
+    expect(asked()).toEqual([['a', 'b']]);
+  });
+
+  it.each<[string, boolean]>([
+    ['already waits', true],
+    ['comes', false],
+  ])('while it runs ends the reader when another %s, which gets a new one', async (_, waits) => {
+    const pool = poolOf(1);
+    const stop = new AbortController();
+    const given = read(pool, 'a', stop.signal);
+    const early = waits ? read(pool, 'b') : null;
+    await turn();
+    expect(readers[0]?.hasEnded).toBe(false);
+    stop.abort(reason);
+    await expect(given).rejects.toBe(reason);
+    const next = early ?? read(pool, 'b');
+    await turn();
+    expect(readers[0]?.hasEnded).toBe(true);
+    // The new reader takes the place of the old one, and not one beside it.
+    expect(readers).toHaveLength(1);
+    readers[0]?.leave();
+    await turn();
+    expect(asked()).toEqual([['a'], ['b']]);
+    readers[1]?.reply('B');
+    expect(await next).toBe('B');
+  });
+
+  it('is one of several ends no more readers than there are reads waiting', async () => {
+    const pool = poolOf(3);
+    const stop = new AbortController();
+    const given = ['a', 'b', 'c'].map((name) => read(pool, name, stop.signal));
+    await turn();
+    stop.abort(reason);
+    await Promise.allSettled(given);
+    const ended = () => readers.filter(({ hasEnded }) => hasEnded).length;
+    expect(ended()).toBe(0);
+    const first = read(pool, 'd');
+    await turn();
+    expect(ended()).toBe(1);
+    const second = read(pool, 'e');
+    await turn();
+    expect(ended()).toBe(2);
+    // The third is done by itself, and serves the one that has waited longest.
+    readers[2]?.reply('Nobody hears this.');
+    await turn();
+    expect(asked()).toEqual([['a'], ['b'], ['c', 'd']]);
+    for (const reader of readers.slice(0, 2)) reader.leave();
+    await turn();
+    expect(asked()).toEqual([['a'], ['b'], ['c', 'd'], ['e']]);
+    for (const reader of readers.slice(2)) reader.reply('done');
+    expect(await Promise.all([first, second])).toEqual(['done', 'done']);
+  });
+
+  it('leaves the reader of a caller who still waits alone', async () => {
+    const pool = poolOf(2);
+    const stop = new AbortController();
+    const kept = read(pool, 'a');
+    const given = read(pool, 'b', stop.signal);
+    const waiting = ['c', 'd', 'e'].map((name) => read(pool, name));
+    await turn();
+    stop.abort(reason);
+    await expect(given).rejects.toBe(reason);
+    expect(readers.map(({ hasEnded }) => hasEnded)).toEqual([false, true]);
+    readers[0]?.reply('A');
+    expect(await kept).toBe('A');
+    readers[1]?.leave();
+    for (const _ of waiting) {
+      await turn();
+      for (const reader of readers) reader.reply('done');
+    }
+    expect(await Promise.all(waiting)).toEqual(['done', 'done', 'done']);
+    expect(asked()).toEqual([['a', 'c', 'e'], ['b'], ['d']]);
+  });
+
+  it('and is long counts as one until its reader is gone', async () => {
+    const pool = poolOf(3);
+    const stop = new AbortController();
+    const short = read(pool, 'a');
+    await turn();
+    readers[0]?.reply('done');
+    await short;
+    const given = search(pool, 'A', stop.signal);
+    const others = [search(pool, 'B'), search(pool, 'C')];
+    await turn();
+    // A reader is free, and not for a third long read.
+    expect(asked()).toEqual([['a', 'A'], ['B']]);
+    stop.abort(reason);
+    await expect(given).rejects.toBe(reason);
+    await turn();
+    expect(readers[0]?.hasEnded).toBe(true);
+    expect(asked()).toEqual([['a', 'A'], ['B']]);
+    readers[0]?.leave();
+    await turn();
+    expect(asked()).toEqual([['a', 'A'], ['B'], ['C']]);
+    for (const reader of readers) reader.reply('done');
+    await Promise.all(others);
+  });
+
+  it('and is short makes no room for a long one that waits for another long one', async () => {
+    const pool = poolOf(2);
+    const stop = new AbortController();
+    const long = [search(pool, 'A'), search(pool, 'B')];
+    const given = read(pool, 'a', stop.signal);
+    await turn();
+    stop.abort(reason);
+    await expect(given).rejects.toBe(reason);
+    await turn();
+    expect(readers.map(({ hasEnded }) => hasEnded)).toEqual([false, false]);
+    const short = read(pool, 'b');
+    await turn();
+    expect(readers.map(({ hasEnded }) => hasEnded)).toEqual([false, true]);
+    readers[1]?.leave();
+    await turn();
+    expect(asked()).toEqual([['A'], ['a'], ['b']]);
+    for (const _ of long) {
+      for (const reader of readers) reader.reply('done');
+      await turn();
+    }
+    await Promise.all([...long, short]);
+  });
+
+  it.each<[string, (stop: AbortController) => void]>([
+    [
+      'before its reply',
+      (stop) => {
+        stop.abort(reason);
+        readers[0]?.reply('A');
+      },
+    ],
+    [
+      'after its reply',
+      (stop) => {
+        readers[0]?.reply('A');
+        stop.abort(reason);
+      },
+    ],
+  ])('just %s rejects, and the next read is served all the same', async (_, happens) => {
     const pool = poolOf(1);
     const stop = new AbortController();
     const given = read(pool, 'a', stop.signal);
     const next = read(pool, 'b');
     await turn();
-    stop.abort(reason);
+    happens(stop);
     await expect(given).rejects.toBe(reason);
+    if (readers[0]?.hasEnded) readers[0].leave();
     await turn();
-    expect(asked()).toEqual([['a']]);
-    readers[0]?.fail(new Error('Nobody hears this.'));
-    await turn();
-    readers[0]?.reply('B');
+    expect(asked().flat()).toEqual(['a', 'b']);
+    readers.at(-1)?.reply('B');
     expect(await next).toBe('B');
   });
 });
@@ -261,7 +568,6 @@ describe('a batch read', () => {
       const stop = new AbortController();
       const rows = readRows(pool, stop.signal);
       const first = rows.next();
-      const waiting = read(pool, 'after');
       await turn();
       readers[0]?.reply([1]);
       await first;
@@ -274,11 +580,51 @@ describe('a batch read', () => {
       await turn();
       if (reply) readers[0]?.reply(null);
       await turn();
+      const after = read(pool, 'after');
+      await turn();
       readers[0]?.reply('done');
-      expect(await waiting).toBe('done');
+      expect(await after).toBe('done');
       expect(asked()).toEqual([all]);
     },
   );
+
+  it('that is given up while it waits ends the reader when another read waits too', async () => {
+    const pool = poolOf(1);
+    const stop = new AbortController();
+    const rows = readRows(pool, stop.signal);
+    const first = rows.next();
+    const waiting = read(pool, 'after');
+    await turn();
+    stop.abort(reason);
+    await expect(first).rejects.toBe(reason);
+    await turn();
+    expect(readers).toHaveLength(1);
+    readers[0]?.leave();
+    await turn();
+    expect(asked()).toEqual([['rows'], ['after']]);
+    readers[1]?.reply('done');
+    expect(await waiting).toBe('done');
+  });
+
+  it('that is given up and already stops is left to do so when another read comes', async () => {
+    const pool = poolOf(1);
+    const stop = new AbortController();
+    const rows = readRows(pool, stop.signal);
+    const first = rows.next();
+    await turn();
+    readers[0]?.reply([1]);
+    await first;
+    stop.abort(reason);
+    await turn();
+    const waiting = read(pool, 'after');
+    await turn();
+    expect(readers[0]?.hasEnded).toBe(false);
+    readers[0]?.reply(null);
+    await turn();
+    readers[0]?.reply('done');
+    expect(await waiting).toBe('done');
+    expect(asked()).toEqual([['rows', 'stop', 'after']]);
+  });
 
   it('that fails rejects, and is not stopped', async () => {
     const pool = poolOf(1);
@@ -299,13 +645,16 @@ describe('a batch read', () => {
 describe('a reader that ends', () => {
   const crashed = internalError('It crashed.');
 
-  it('under a read fails that read only, and the next one gets a new reader', async () => {
+  it('under a read fails that read only, and once it is gone the next one gets a new reader', async () => {
     const pool = poolOf(1);
     const first = read(pool, 'a');
     const second = read(pool, 'b');
     await turn();
-    await readers[0]?.end(crashed);
+    readers[0]?.end(crashed);
     await expect(first).rejects.toBe(crashed);
+    await turn();
+    expect(asked()).toEqual([['a']]);
+    readers[0]?.leave();
     await turn();
     expect(asked()).toEqual([['a'], ['b']]);
     readers[1]?.reply('B');
@@ -320,25 +669,48 @@ describe('a reader that ends', () => {
     await turn();
     readers[0]?.reply([1]);
     await first;
-    await readers[0]?.end(crashed);
+    readers[0]?.end(crashed);
     await expect(rows.next()).rejects.toBe(crashed);
+    readers[0]?.leave();
     await turn();
     readers[1]?.reply('done');
     expect(await waiting).toBe('done');
   });
 
-  it('while nobody uses it is replaced at the next read', async () => {
+  it('while nobody uses it is replaced at the next read, once it is gone', async () => {
     const pool = poolOf(1);
     const first = read(pool, 'a');
     await turn();
     readers[0]?.reply('A');
     await first;
     await turn();
-    await readers[0]?.end(crashed);
+    readers[0]?.end(crashed);
     const second = read(pool, 'b');
+    await turn();
+    expect(readers).toHaveLength(1);
+    readers[0]?.leave();
     await turn();
     readers[1]?.reply('B');
     expect(await second).toBe('B');
+  });
+
+  it('is counted among those that make room for the reads that wait', async () => {
+    const pool = poolOf(2);
+    const stop = new AbortController();
+    const given = read(pool, 'a', stop.signal);
+    const lost = read(pool, 'b');
+    await turn();
+    stop.abort(reason);
+    await expect(given).rejects.toBe(reason);
+    readers[1]?.end(crashed);
+    await expect(lost).rejects.toBe(crashed);
+    const next = read(pool, 'c');
+    await turn();
+    expect(readers[0]?.hasEnded).toBe(false);
+    readers[1]?.leave();
+    await turn();
+    readers[2]?.reply('C');
+    expect(await next).toBe('C');
   });
 
   it('is started anew for each read when it could not start before', async () => {
@@ -358,6 +730,24 @@ describe('a reader that ends', () => {
     readers[0]?.reply('C');
     expect(await results[2]).toBe('C');
   });
+
+  it('and has none to follow it fails the reads that waited for its place, one by one', async () => {
+    const cannotStart = new Error('No threads left.');
+    const pool = poolOfReaders(1, () => {
+      if (readers.length > 0) throw cannotStart;
+      const reader = new FakeReader();
+      readers.push(reader);
+      return reader;
+    });
+    const stop = new AbortController();
+    const given = read(pool, 'a', stop.signal);
+    const waiting = [read(pool, 'b'), search(pool, 'C')];
+    await turn();
+    stop.abort(reason);
+    await expect(given).rejects.toBe(reason);
+    readers[0]?.leave();
+    for (const result of waiting) await expect(result).rejects.toBe(cannotStart);
+  });
 });
 
 describe('close', () => {
@@ -371,7 +761,7 @@ describe('close', () => {
     readers[0]?.reply([1]);
     await batch;
     const outcomes = Promise.allSettled([running, waiting]);
-    await pool.close();
+    const closed = pool.close();
     for (const outcome of await outcomes) {
       expect(outcome).toMatchObject({ status: 'rejected', reason: SHUTTING_DOWN });
     }
@@ -379,6 +769,30 @@ describe('close', () => {
     await expect(rows.next()).rejects.toMatchObject(SHUTTING_DOWN);
     await expect(read(pool, 'c')).rejects.toMatchObject(SHUTTING_DOWN);
     await expect(readRows(pool).next()).rejects.toMatchObject(SHUTTING_DOWN);
+    for (const reader of readers) reader.leave();
+    await closed;
     expect(readers).toHaveLength(2);
+  });
+
+  it('waits for readers that already end, and starts none in their place', async () => {
+    const pool = poolOf(1);
+    const stop = new AbortController();
+    const given = read(pool, 'a', stop.signal);
+    const waiting = read(pool, 'b');
+    await turn();
+    stop.abort(reason);
+    await expect(given).rejects.toBe(reason);
+    expect(readers[0]?.hasEnded).toBe(true);
+    let isClosed = false;
+    const closed = pool.close().then(() => {
+      isClosed = true;
+    });
+    await expect(waiting).rejects.toMatchObject(SHUTTING_DOWN);
+    await turn();
+    expect(isClosed).toBe(false);
+    readers[0]?.leave();
+    await closed;
+    await turn();
+    expect(readers).toHaveLength(1);
   });
 });

@@ -87,6 +87,8 @@ export type RowOf<Op extends RowOpName> = RowOps[Op]['row'];
 
 /**
  * Runs reads away from the serving thread, one at a time per worker, in the order they were asked.
+ * Those that can take seconds use all workers of several but one, and wait for each other when they
+ * have them.
  *
  * Both methods reject with:
  * - the `McpError` the operation threw, with its code, message, and `data`.
@@ -97,7 +99,7 @@ export type RowOf<Op extends RowOpName> = RowOps[Op]['row'];
  * - `Timeout` 30 seconds after the read started running.
  * - `InternalError` when the worker ends while it runs the read, or the answer cannot be sent.
  * - the signal's reason when it aborts. A read that is already running finishes, and its answer is
- *   dropped.
+ *   dropped, unless another read needs its worker: then the worker is ended and replaced.
  */
 export interface ReaderPool {
   /** Ends every worker. Reads still waiting reject. */

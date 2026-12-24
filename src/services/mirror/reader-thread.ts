@@ -24,7 +24,10 @@ export interface Reader {
    * that. Rejects with the error of the read, or with the reason the reader has ended.
    */
   ask(request: ReadRequest): Promise<unknown>;
-  /** Ends the reader. A request without a reply rejects with `reason`. */
+  /**
+   * Ends the reader, if it has not ended yet, and resolves when its thread is gone. A request without
+   * a reply rejects with `reason` at once.
+   */
   end(reason: McpError): Promise<void>;
   /** An ended reader answers nothing any more, and another has to take its place. */
   readonly hasEnded: boolean;
@@ -37,8 +40,8 @@ export interface Reader {
  * `Timeout`, when the worker crashes, which rejects with `InternalError`, and when the worker cannot
  * start, which rejects with `ConfigurationError`, reason `mirror_unavailable`.
  *
- * Whoever waits for a reply gets it or an error at once in each case. The thread itself can only end
- * between two steps of SQLite.
+ * Whoever waits for a reply gets it or an error at once in each case. The thread itself ends when
+ * SQLite has done the step it is at on Bun, and the whole statement on Node.
  */
 export function startReaderThread({ calls, cordis }: ReaderWorkerData['readerPaths']): Reader {
   const workerData: ReaderWorkerData = { readerPaths: { calls, cordis } };
