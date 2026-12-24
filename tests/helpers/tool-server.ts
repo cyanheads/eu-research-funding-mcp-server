@@ -111,6 +111,13 @@ export interface Failure {
   text: string;
 }
 
+export interface Outcome {
+  /** JSON-RPC code of the error, or null for an answer. */
+  code: number | null;
+  /** The text of `content`. */
+  text: string;
+}
+
 export interface ServerSetup {
   /** Runs before every read of the local copy. With `replaceCopy()` it can change the data in between. */
   beforeRead?: (op: ReadOpName | RowOpName) => Promise<void> | void;
@@ -151,6 +158,8 @@ export interface ToolServer {
   /** Calls a tool that has to fail. The input can be one that its schema refuses. */
   failure(tool: Tool, input: object, options?: { signal?: AbortSignal }): Promise<Failure>;
   logged(): string;
+  /** Calls a tool that may do either. */
+  outcome(tool: Tool, input: object): Promise<Outcome>;
   /** Files of this server. Its state is its own, and other tests read the same data. */
   readonly paths: MirrorPaths;
   /** Raises the revision of a data file as a new load does. What the file holds stays the same. */
@@ -384,6 +393,12 @@ export function useToolServers(): { start(setup?: ServerSetup): Promise<ToolServ
           // As it is sent, without the fields that are undefined.
           const sent = JSON.stringify(result.structuredContent);
           return { data: JSON.parse(sent) as DataOf<T>, text };
+        },
+        async outcome(tool, input) {
+          const { result, text } = await call(tool, input);
+          if (!result.isError) return { code: null, text };
+          const { error } = result.structuredContent as { error: { code: number } };
+          return { code: error.code, text };
         },
         async failure(tool, input, options) {
           const { result, text } = await call(tool, input, options);
