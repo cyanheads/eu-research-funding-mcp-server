@@ -7,6 +7,7 @@
  */
 
 import TurndownService from 'turndown';
+import { prepareHtml } from './source-html.js';
 
 /** What the rules read of a DOM element. The project compiles without the DOM's own types. */
 interface HtmlElement {
@@ -66,6 +67,16 @@ function oneLine(content: string): string {
   return content.replace(/\s+/g, ' ').trim();
 }
 
+/** What is known of the text that is being converted. */
+interface TextState {
+  /** Converted content of each table cell, kept until its table is written. */
+  readonly cells: WeakMap<HtmlElement, string>;
+  /** Marker of each list item with the spaces before it, kept once its list has been read. */
+  readonly markers: WeakMap<HtmlElement, string>;
+  /** Places that merged cells have covered so far. */
+  mergedPlaces: number;
+}
+
 // --- Inline text ---
 
 /** Marks a text, with the spaces and line breaks at its ends outside. Whole blocks stay unmarked. */
@@ -92,6 +103,13 @@ const MARKS_AFTER = new RegExp(`^${NEXT_MARKS}`);
 /** Characters to look at beside a stretch: the markers of the other kinds, and a letter behind them. */
 const REACH = 8;
 
+/** A text without the spaces and punctuation at its end. */
+function withoutPunctuation(text: string): string {
+  let end = text.length;
+  while (end > 0 && /[\s.,:;!?]/.test(text.charAt(end - 1))) end -= 1;
+  return text.slice(0, end);
+}
+
 /** Makes one stretch of those that follow each other with nothing but spaces between them. */
 function joinStretches(markdown: string): string {
   // Twice, since joining one kind can bring stretches of another kind together.
@@ -114,7 +132,7 @@ function placeMarkers(markdown: string, { marker, open, close }: Mark): string {
     const before = markdown.slice(Math.max(0, at - REACH), at).replace(MARKS_BEFORE, '');
     const after = markdown.slice(end, end + REACH).replace(MARKS_AFTER, '');
     const meetsWord = startsWithWord(after);
-    const inner = meetsWord ? text.replace(/[\s.,:;!?]+$/, '') : text;
+    const inner = meetsWord ? withoutPunctuation(text) : text;
     const opens = startsWithWord(inner) || !endsWithWord(before);
     const closes = endsWithWord(inner) || !meetsWord;
     if (!opens || !closes || !/[\p{L}\p{N}]/u.test(inner)) return text;
@@ -153,38 +171,45 @@ interface ListItem {
   level: number;
 }
 
+/** Deepest level that an item's class can give it. The current editor has 8, and texts use 2. */
+const MAX_ITEM_LEVEL = 20;
+
 function readItem(node: HtmlElement, list: HtmlElement): ListItem {
   const kind = node.getAttribute('data-list') ?? (list.nodeName === 'OL' ? 'ordered' : 'bullet');
   const level = /\bql-indent-(\d+)\b/.exec(node.getAttribute('class') ?? '')?.[1];
-  return { kind: kind === 'ordered' ? 'ordered' : 'bullet', level: Number(level ?? 0) };
+  return {
+    kind: kind === 'ordered' ? 'ordered' : 'bullet',
+    level: Math.min(Number(level ?? 0), MAX_ITEM_LEVEL),
+  };
 }
 
 /**
- * Marker of a list item with the spaces before it. In the current editor's lists the items of every
+ * Works out the marker of every item of a list. In the current editor's lists the items of every
  * level are siblings, so the ones before an item give its depth and its number.
  */
-function itemMarker(node: HtmlElement, list: HtmlElement): string {
+function markItems(list: HtmlElement, markers: TextState['markers']): void {
   const open: { item: ListItem; marker: string; number: number }[] = [];
   const start = Number.parseInt(list.getAttribute('start') ?? '', 10) || 1;
-  for (const sibling of Array.from(list.children)) {
-    if (sibling.nodeName !== 'LI') continue;
-    const item = readItem(sibling, list);
+  for (const node of Array.from(list.children)) {
+    if (node.nodeName !== 'LI') continue;
+    const item = readItem(node, list);
     while ((open.at(-1)?.item.level ?? -1) > item.level) open.pop();
     const last = open.at(-1)?.item.level === item.level ? open.pop() : undefined;
     const first = open.length === 0 ? start : 1;
     const number = last?.item.kind === item.kind ? last.number + 1 : first;
-    open.push({ item, number, marker: item.kind === 'ordered' ? `${number}. ` : '- ' });
-    if (sibling === node) break;
+    const marker = item.kind === 'ordered' ? `${number}. ` : '- ';
+    const indent = open.reduce((width, above) => width + above.marker.length, 0);
+    markers.set(node, ' '.repeat(indent) + marker);
+    open.push({ item, number, marker });
   }
-  const own = open.pop()?.marker ?? '- ';
-  return ' '.repeat(open.reduce((width, { marker }) => width + marker.length, 0)) + own;
 }
 
-function listItem(content: string, node: HtmlElement): string {
+function listItem(content: string, node: HtmlElement, { markers }: TextState): string {
   const list = node.parentNode;
   const text = content.trim();
   if (text === '') return '';
-  const marker = list && LISTS.includes(list.nodeName) ? itemMarker(node, list) : '- ';
+  if (list && LISTS.includes(list.nodeName) && !markers.has(node)) markItems(list, markers);
+  const marker = markers.get(node) ?? '- ';
   return `\n${marker}${text.replaceAll('\n', `\n${' '.repeat(marker.length)}`)}\n`;
 }
 
@@ -194,9 +219,6 @@ function listBlock(content: string, node: HtmlElement): string {
 }
 
 // --- Tables ---
-
-/** Converted content of each table cell, kept until its table is written. */
-type CellTexts = WeakMap<HtmlElement, string>;
 
 function ownRows(table: HtmlElement): HtmlElement[] {
   return Array.from(table.getElementsByTagName('tr')).filter(
@@ -211,22 +233,39 @@ function span(cell: HtmlElement, name: 'colspan' | 'rowspan'): number {
 }
 
 /**
- * The cells of a table as rows of equal places. A cell that covers several places has its text in
- * the first one only, so an amount that covers three rows is not read as an amount for each.
+ * Places that the merged cells of a text can cover, and places up to which the rows of a table are
+ * filled up. The largest table of the portal has 1,980, and the merged cells of a text cover up to 126.
  */
-function readGrid(table: HtmlElement, texts: CellTexts): string[][] {
+const MAX_PLACES = 10_000;
+
+/**
+ * The cells of a table as rows of equal places. A cell that covers several places has its text in
+ * the first one only, so an amount that covers three rows is not read as an amount for each. One that
+ * would go past {@link MAX_PLACES} covers a single place.
+ */
+function readGrid(table: HtmlElement, state: TextState): string[][] {
   const rows = ownRows(table);
   const grid = rows.map((): string[] => []);
+  /** Columns and rows that a cell covers. */
+  const areaOf = (cell: HtmlElement, y: number): [columns: number, rows: number] => {
+    const columns = span(cell, 'colspan');
+    const below = Math.min(span(cell, 'rowspan'), rows.length - y);
+    const places = columns * below;
+    if (places === 1 || state.mergedPlaces + places > MAX_PLACES) return [1, 1];
+    state.mergedPlaces += places;
+    return [columns, below];
+  };
   for (const [y, row] of rows.entries()) {
     const line = grid[y] ?? [];
     let x = 0;
     for (const cell of Array.from(row.children)) {
       while (line[x] !== undefined) x += 1;
-      const end = x + span(cell, 'colspan');
-      for (const covered of grid.slice(y, y + span(cell, 'rowspan'))) {
+      const [columns, below] = areaOf(cell, y);
+      const end = x + columns;
+      for (const covered of grid.slice(y, y + below)) {
         for (let column = x; column < end; column += 1) covered[column] = '';
       }
-      line[x] = texts.get(cell)?.trim() ?? '';
+      line[x] = state.cells.get(cell)?.trim() ?? '';
       x = end;
     }
   }
@@ -234,12 +273,13 @@ function readGrid(table: HtmlElement, texts: CellTexts): string[][] {
 }
 
 function cellLine(content: string): string {
-  return oneLine(content.replace(/^\s*- /gm, '\u2022 ')).replaceAll('|', '\\|');
+  return oneLine(content.replace(/^[^\S\n]*- /gm, '\u2022 ')).replaceAll('|', '\\|');
 }
 
-function tableBlock(node: HtmlElement, texts: CellTexts): string {
-  const grid = readGrid(node, texts);
-  const width = Math.max(0, ...grid.map((line) => line.findLastIndex((text) => text) + 1));
+function tableBlock(node: HtmlElement, state: TextState): string {
+  const grid = readGrid(node, state);
+  const lengths = grid.map((line) => line.findLastIndex((text) => text) + 1);
+  const width = lengths.reduce((most, length) => Math.max(most, length), 0);
   // One column, or a table that holds tables, only places its content on the page.
   if (width < 2 || node.getElementsByTagName('table').length > 0) {
     return `\n\n${grid
@@ -247,8 +287,11 @@ function tableBlock(node: HtmlElement, texts: CellTexts): string {
       .filter((text) => text)
       .join('\n\n')}\n\n`;
   }
-  const lines = grid.map((line) => {
-    const cells = Array.from({ length: width }, (_, column) => cellLine(line[column] ?? ''));
+  // Below the header a row can end at its last text. Markdown takes the places after it as empty.
+  const isFilledUp = width * grid.length <= MAX_PLACES;
+  const lines = grid.map((line, y) => {
+    const length = isFilledUp || y === 0 ? width : lengths[y];
+    const cells = Array.from({ length: length ?? 0 }, (_, column) => cellLine(line[column] ?? ''));
     return `| ${cells.join(' | ')} |`;
   });
   lines.splice(1, 0, `|${' --- |'.repeat(width)}`);
@@ -257,8 +300,10 @@ function tableBlock(node: HtmlElement, texts: CellTexts): string {
 
 // --- Conversion ---
 
-function createConverter(): TurndownService {
-  const cells: CellTexts = new WeakMap();
+/** Returns a function that writes HTML as Markdown, with markers still as their stand-ins. */
+function createConverter(): (html: string) => string {
+  let state: TextState;
+  let converted: string;
   const service = new TurndownService({ headingStyle: 'atx', hr: '---', codeBlockStyle: 'fenced' });
   service.escape = escapeText;
   service.remove((node: HtmlElement) => ['STYLE', 'SCRIPT', 'XML'].includes(node.nodeName));
@@ -287,7 +332,7 @@ function createConverter(): TurndownService {
   });
   service.addRule('listItem', {
     filter: 'li',
-    replacement: (content, node: HtmlElement) => listItem(content, node),
+    replacement: (content, node: HtmlElement) => listItem(content, node, state),
   });
   service.addRule('list', {
     filter: ['ul', 'ol'],
@@ -296,15 +341,28 @@ function createConverter(): TurndownService {
   service.addRule('cell', {
     filter: ['td', 'th'],
     replacement: (content, node: HtmlElement) => {
-      cells.set(node, content);
+      state.cells.set(node, content);
       return '';
     },
   });
   service.addRule('table', {
     filter: 'table',
-    replacement: (_content, node: HtmlElement) => tableBlock(node, cells),
+    replacement: (_content, node: HtmlElement) => tableBlock(node, state),
   });
-  return service;
+  // Every text is wrapped in one `main`, and no other is left in it. {@link tidy} trims its content.
+  service.addRule('whole', {
+    filter: 'main',
+    replacement: (content) => {
+      converted = content;
+      return '';
+    },
+  });
+  return (html) => {
+    state = { cells: new WeakMap(), markers: new WeakMap(), mergedPlaces: 0 };
+    converted = '';
+    service.turndown(`<main>${prepareHtml(html)}</main>`);
+    return converted;
+  };
 }
 
 /** Removes the spaces and blank lines that empty elements leave behind. */
@@ -323,7 +381,7 @@ function tidy(markdown: string): string {
   return lines.join('\n').trimEnd();
 }
 
-let converter: TurndownService | undefined;
+let convert: ((html: string) => string) | undefined;
 
 /**
  * The text as Markdown. A table becomes a pipe table with its first row as the header, an image a
@@ -334,6 +392,6 @@ export function htmlToMarkdown(html: string): string {
   const text = html
     .replace(/&nbsp;|&#160;|&#xa0;|[\u00a0\u2028\u2029\v\f]/gi, ' ')
     .replace(/[\u200b\ufdd0-\ufdd5\ufeff]/g, '');
-  converter ??= createConverter();
-  return tidy(MARKS.reduce(placeMarkers, joinStretches(converter.turndown(text))));
+  convert ??= createConverter();
+  return tidy(MARKS.reduce(placeMarkers, joinStretches(convert(text))));
 }

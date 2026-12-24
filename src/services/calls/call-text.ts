@@ -16,7 +16,7 @@ const SUMMARY_CHARS = 400;
 export function markdownToText(markdown: string): string {
   return markdown
     .replaceAll(EMBEDDED_IMAGE, ' ')
-    .replace(/(?<!\\)\]\([a-z]+:[^)\s]*\)/gi, '')
+    .replace(/(?<!\\)\]\([a-z]+:[^()\s]*\)/gi, '')
     .replace(/^\|(?: --- \|)+$/gm, '')
     .replace(/^ *\|.*\|$/gm, (row) => row.replace(/(?<!\\)\|/g, ' '))
     .replace(/^ *(?:#{1,6}|-|\d+\.|>) /gm, '')

@@ -32,6 +32,12 @@ describe('markdownToText', () => {
       '<table><tr><td>Topic</td><td>Budget</td></tr><tr><td>A|B</td><td>5</td></tr></table>';
     expect(wordsOf(html)).toBe('Topic Budget\nA|B 5');
   });
+
+  it('keeps what only starts like the address of a link', () => {
+    const text = '](a:'.repeat(100_000);
+    expect(markdownToText(text)).toBe(text);
+    expect(markdownToText(`[b${text}](https://example.org)`)).toBe(`b${text}`);
+  });
 });
 
 describe('summarize', () => {

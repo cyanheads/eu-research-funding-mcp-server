@@ -7,8 +7,10 @@
 import { describe, expect, it } from 'vitest';
 import { htmlToMarkdown } from '@/services/calls/html-to-markdown.js';
 
+type FlatItem = [kind: 'bullet' | 'ordered', level: number, text: string];
+
 /** A list as the current editor writes it: every item a sibling, with its level in a class. */
-function flatList(...items: [kind: 'bullet' | 'ordered', level: number, text: string][]): string {
+function flatList(...items: FlatItem[]): string {
   const lines = items.map(([kind, level, text]) => {
     const indent = level === 0 ? '' : ` class="ql-indent-${level}"`;
     return `<li data-list="${kind}"${indent}><span class="ql-ui" contenteditable="false"></span>${text}</li>`;
@@ -132,6 +134,21 @@ describe('lists', () => {
     );
   });
 
+  it('can have items on 20 levels, and deeper ones stand on the last of them', () => {
+    const levels = Array.from({ length: 24 }, (_, level) => level);
+    const html = flatList(...levels.map((level): FlatItem => ['bullet', level, `item ${level}`]));
+    expect(htmlToMarkdown(html).split('\n')).toEqual(
+      levels.map((level) => `${'  '.repeat(Math.min(level, 20))}- item ${level}`),
+    );
+  });
+
+  it('number every item of a long list', () => {
+    const count = 25_000;
+    const lines = htmlToMarkdown(`<ol>${'<li>a</li>'.repeat(count)}</ol>`).split('\n');
+    expect(lines).toHaveLength(count);
+    expect([lines[0], lines.at(-1)]).toEqual(['1. a', `${count}. a`]);
+  });
+
   it('leave out empty items', () => {
     const html = '<ul><li>A</li><li> </li><li><br></li><li>B</li></ul>';
     const lines = htmlToMarkdown(html).split('\n');
@@ -195,6 +212,43 @@ describe('tables', () => {
   });
 });
 
+describe('a table larger than 10,000 places', () => {
+  it('has the merged cells that go past them in a single place', () => {
+    const wide = '<td colspan="950" rowspan="10">A</td>';
+    // The first one covers 9,500 places, and each of the others would go past 10,000.
+    const html = table([wide, wide, 'B'], ...Array.from({ length: 9 }, () => [wide, 'C']));
+    const [header = '', , ...rows] = htmlToMarkdown(html).split('\n');
+    const cells = (line: string) => line.slice(2, -2).split(' | ');
+    expect(cells(header)).toHaveLength(952);
+    expect(cells(header).filter((text) => text)).toEqual(['A', 'A', 'B']);
+    expect(rows).toHaveLength(9);
+    for (const row of rows) expect(cells(row).slice(948)).toEqual(['', '', 'A', 'C']);
+  });
+
+  it('counts the merged cells of every table of a text', () => {
+    const one = table(['<td colspan="1000">A</td>', 'B'], ['C', 'D']);
+    const headers = htmlToMarkdown(one.repeat(12)).match(/^\| A .*$/gm) ?? [];
+    const widths = headers.map((line) => line.split(' | ').length);
+    expect(widths).toEqual([...Array.from({ length: 10 }, () => 1001), 2, 2]);
+    expect(htmlToMarkdown(one).split('\n')[0]?.split(' | ')).toHaveLength(1001);
+  });
+
+  it('ends its rows at their last text, below a header that has every column', () => {
+    const names = Array.from({ length: 101 }, (_, n) => `c${n}`);
+    const rows = Array.from({ length: 99 }, (_, n) => [`r${n}`, '', 'x']);
+    const lines = htmlToMarkdown(table(names, ...rows)).split('\n');
+    expect(lines.slice(0, 3)).toEqual([
+      `| ${names.join(' | ')} |`,
+      `|${' --- |'.repeat(101)}`,
+      '| r0 |  | x |',
+    ]);
+    expect(lines).toHaveLength(101);
+    // One row fewer, and every row is filled up.
+    const [, , row = ''] = htmlToMarkdown(table(names, ...rows.slice(1))).split('\n');
+    expect(row).toBe(`| r1 |  | x |${'  |'.repeat(98)}`);
+  });
+});
+
 describe('links and images', () => {
   it.each([
     ['https://example.org/a b(1).pdf', '[text](https://example.org/a%20b%281%29.pdf)'],
@@ -229,6 +283,97 @@ describe('links and images', () => {
       ),
     ).toBe('![A \\[map\\]](https://example.org/a.png) [embedded image, see the portal page]');
   });
+});
+
+describe('elements nested in each other', () => {
+  const nested = (levels: number, html: string) =>
+    `${'<div>'.repeat(levels)}${html}${'</div>'.repeat(levels)}`;
+  const TEXT = '<p>One <b>two</b></p><ul><li>three</li></ul><p><img src="data:x"></p>';
+
+  it('are all there up to 100 levels', () => {
+    expect(htmlToMarkdown(nested(97, TEXT))).toBe(
+      'One **two**\n\n- three\n\n[embedded image, see the portal page]',
+    );
+  });
+
+  it('leave their words, line breaks, and images below that, and what follows is as ever', () => {
+    expect(htmlToMarkdown(`${nested(100, TEXT)}<p><b>Four</b></p>`)).toBe(
+      'One two\n\nthree\n\n[embedded image, see the portal page]\n\n**Four**',
+    );
+    // The end tags of what is left out end nothing else.
+    expect(htmlToMarkdown(nested(99, `<ul>${nested(3, 'One')}<li>two</li></ul>`))).toBe(
+      'One\n\ntwo',
+    );
+  });
+
+  it('can be nested any number of times', () => {
+    expect(htmlToMarkdown(`${nested(200_000, '<p>One</p>')}<p>Two</p>`)).toBe('One\n\nTwo');
+  });
+
+  it.each([
+    [
+      'paragraphs, items, and cells without end tags',
+      '<p>a<ul><li>b<li>c</ul><table><tr><td>d<td>e</table>',
+    ],
+    ['end tags without a start', '<p>a</p></div></b></li></p>'],
+    ['links and Word elements that never end', '<p><a name="x">a <o:p/><span>b</p>'],
+    ['tags in comments and styles', '<!-- <div><div> --><style><b><b></style><p>a</p>'],
+    ['tags in the value of an attribute', '<p title="<div><div>" class=\'<b>\'>a</p>'],
+  ])('do not grow deeper with %s', (_, html) => {
+    expect(htmlToMarkdown(`${html.repeat(200)}<p><b>End</b></p>`)).toMatch(/\n\n\*\*End\*\*$/);
+  });
+
+  it('are kept up to 500,000 levels in all, added up over the elements of a text', () => {
+    // Each word is on level 100, below 4,950 levels of the elements around it.
+    const parts = htmlToMarkdown(nested(99, '<b>w</b> '.repeat(6000))).split('\n\n');
+    const wordsOf = (part = '') => part.split(' ').length;
+    expect(parts).toHaveLength(2);
+    expect(parts.map(wordsOf)).toEqual([4950, 1050]);
+    expect(parts.map((part) => part.includes('**'))).toEqual([true, false]);
+  });
+});
+
+describe('a text with a very long part', () => {
+  const COUNT = 200_000;
+
+  it.each([
+    ['dots in marked text', `<b>${'.'.repeat(COUNT)}x</b>y`, `**${'.'.repeat(COUNT)}x**y`],
+    ['line breaks', `x${'<br>'.repeat(COUNT)}y`, 'x\n\ny'],
+    ['line breaks in an item', `<ul><li>x${'<br>'.repeat(COUNT / 4)}y</li></ul>`, '- x\n\n  y'],
+    [
+      'line breaks in a cell',
+      `<table><tr><td>x${'<br>'.repeat(COUNT)}y</td><td>z</td></tr></table>`,
+      '| x y | z |\n| --- | --- |',
+    ],
+    ['spaces of another kind', `x${'\u2003'.repeat(COUNT)}y`, `x${'\u2003'.repeat(COUNT)}y`],
+    ['preformatted spaces', `<pre><i>x${' '.repeat(COUNT)}\u2003</i>y</pre>`, '*x* \u2003y'],
+    ['code', `<pre>x <code> ${'y'.repeat(COUNT)}</code></pre>`, `x ${'y'.repeat(COUNT)}`],
+  ])('such as %s', (_, html, markdown) => {
+    expect(htmlToMarkdown(html)).toBe(markdown);
+  });
+});
+
+describe('preformatted text', () => {
+  it('keeps its line breaks, and each line is text', () => {
+    const html = '<p>Dates</p><pre>- May\n  <b>June</b>\r\n# July&#13;# August</pre>';
+    expect(htmlToMarkdown(html)).toBe('Dates\n\n\\- May  \n**June**  \n\\# July # August');
+  });
+
+  it('can hold code', () => {
+    expect(htmlToMarkdown('<pre><code>a_\nb*</code></pre><p>x <code>c*</code></p>')).toBe(
+      'a\\_  \nb\\*\n\nx `c*`',
+    );
+  });
+
+  it('does not end where a tag has a line break in it', () => {
+    expect(htmlToMarkdown('<pre>a <a\nhref="https://example.org">b</a>\nc</pre>')).toBe(
+      'a [b](https://example.org)  \nc',
+    );
+  });
+});
+
+it('a text can have a main part of its own', () => {
+  expect(htmlToMarkdown('<main><p>One</p></main></main><p>Two</p>')).toBe('One\n\nTwo');
 });
 
 describe('what an editor leaves behind', () => {
