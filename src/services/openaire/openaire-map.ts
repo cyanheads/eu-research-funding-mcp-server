@@ -1,0 +1,187 @@
+/**
+ * @fileoverview Maps OpenAIRE records to the shapes this server uses, dropping everything else.
+ * @module services/openaire/openaire-map
+ */
+
+import { z } from '@cyanheads/mcp-ts-core';
+import { serializationError } from '@cyanheads/mcp-ts-core/errors';
+import { isCalendarDate } from '@/services/text/dates.js';
+import { CITATION_CLASS_CODES } from './openaire-params.js';
+import {
+  CITATION_CLASSES,
+  type OpenAireOrganization,
+  PRODUCT_TYPES,
+  type Product,
+  type ProductOrganization,
+} from './types.js';
+
+const Text = z.string().nullish();
+const list = <T extends z.ZodType>(item: T) => z.array(item).nullish();
+const Pids = list(z.object({ scheme: Text, value: Text }));
+
+const OrganizationSchema = z.object({
+  alternativeNames: list(z.string()),
+  country: z.object({ code: Text }).nullish(),
+  id: z.string().min(1),
+  legalName: Text,
+  legalShortName: Text,
+  pids: Pids,
+});
+
+const ProductSchema = z.object({
+  authors: list(z.object({ fullName: Text })),
+  bestAccessRight: z.object({ label: Text }).nullish(),
+  container: z.object({ name: Text }).nullish(),
+  descriptions: list(z.string()),
+  id: z.string().min(1),
+  indicators: z
+    .object({
+      citationImpact: z
+        .object({ citationClass: Text, citationCount: z.number().nullish() })
+        .nullish(),
+    })
+    .nullish(),
+  instances: list(
+    z.object({
+      accessRight: z.object({ label: Text }).nullish(),
+      alternateIdentifiers: Pids,
+      refereed: Text,
+      urls: list(z.string()),
+    }),
+  ),
+  mainTitle: Text,
+  openAccessColor: Text,
+  organizations: list(z.object({ id: Text, legalName: Text, pids: Pids })),
+  otherTitles: list(z.string()),
+  pids: Pids,
+  projects: list(z.object({ acronym: Text, code: Text, funder: Text })),
+  publicationDate: Text,
+  publisher: Text,
+  type: z.enum(PRODUCT_TYPES),
+});
+
+type SourcePids = z.infer<typeof Pids>;
+type Instance = NonNullable<z.infer<typeof ProductSchema>['instances']>[number];
+
+/** Stands in for a title that the source does not publish. */
+const NO_TITLE = 'No title published';
+
+const EC = 'European Commission';
+
+/** Access rights as they come back, with the label that OpenAIRE documents and filters by. */
+const ACCESS_RIGHTS: ReadonlyMap<string, string> = new Map([
+  ['CLOSED', 'Closed Access'],
+  ['EMBARGO', 'Embargo'],
+  ['OPEN', 'Open Access'],
+  ['OPEN SOURCE', 'Open Source'],
+  ['RESTRICTED', 'Restricted'],
+  ['UNKNOWN', 'Unknown'],
+]);
+
+function published(text: string | null | undefined): string | null {
+  return text?.trim() ? text : null;
+}
+
+/** Distinct values of one scheme, in the order given. */
+function valuesOf(pids: SourcePids, scheme: string): string[] {
+  const values = (pids ?? []).flatMap((pid) =>
+    pid.scheme?.toLowerCase() === scheme && pid.value ? [pid.value] : [],
+  );
+  return [...new Set(values)];
+}
+
+/** The one value of a scheme, or null when a merged record lists several. */
+function onlyValue(pids: SourcePids, scheme: string): string | null {
+  const [value, another] = valuesOf(pids, scheme);
+  return value && !another ? value : null;
+}
+
+/** Null when no instance says. One peer-reviewed instance is what OpenAIRE's own filter asks for. */
+function isPeerReviewed(instances: Instance[]): boolean | null {
+  if (instances.some(({ refereed }) => refereed === 'peerReviewed')) return true;
+  return instances.some(({ refereed }) => refereed === 'nonPeerReviewed') ? false : null;
+}
+
+/** An address of the most open copy, else of any copy. */
+function urlOf(instances: Instance[], bestAccess: string | null | undefined): string | null {
+  const best = instances.filter(({ accessRight }) => accessRight?.label === bestAccess);
+  const url = [...best, ...instances].flatMap(({ urls }) => urls ?? []).find(Boolean);
+  // Some are stored escaped for HTML, which breaks their parameters.
+  return url?.replaceAll('&amp;', '&') ?? null;
+}
+
+/**
+ * Maps one record of a product response. Missing fields become null or empty lists, and a missing
+ * title becomes a text that says so, since the product still counts. Throws `SerializationError` for
+ * a record without an ID or of an unknown type.
+ */
+export function mapProduct(record: unknown): Product {
+  const parsed = ProductSchema.safeParse(record);
+  if (!parsed.success) {
+    throw serializationError('An OpenAIRE product has an unknown form.', undefined, {
+      cause: parsed.error,
+    });
+  }
+  const product = parsed.data;
+  const instances = product.instances ?? [];
+  const access = product.bestAccessRight?.label;
+  const impact = product.indicators?.citationImpact;
+  const date = product.publicationDate ?? '';
+  const alternates = instances.flatMap((instance) => instance.alternateIdentifiers ?? []);
+  return {
+    // The longest description comes first. Zenodo stores a reference list as one of them.
+    abstract:
+      product.descriptions?.find((text) => text.trim() && !text.startsWith('{"references"')) ??
+      null,
+    access_right: access ? (ACCESS_RIGHTS.get(access) ?? access) : null,
+    authors: (product.authors ?? []).flatMap(({ fullName }) => published(fullName) ?? []),
+    citation_class:
+      CITATION_CLASSES.find((name) => CITATION_CLASS_CODES[name] === impact?.citationClass) ?? null,
+    citation_count: impact?.citationCount ?? null,
+    // A DOI that only a repository reports is an alternate identifier, on a fifth of all products.
+    doi: valuesOf(product.pids, 'doi')[0] ?? valuesOf(alternates, 'doi')[0] ?? null,
+    open_access_colour: published(product.openAccessColor),
+    openaire_id: product.id,
+    organizations: (product.organizations ?? []).flatMap(
+      ({ id, legalName, pids }): ProductOrganization[] =>
+        id && legalName ? [{ id, name: legalName, ror: onlyValue(pids, 'ror') }] : [],
+    ),
+    peer_reviewed: isPeerReviewed(instances),
+    pids: (product.pids ?? []).flatMap(({ scheme, value }) =>
+      scheme && value ? [{ scheme, value }] : [],
+    ),
+    projects: (product.projects ?? []).flatMap(({ acronym, code, funder }) =>
+      code && funder === EC ? [{ id: code, acronym: published(acronym) }] : [],
+    ),
+    // The year 9999 stands for no date.
+    published: isCalendarDate(date) && !date.startsWith('9999') ? date : null,
+    title: published(product.mainTitle) ?? product.otherTitles?.find(published) ?? NO_TITLE,
+    type: product.type,
+    url: urlOf(instances, access),
+    // A journal or conference, else the publisher, which for data and software is the repository.
+    venue: published(product.container?.name) ?? published(product.publisher),
+  };
+}
+
+/** Maps one record of an organization response. Throws `SerializationError` for a record without an ID. */
+export function mapOrganization(record: unknown): OpenAireOrganization {
+  const parsed = OrganizationSchema.safeParse(record);
+  if (!parsed.success) {
+    throw serializationError('An OpenAIRE organization has an unknown form.', undefined, {
+      cause: parsed.error,
+    });
+  }
+  const { alternativeNames, country, id, legalName, legalShortName, pids } = parsed.data;
+  return {
+    alternative_names: alternativeNames ?? [],
+    // `UNKNOWN` where OpenAIRE has none.
+    country: country?.code?.length === 2 ? country.code : null,
+    id,
+    isni: valuesOf(pids, 'isni'),
+    legal_name: published(legalName),
+    pics: valuesOf(pids, 'pic').filter((pic) => /^\d{9}$/.test(pic)),
+    ror: valuesOf(pids, 'ror'),
+    short_name: published(legalShortName),
+    wikidata: valuesOf(pids, 'wikidata'),
+  };
+}

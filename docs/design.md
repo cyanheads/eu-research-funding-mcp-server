@@ -82,7 +82,7 @@ SQLite with FTS5 through the framework's `openSqliteHandle` (`@cyanheads/mcp-ts-
 
 ```text
 <mirror dir>/
-  downloads/            finished and partial downloads, removed once loaded
+  downloads/v1/         finished and partial downloads, removed once loaded
   v1/                   one directory per schema version
     calls.sqlite        calls and call details
     cordis.sqlite       projects, participations, organizations, documents
@@ -96,21 +96,23 @@ Calls live apart from CORDIS so the two refresh on their own schedules and a cal
 
 **Location.** `EURESEARCH_MIRROR_DIR`, else the user cache directory: `~/Library/Caches/eu-research-funding-mcp-server` (macOS), `${XDG_CACHE_HOME:-~/.cache}/eu-research-funding-mcp-server` (Linux), `%LOCALAPPDATA%\eu-research-funding-mcp-server\Cache` (Windows). The Docker image sets it to `/usr/src/app/.mirror`, to be mounted as a volume. The directory must be on a local disk. To move it, stop the server, move the directory, and set the variable. To remove it, delete the directory: everything in it is rebuilt from the sources. `list_reference` topic `coverage` reports the size on disk; the path goes to the startup log and never to a caller.
 
+Downloads are kept apart by schema version too: builds of two versions hold different locks, so they can run at the same time.
+
 **Size.** Measured, on disk after loading:
 
 | Data | Download | Load (Bun / Node) | Disk |
 |:--|--:|--:|--:|
-| Call list, 10,151 topics | 17.5 MB | 2.5 s / 3.3 s | 5 MB |
-| Call details, ~500 topics | ~5 MB | — | ~15 MB (estimate) |
+| Call list, 10,151 topics | 17.5 MB | 2.5 s / 3.3 s | 16 MB |
+| Call details, 495 topics | ~5 MB, about 990 requests the first time | 16 s, download included | 10 MB |
 | Projects, Horizon Europe | 38.6 MB | 5.6 s / 8.2 s | 153 MB |
 | Projects, H2020 | 55.3 MB | 8.4 s / 10.9 s | 186 MB |
-| Projects, FP7 | 34.4 MB | 5.6 s / — | 122 MB |
-| Projects, FP1 to FP6 together | 50.7 MB | 12.6 s / — | 258 MB |
-| **All nine programmes** | **179 MB** | **32 s / —** | **719 MB** |
-| Deliverables, H2020 and Horizon Europe | 20.1 MB | 2.9 s / — | 127 MB |
-| Reports, Horizon Europe and FP6 | 63.0 MB | 3.7 s / — | 129 MB |
-| Reports, H2020 and FP7 | 326.9 MB | — | ~690 MB (estimate, from the ratio of the other two) |
-| **Everything** | **~610 MB** | | **~1.7 GB (estimate)** |
+| Projects, FP7 | 34.4 MB | 5.5 s / 6.2 s | 124 MB |
+| Projects, FP1 to FP6 together | 50.7 MB | 11.8 s / 13.2 s | 262 MB |
+| **All nine programmes** | **179 MB** | **31 s / 34 s** | **730 MB** |
+| Deliverables, H2020 and Horizon Europe | 20.1 MB | 2.8 s / 4.0 s | 127 MB |
+| Reports, Horizon Europe and FP6 | 63.0 MB | 4.0 s / 4.0 s | 127 MB |
+| Reports, H2020 and FP7 | 326.9 MB | 32 s / 31 s | 942 MB |
+| **Everything** | **~610 MB** | **~70 s** | **1.9 GB** |
 
 ### 5.3 `cordis.sqlite` schema
 
@@ -118,28 +120,34 @@ Row keys are allocated in blocks, so a programme is a contiguous key range and a
 
 | Table | Columns | Keys and indexes |
 |:--|:--|:--|
-| `project` | `pk`, `prog`, `id`, `acronym`, `title`, `status`, `start_date`, `end_date`, `termination_date`, `signed_date`, `start_year`, `signed_year`, `grant_cents`, `cost_cents`, `scheme`, `topic`, `master_call`, `sub_call`, `main_part`, `never_started`, `grant_doi`, `n_part`, `n_org`, `coord_pk`, `updated` | PK `pk`; unique `id`; `acronym COLLATE NOCASE`; `(start_date, pk)` |
+| `project` | `pk`, `prog`, `id`, `acronym`, `title`, `status`, `start_date`, `end_date`, `termination_date`, `signed_date`, `start_year`, `signed_year`, `grant_cents`, `cost_cents`, `scheme`, `topic`, `master_call`, `sub_call`, `main_part`, `never_started`, `grant_doi`, `n_part`, `n_org`, `coord_pk`, `updated` | PK `pk`; unique `id`; `acronym COLLATE NOCASE`; `(scheme, prog)`; `(start_date, pk)` |
 | `project_text` | `pk`, `keywords`, `objective` | PK `pk`. Separate so list and total queries never read objectives |
 | `project_code` | `code_key`, `project_pk`, `kind` (`topic`, `call`) | PK `(code_key, project_pk, kind)` without rowid. `code_key` is the upper-cased topic, master call, or sub-call code |
-| `topic` | `code_key`, `prog`, `code`, `title` | PK `(code_key, prog)` |
-| `project_topic` | `project_pk`, `code_key` | PK both; index `code_key`. FP3 to FP7 can have several per project |
+| `topic` | `code_key`, `prog`, `code`, `title` | PK `(code_key, prog)`. FP2 to FP4 number topics afresh in each sub-programme, so 159 codes stand for several topics; their `title` is null here |
+| `project_topic` | `project_pk`, `code_key`, `title` | PK `(project_pk, code_key)`; index `code_key`. FP3 to FP7 can have several per project. `title` is the one published with the project |
 | `part` | `code`, `title`, `prog` | PK `code` |
 | `project_part` | `project_pk`, `code`, `is_main`, `counted` | PK `(project_pk, code)`; index `(code, counted)` |
 | `field` | `field_id`, `code`, `title`, `title_key`, `path` | PK; unique `code`; index `title_key` |
 | `project_field` | `project_pk`, `field_id` | PK both; index `field_id` |
 | `project_priority` | `project_pk`, `priority`, `weight` | PK `(project_pk, priority)` |
-| `org` | `org_id`, `pic`, `org_key`, `name`, `name_key`, `short_name`, `short_key`, `country`, `city`, `nuts`, `activity_type`, `sme`, `website`, `vat_key`, `updated` | PK; unique `org_key`, unique `pic`; indexes `name_key`, `short_key`, `vat_key` |
-| `participation` | `pk`, `project_pk`, `org_id`, `role`, `activity_type`, `sme`, `country`, `city`, `city_key`, `nuts`, `net_cents`, `gross_cents`, `cost_cents`, `share_cents`, `ended`, `ord` | PK; indexes `project_pk`, `(org_id, project_pk)`, `(country, project_pk)` |
+| `org` | `org_id`, `pic`, `org_key`, `name`, `name_key`, `identity_key`, `short_name`, `short_key`, `short_names`, `country`, `city`, `nuts`, `activity_type`, `sme`, `website`, `vat_key`, `updated`, `project_count`, `identity_id` | PK; unique `org_key`, unique `pic`; indexes `name_key`, `identity_key`, `short_key`, `vat_key`, `identity_id` |
+| `participation` | `pk`, `project_pk`, `org_id`, `role`, `activity_type`, `sme`, `country`, `city`, `city_key`, `nuts`, `net_cents`, `gross_cents`, `cost_cents`, `share_cents`, `ended`, `ord` | PK; indexes `project_pk`, `(org_id, project_pk)`, `(country, project_pk)`; `(nuts)` |
 | `doc` | `pk`, `kind`, `project_id`, `type`, `title`, `period_from`, `period_to`, `url` | PK; index `(project_id, kind)`. Keyed by grant number, since `project.pk` changes when a programme reloads |
 | `doc_text` | `pk`, `summary`, `work_performed`, `final_results` | PK. Reports only |
-| `loaded` | `dataset`, `source_last_modified`, `loaded_at`, `rows`, `revision` | PK `dataset`. Written in the same transaction as the data |
+| `loaded` | `dataset`, `source_last_modified`, `source_etag`, `loaded_at`, `rows`, `revision` | PK `dataset`. Written in the same transaction as the data. `revision` is one more than the highest in the file before this load, and a file's revision is its highest |
 | `project_fts` | `acronym`, `title`, `keywords`, `topic`, `field`, `objective` | FTS5, rowid = `project.pk`, `tokenize='porter unicode61 remove_diacritics 2'` |
-| `org_fts` | `name`, `short_name` | FTS5, rowid = `org_id`, `tokenize='unicode61 remove_diacritics 2'` (names are not stemmed) |
+| `org_fts` | `name` (`org.name_key`), `short_name` (all of `org.short_names`) | FTS5, rowid = `org_id`, `tokenize='unicode61 remove_diacritics 2'` (names are not stemmed) |
 | `doc_fts` | `title`, `body` | FTS5, rowid = `doc.pk`, same tokenizer as `project_fts` |
 
-All FTS tables are `content=''` with `contentless_delete=1`: the text is stored once, in its own table. `snippet()` and `highlight()` are therefore unavailable. Snippets are cut in TypeScript, from the rows of the returned page only.
+Tables are `STRICT`, so a value of the wrong type fails the load, and those with a composite key are `WITHOUT ROWID`. All FTS tables hold `searchForm()` of the text (§8.4), or for organizations the key of the name, and are `content=''` with `contentless_delete=1`: the text is stored once, in its own table. `snippet()` and `highlight()` are therefore unavailable. Snippets are cut in TypeScript, from the rows of the returned page only.
 
-**`org`.** An organization with a 9-digit PIC has `org_key = <PIC>`. Any other value in that column (24 FP6 rows) counts as no PIC. Without a PIC, `org_key = n:<name_key>|<country>`. The row with the newest `contentUpdateDate` supplies the attributes. Rows left without a participation after a reload are deleted. There are 81,320 organizations with a PIC and 83,557 without. One institution can be two rows: FP1 to FP6 rarely publish a PIC, so its early participations sit under a row without one. §8.3 joins them when an organization is named.
+**`org`.** An organization with a 9-digit PIC has `org_key = <PIC>`. Any other value in that column (24 FP6 rows) counts as no PIC. Without a PIC, `org_key = n:<name_key>|<country>`. The row with the newest `contentUpdateDate` supplies the attributes. `short_names` keeps an older short name beside the newest when it is a usual name of the organization: it has several words, one of them in the legal name. A search by words reads them, since CORDIS has `IMPERIAL COLLEGE LONDON` once, as an old short name of the legal name that is joined to the main record. The other older ones are mostly departments (`CNRS DR10`) or another partner's (`INRIA` on a record of CNRS). Rows left without a participation after a reload are deleted. There are 81,320 organizations with a PIC and 84,857 without, 3,112 of them participants without a name. One institution can be two rows: FP1 to FP6 rarely publish a PIC, so its early participations sit under a row without one.
+
+**Identity.** `identity_id` is the `org_id` of the row that stands for the organization, and `project_count` counts the row's own projects. Both are worked out at the end of each project load, over every loaded programme. A row without a PIC is joined to the row with a PIC of the same `identity_key` and country. That key is `name_key` with `ae oe ue aa` as `a o u a`, because the early rows of German, Swiss, Austrian, and Nordic institutions are spelled with an umlaut, with `ue`, or with a plain `u`: the 1,181 early projects of the Max Planck Society are in two such rows, and those of ETH Zürich in four. Only whole names are compared this way, since short names can differ by one of these letters (`AAU` and `AU`). No two rows with a PIC that are alike under this key are different institutions. Of several such rows it is the one with most projects (262 names have several, usually a main record beside one with a single project), and none when two are level (20 rows). It is not joined when it has more than ten times the projects of that row: in 113 cases, 11,970 projects, the PIC is a leftover registration and the main record is spelled differently. CNRS is the largest: 3,053 projects without a PIC, one under a PIC of the same name, and 5,033 under `CENTRE NATIONAL DE LA RECHERCHE SCIENTIFIQUE CNRS`. Rows that both have a PIC are never joined. 7,656 rows are joined. Every filter, ranking, partner list, profile, and `project.n_org` uses `identity_id`, so an organization is the same thing in all of them.
+
+**Participants without a name.** 3,112 rows, all without a PIC, are published as `Not available`, `N/A`, `NA`, `TO BE DEFINED`, `TO BE DECIDED`, `UNDEFINED`, `UNKNOWN`, or blank. A shared key would turn them into one organization with hundreds of projects, so each is its own row: `org_key = u:<participation.pk>`, an empty `name_key`, no entry in `org_fts`. An empty key never matches or joins.
+
+**Order of participants.** `participation.ord` is below 1 on 817 FP7 rows, mostly participants who left. They are listed last, as is the one H2020 row without a number: `PARTICIPANT_ORDER` in `project-records.ts`.
 
 **Project numbers.** `project.id` is text. FP7 and later use digits only. Earlier ones can hold letters and punctuation (`NNE5-113-2000`, `ST2*0480`), start with zeros, or be as short as one digit. The longest has 26 characters.
 
@@ -148,19 +156,22 @@ All FTS tables are `content=''` with `contentless_delete=1`: the text is stored 
 **Computed on load**
 - `never_started`: a termination date on or before the start date.
 - `main_part`: the row flagged `uniqueProgrammePart = true`, the first in file order when several are, or the only row in older programmes.
-- `project_part.counted`: 1 for the main part and for recorded parts below it in the code tree. Cross-listed parts are 0.
+- `project_part.counted`: 1 for the main part and for recorded parts below it in the code tree, where `EURATOM.*` is below `EURATOM2027`. Cross-listed parts are 0.
 - `share_cents`: §6.
 - Zero in `ecMaxContribution` or in either `totalCost` column is stored as null.
 - `vat_key`: the VAT number upper-cased with everything but letters and digits removed (§13).
 - `activity_type`: the first code when two are published (`PRC;REC`).
-- `nuts`: the first code when two are published (`UKI41;UK`).
+- `nuts` and `country`: the first code when two are published (`UKI41;UK`).
+- `field`: broader fields are added when only narrower ones are in use, so they can be looked up. A code published without a title counts as the nearest field above it.
+- `doc`: a deliverable without a link points to `/project/id/<id>/results` (1,143), and one without a description is titled "No description published" and not indexed (1,324). A report's link is `/project/id/<id>/reporting`.
 - A project with two coordinator rows (one in FP7) shows the first by `ord`.
 
 ### 5.4 `calls.sqlite` schema
 
 | Table | Columns | Notes |
 |:--|:--|:--|
-| `call_topic` | `pk`, `topic`, `topic_key`, `title`, `call_code`, `call_title`, `programme`, `programme_name`, `status`, `opens`, `next_deadline`, `deadlines` (JSON), `deadline_model`, `stages`, `action_types` (JSON), `mga` (JSON), `tags` (JSON), `keywords` (JSON), `parts` (JSON), `budget_eur`, `expected_grants`, `min_grant_eur`, `max_grant_eur`, `summary`, `detail_loaded` | Unique `topic_key` (lower-cased identifier) |
+| `call_topic` | `pk`, `topic`, `topic_key`, `title`, `call_code`, `call_title`, `programme`, `programme_name`, `status`, `opens`, `next_deadline`, `deadlines` (JSON), `deadline_model`, `stages`, `action_types` (JSON), `mga` (JSON), `tags` (JSON), `keywords` (JSON), `parts` (JSON), `budget_eur`, `budget_shared`, `expected_grants`, `min_grant_eur`, `max_grant_eur`, `summary`, `detail_loaded` | Unique `topic_key` (lower-cased identifier) |
+| `action_type` | `code`, `label` | From the list, for `list_reference` |
 | `call_detail` | `pk`, `description`, `conditions`, `support`, `budget` (JSON), `links` (JSON), `source_etag`, `source_last_modified`, `fetched_at` | Open and upcoming topics |
 | `call_update` | `update_id`, `text` | Distinct texts. 20,012 updates hold 6,416 distinct texts, 4.5 MB as Markdown |
 | `call_topic_update` | `call_pk`, `update_id`, `date`, `ord` | PK `(call_pk, ord)` |
@@ -170,8 +181,9 @@ All FTS tables are `content=''` with `contentless_delete=1`: the text is stored 
 ### 5.5 Ranking
 
 - `project_fts`: `bm25(project_fts, 10, 8, 4, 4, 2, 1)`, after a first tier for a project whose acronym or title equals the whole query. Ties break on `start_date` descending, then `pk`.
-- `call_fts`: `bm25(call_fts, 8, 4, 4, 1)`, ties on `next_deadline`.
-- `doc_fts`: `bm25(doc_fts, 3, 1)`, ties on `pk`.
+- `call_fts`: a topic whose code or title equals the query, then one whose call code does, then `bm25(call_fts, 8, 4, 4, 1)`, ties on `next_deadline`. Codes are not in the index, so they are matched apart.
+- `doc_fts`: a document whose title equals the query, then `bm25(doc_fts, 3, 1)`, ties on `pk`.
+- `matched_in` lists the fields that hold the whole query or, when none does, those that hold any of its terms. A match on a call or topic code shows as `call`.
 - `org_fts` only filters. Exact normalized legal or short names come first, then the caller's `sort`.
 
 ### 5.6 Reading
@@ -181,14 +193,15 @@ All FTS tables are `content=''` with `contentless_delete=1`: the text is stored 
 - **`ReaderPool`** (`src/services/mirror/reader-pool.ts`) starts workers from the compiled `read-worker.js`: one on stdio, three on HTTP, each created on first use. A worker owns one long-lived connection per file, with `cache_size=-65536` and `temp_store=MEMORY`.
 - **Calls** are `read(op, args, signal): Promise<Result>`. `op` is a name from a typed map shared by both sides, and arguments and results are plain JSON values. The worker looks up the operation in `CallsStore`, `CordisStore`, or the cohort compiler. A thrown `McpError` crosses as `{ code, message, data }` and is rebuilt on the other side.
 - **One worker runs one read at a time.** Waiting reads are served in order by the first free worker. A read whose signal aborts while waiting leaves the queue. One that is running finishes and its result is dropped.
-- **Deadline:** 30 s per read. A worker past it is terminated and replaced, and the call fails with `Timeout`.
+- **Deadline:** 30 s per read. A worker past it is terminated and replaced, and the call fails with `Timeout`. Queries are written in short steps, which is where a worker can be ended. A worker that crashes fails its call with `InternalError`. An error that is not an `McpError` crosses with a fixed message and without paths or caller text.
 - **`readRows(op, args, signal)`** yields batches of 2,000 rows, one message each, for staging (§11).
-- **Consistency:** each operation wraps its statements in one read transaction, so a reload that commits part-way cannot mix two copies in one answer. A tool that needs several operations compares the `revision` each returns and repeats once if they differ.
+- **Consistency:** each operation wraps its statements in one read transaction, so a reload that commits part-way cannot mix two copies in one answer. A tool that needs several operations compares the `revision` each returns and repeats once if they differ (`assertSameCopy()` and `onOneCopy()` in `src/services/mirror/one-copy.ts`). A second change in one call fails with `mirror_building`.
 - **Tests** use an in-process pool with the same interface. One test per runtime runs the real worker from `dist/`.
 
 Query rules for the builder:
 
-- With no project filter and no participant filter, a grouping reads `participation` directly instead of filling a temporary table.
+- Participations of a cohort are read through the index on the project (`INDEXED BY participation_project`). SQLite otherwise picks the index on the organization or the country and searches it again for every project.
+- Counts and sums are added up in TypeScript from one pass ordered by project (`tally.ts`), so a total, its groups, and a ranking share one rule for what counts once.
 - `analyze_funding` and `search_organizations` keep up to 100 results in memory on the serving thread, keyed by the file's `revision` and the canonical filters, sort, page, and grouping.
 - Pages select keys first and join wide columns after.
 
@@ -303,70 +316,78 @@ Documents reference projects by grant number, so they load in any order.
 **Start.**
 - **HTTP:** at startup the server queues every dataset that is missing and begins. The transport accepts requests at once.
 - **stdio:** nothing downloads until a tool needs it. The first call that needs a dataset queues it and starts the build. A person who only searches calls never downloads CORDIS.
+- Builds go in load order, except that a dataset a call is waiting for comes before the others.
 
 **What the first answer costs a stdio user**
 
 | First question | Download | Time to answer | Disk |
 |:--|--:|:--|--:|
-| Open calls | 17.5 MB | ~27 s (23 s download, 3 s load) | 5 MB, then ~15 MB as details arrive |
+| Open calls | 17.5 MB | ~27 s (23 s download, 3 s load) | 16 MB, then 26 MB as details arrive |
 | Horizon Europe projects | 38.6 MB | download time plus 6 to 9 s | 153 MB |
-| All programmes, none named | Answers after Horizon Europe; the rest, 179 MB in total, continues | as above | 719 MB |
+| All programmes, none named | Answers after Horizon Europe; the rest, 179 MB in total, continues | as above | 730 MB |
 | Horizon Europe reports | 50 MB | download time plus ~4 s | 127 MB |
 | Outputs of a project; one call or one grant number | None | One or two live requests | None |
 
 **Waiting.** A tool call has one deadline of 50 s, set when it starts and shared by everything it does: the wait for a dataset, live requests, and their retries. A call that needs a missing dataset waits up to 40 s for it, checking `state.sqlite` every 500 ms and honouring `ctx.signal`. Then it fails with `mirror_building`. If the build fails while the call waits, the call fails at once with `mirror_failed`.
 
+A tool states its need as `all` (each has to be loaded), `any` (at least one), and `also` (makes the answer better and is not waited for, as `call_details` for `search_calls`). What is missing of any of the three is queued at once.
+
 **Scope while building**
 - Programmes **named** by the caller must all be loaded, else `mirror_building` (which lists those that are).
 - With none named, the tool answers from the loaded programmes, returns them in `programmes_covered`, and the notice names those still to come and says that totals do not include them. At least one must be loaded.
 - On stdio a call with none named queues all the programmes the tool covers, so repeated calls converge on the same full answer.
-- A grant number in the `projects` filter that is not found while a programme is still to come counts as named: `mirror_building`.
+- A grant number, part, scheme, field, or organization that no loaded programme has counts as naming those still to come: the call waits for them, then fails with `mirror_building`, before it says that the value is unknown. A name that is unclear among the loaded ones fails at once with its candidates and the programmes still loading, since waiting would only add to them.
 
 ### 7.2 The build job
 
-A build runs in a **child process** (in a worker thread inside Electron, below), one per dataset: `spawn(process.execPath, [...process.execArgv, <dist>/jobs/build-dataset.js, <dataset>])`, `stdio: ['pipe', 'ignore', 'pipe']`, `windowsHide: true`. Loading is synchronous SQLite and parsing work, so it stays off the serving thread. One process per dataset also returns its memory to the system (measured peak: 674 MB on Bun, 461 MB on Node for Horizon Europe; about 1.3 GB for the call list). The server relays the child's stderr lines to its logger. The child's environment leaves out the OpenAIRE credentials.
+A build runs in a **child process** (in a worker thread inside Electron, below), one per dataset: `spawn(process.execPath, [...process.execArgv, <dist>/jobs/build-dataset.js, <dataset>])`, `stdio: ['pipe', 'ignore', 'pipe']`, `windowsHide: true`. Loading is synchronous SQLite and parsing work, so it stays off the serving thread. One process per dataset also returns its memory to the system (measured peak: 674 MB on Bun, 461 MB on Node for Horizon Europe; about 1.3 GB for the call list). The child's environment has both OpenAIRE credentials blank: left out, `.env` would fill them in again.
 
-The child runs outside `createApp()`, so it calls `logger.initialize(config.logLevel, 'stdio')` first, which sends its log lines to stderr.
+The child runs outside `createApp()` and writes each log record as one line of JSON to stderr, which the server passes to its logger. The framework's logger stays unused there, since it would open the server's log files a second time.
 
 **Inside Electron.** A desktop host can run the server in its own Electron runtime, where `process.versions.electron` is set and `process.execPath` is the desktop app. Spawning that path can open the app again, and the switch that would make it act as Node (`ELECTRON_RUN_AS_NODE`) can be disabled by the host. So when `process.versions.electron` is set, nothing is spawned: `build-runner.ts` runs the same entry file in a `node:worker_threads` worker. The dataset arrives in `workerData`, log lines and the exit code return as messages, `teardown` posts `stop` and calls `worker.terminate()` after 5 s, and the worker ends with the process. The entry file keeps its work in `buildDataset(dataset, { signal, log })` and picks its wrapper by `isMainThread`. The lock, steps, and failure rules are the same in both.
 
-**One build at a time per directory.** The child opens `build.lock.sqlite` with `busyTimeoutMs: 0` and runs `BEGIN IMMEDIATE`. A busy error from the open counts as a busy lock too. The operating system releases the lock when the process ends for any reason, so there is no expiry to manage. If the lock is busy, the child exits with code 75, and the server waits on the other process's progress. The lock handle must be held in a module-level variable and closed explicitly: on both runtimes a connection that is no longer referenced is closed by garbage collection, which drops the lock.
+**One build at a time per directory.** The child opens `build.lock.sqlite` with `busyTimeoutMs: 0` and runs `BEGIN IMMEDIATE`. A busy error from the open counts as a busy lock too, and a busy lock is tried again for 250 ms at random times, since two processes that open the file together can both find it busy. The operating system releases the lock when the process ends for any reason, so there is no expiry to manage. If the lock is busy, the child exits with code 75, and the server waits on the other process's progress. The lock handle must be held in a module-level variable and closed explicitly: on both runtimes a connection that is no longer referenced is closed by garbage collection, which drops the lock.
 
 **Several servers on one directory.** Requests are rows in `state.sqlite`, so a running build picks up what another session asked for. Each server checks for wanted datasets with no lock holder whenever it waits or finishes a child, and starts one if needed.
 
-**Parent exit.** The child reads its stdin and exits when the pipe closes, which happens however the parent ends (checked on both runtimes with a killed parent). An unfinished download is resumed next time. An unfinished load is an uncommitted transaction and leaves nothing behind. `teardown` closes the pipe, waits 5 s, then sends SIGTERM and SIGKILL to that child's PID.
+**Parent exit.** The child reads its stdin and exits when the pipe closes, which happens however the parent ends (checked on both runtimes with a killed parent). A download ends within milliseconds and is resumed next time. A load is one synchronous step, so it finishes and commits before the child exits, unless `teardown` ends it first, and then its transaction leaves nothing behind. `teardown` closes the pipe, waits 5 s, then sends SIGTERM and SIGKILL to that child's PID.
 
 ### 7.3 Steps of a build
 
 1. **Check** the source (§7.4). Stop if unchanged.
-2. **Download** to `downloads/<file>.part`, with the source's `Last-Modified` and length saved beside it. CORDIS files resume with `Range` and `If-Range`; a 200 instead of a 206 restarts. The finished size must equal `Content-Length`. Then rename. Each request has 30 s to return headers and may then go 60 s without a byte. `fetchWithTimeout` bounds a whole exchange, body included, so it does not fit here: `download.ts` calls `fetch` with its own `AbortController`, reset on every chunk.
+2. **Download** to `downloads/v1/<file>.part`, with the source's `Last-Modified` and length saved beside it. CORDIS files resume with `Range` and `If-Range`; a 200 instead of a 206 restarts. The finished size must equal `Content-Length`. Then rename. Each request has 30 s to return headers and may then go 60 s without a byte. `fetchWithTimeout` bounds a whole exchange, body included, so it does not fit here: `download.ts` calls `fetch` with its own `AbortController`, reset on every chunk.
 3. **Read** the ZIP by its central directory and check each entry's CRC-32. Limits: 1 GB decompressed per entry, 2 GB per archive, 65,535 entries.
 4. **Load** in one `BEGIN IMMEDIATE` transaction: delete the dataset's key range, insert the new rows, delete orphaned organizations, update `loaded`. Run `ANALYZE` with `analysis_limit=1000`, then checkpoint the write-ahead log.
 5. **Remove** the download.
 
-**Failures.** The step, error code, message, and next attempt are written to `state.sqlite` and logged. Retries come after 1, 5, 15, and 60 minutes, then every 6 hours. A tool call does not start an attempt early. A download that finished stays on disk when a later step fails, and the next attempt starts at step 3 after confirming the source is unchanged. It is discarded only if its size or a CRC is wrong. A dataset that has a loaded copy keeps serving it.
+**Failures.** The step, error code, message, and next attempt are written to `state.sqlite` and logged. Retries come after 1, 5, 15, and 60 minutes, then every 6 hours. A tool call does not start an attempt early. A download that finished stays on disk when a later step fails, and the next attempt starts at step 3 after confirming the source is unchanged. It is discarded only if its size or a CRC is wrong. A dataset that has a loaded copy keeps serving it. Reading and loading are one step in the code, so `read` is only seen as the step of a failure.
+
+Causes: `source_unreachable`, `corrupt_download`, `unexpected_format`, `calls_not_loaded` (`call_details` without the list), `disk_full`, `storage_error`, `no_driver`, `database_error`, `damaged_copy`, `build_ended` (the job died before it could say why), and `unexpected_error`. A job that crashes after it wrote `done` has not failed. `state.sqlite` is checked each time it is opened, and a damaged one is replaced. A damaged data file is not, since other processes can have it open: the message says to delete the mirror directory.
 
 ### 7.4 Refresh
 
-HTTP servers check every dataset at startup and every 24 hours from an unref'd timer. A stdio server checks the datasets a call uses when their last check is over 24 hours old: the call answers from the current copy, and the refresh runs behind it. A stdio server refreshes only datasets it already has.
+HTTP servers check every dataset at startup and every 24 hours from an unref'd timer. A stdio server checks the datasets in a call's need, those it does not wait for included, when their last check is over 24 hours old: the call answers from the current copy, and the refresh runs behind it. A stdio server refreshes only datasets it already has.
 
 | Source | Change test |
 |:--|:--|
 | CORDIS bundles | `GET` with `If-Modified-Since` set to the stored `Last-Modified`, sent back exactly. 304 means unchanged. There is no ETag |
-| Call list and call details | `HEAD`, comparing the stored `ETag`. On a change: `GET` with gzip, then a second `HEAD`; if the ETag moved in between, repeat once |
+| Call list | `HEAD`, comparing the stored `ETag`. On a change: `GET` with gzip, then a second `HEAD`; if the ETag moved in between, repeat the `GET` once and store it under the second `HEAD`'s version |
+| Call details | `HEAD`, comparing the stored `ETag`. On a change: `GET`, storing the validator of the `HEAD`. If the file changes in between, the next run sees a new one |
 
 Two source behaviours fix this design. All three hosts answer 304 only to the exact stored value; a later date in `If-Modified-Since` returns the whole file. And the portal's gzip responses carry neither `ETag` nor `Last-Modified`, which is why the validator comes from `HEAD`.
 
-Call details run at most six requests at a time. A topic that leaves the open and upcoming set keeps its stored detail and is no longer refreshed. A topic whose detail answers 404 keeps its list row and `detail_loaded = 0`.
+Call details run at most six requests at a time, topics without a detail first. After 12 topics in a row fail, the rest wait for the next run. A run in which more than 2% of the topics cannot be read has failed and is tried again; with fewer it is done, since the file of one topic can stay unreadable while the topic is open, and those topics are asked for again the next day. A topic that leaves the open and upcoming set keeps its stored detail and is no longer refreshed. A topic whose detail answers 404 keeps its list row and `detail_loaded = 0`. A topic that the list no longer holds is deleted with its detail.
 
 **Replacement while queries run.** The new copy replaces the old in the single transaction of step 4. Readers in WAL mode keep the old copy until it commits. Measured for Horizon Europe: 8.8 s in the child, a 272 MB write-ahead log that is truncated afterwards, and a reader that saw the old totals throughout its own transaction and the new ones after.
 
-**Schema changes rebuild, never migrate.** `MIRROR_SCHEMA_VERSION` names the directory (`v1`, `v2`). A server with a new version starts an empty directory and builds into it. Every server writes the current time to `last_used_at` in its own version's `state.sqlite` at startup and once a day. After a successful load, a server deletes a lower-numbered directory only when that time is more than 7 days old, because an older server on the same machine can still be using it. One that cannot be deleted is tried again on the next build. A schema change is noted in the changelog with the size of the rebuild.
+**Schema changes rebuild, never migrate.** `MIRROR_SCHEMA_VERSION` names the directory (`v1`, `v2`). A server with a new version starts an empty directory and builds into it. Every server writes the current time to `last_used_at` in its own version's `state.sqlite` at startup and once a day. After a successful load, a server deletes a lower-numbered directory only when that time is more than 7 days old, because an older server on the same machine can still be using it. Without a readable time, the newest change to one of its files counts. A directory that holds a file this server does not write stays. Its downloads go first, and a file of somebody else among them stays. One that cannot be deleted is tried again on the next build. A schema change is noted in the changelog with the size of the rebuild.
 
 ### 7.5 Parsing CORDIS
 
-- Every record is one line, and some text fields are quoted twice, so standard CSV parsers misread the files. Read as bytes, split on `\n` only (text fields contain U+2028), drop a trailing `\r`, strip the outer quotes, split on `";"`, then remove a second pair of quotes from a field and turn `""` into `"`. This parsed every row of every table in all nine programmes with the right column count.
-- A row with the wrong column count, or a participation whose project is missing, fails the load. Neither occurs today.
+- Every record is one line, and some text fields are quoted twice, so standard CSV parsers misread the files. Read as bytes, split on `\n` only (text fields contain U+2028), drop a trailing `\r`, strip the outer quotes, and split on `";"`. A second pair of quotes is removed only when it wraps the whole field, not from two quotations side by side (`"A" - "B"`), and any run of quotes becomes one, since some texts were escaped twice. This parsed every row of every table in all nine programmes with the right column count.
+- A row with the wrong column count, a missing column, a side table row whose project is missing, a value that is not in its column's form, or a `project`, `organization`, or `legalBasis` table without records fails the load. None occurs today.
+- Text: white space at the ends goes. A value without a letter or digit, `N/A`, and `Not available` are null. In objectives and reports `<br/>` and `<p>` become line breaks and the five XML escapes are decoded: FP7 reports hold 2,718 `&amp;`, and "R&D" was not found in them.
+- `organizationURL` is null when it holds an e-mail address (100 rows) or a host that cannot exist (94 rows).
 - Decimals use a comma in some columns and a point in others. Accept both.
 - Dates are `YYYY-MM-DD`; `terminationDate` can carry a time, which is dropped.
 - Bundles differ. FP1 has no `topics.csv`, and only Horizon Europe has `policyPriorities.csv`. A missing optional table (`topics`, `euroSciVoc`, `policyPriorities`) loads as empty; a missing `project`, `organization`, or `legalBasis` fails the load. Every bundle holds a nested `documentation.zip`, which is skipped.
@@ -387,17 +408,18 @@ Call details run at most six requests at a time. A topic that leaves the open an
 | Status | `status.abbreviation` | `actions[].status.abbreviation` |
 | Deadlines, opening date | `deadlineDatesLong[]`, `plannedOpeningDateLong` | `actions[].deadlineDates[]`, `actions[].plannedOpeningDate` |
 | Action types | `topicActions[].abbreviation` | First word of `actions[].types[].typeOfAction` |
-| Deadline model, budget, grant size | Absent (`deadlineModel` is `{}`) | `budgetOverviewJSONItem.budgetTopicActionMap.*[]`: `deadlineModel`, `budgetYearMap`, `expectedGrants`, `minContribution`, `maxContribution` |
+| Deadline model, budget, grant size | Budget and grant size absent. `deadlineModel` is `{}` on topics from 2021 on and filled on 4,707 older records | `budgetOverviewJSONItem.budgetTopicActionMap.*[]`: `deadlineModel`, `budgetYearMap`, `expectedGrants`, `minContribution`, `maxContribution` |
 | Updates | `latestInfos[]`: `content`, `lastChangeDate` | The same |
 | Description, conditions, support | Absent | `description`, `conditions`, `supportInfo` |
 
 - An unknown topic answers 404 with an HTML page.
-- `Forthcoming` becomes `upcoming`. Programme code is `frameworkProgramme.abbreviation` without a trailing year such as `2027`.
-- Budget lines in a detail file cover the whole call. Keep the lines whose `action` starts with the topic code and ` - `, ignoring case. Amounts can be strings or numbers.
+- `Forthcoming` becomes `upcoming`. Programme code is `frameworkProgramme.abbreviation` without a trailing year such as `2027`; `H2020` keeps its digits. Some codes come with two names over the years, and all topics of a code get the name of its newest topic.
+- Budget lines in a detail file cover the whole call. One entry of `budgetTopicActionMap` is one amount per year, shared by all the actions in it, and each action repeats the amount. Keep the entries with an `action` that starts with the topic code and ` - `, ignoring case, count each once, and name the other topics in it in `shared_with`: 61 of 495 open and upcoming topics share an amount, once €3.3bn over four topics. Amounts can be strings or numbers.
 - `0` in `expectedGrants`, `minContribution`, or `maxContribution`, and an empty budget map, mean not stated: null.
-- `stages` comes from `deadlineModel`: `single-stage` → `single`, `two-stage` → `two`, `multiple cut-off` → `multiple_cutoffs`, anything else → null.
+- `stages` comes from `deadlineModel`: `single-stage` → `single`, `two-stage` → `two`, `multiple cut-off` → `multiple_cutoffs`, anything else → null. Records or actions of one topic that name different models give null.
+- Files of topics from before 2021 keep the call's notices, such as evaluation results, only in `callDetailsJSONItem.latestInfos`, so both lists are merged.
 - `description` can be missing: null.
-- **HTML to Markdown:** `turndown` ^7.2.5 with two rules. Tables become pipe tables with the first row as the header, since the source tables have no `<th>`. Images become Markdown images, except `data:` images, which become `[embedded image, see the portal page]`. `style`, `script`, and `xml` elements are dropped. All 6,416 distinct updates converted in 1.8 s with no HTML left.
+- **HTML to Markdown:** `turndown` ^7.2.5 with rules of its own for tables, lists, links, and emphasis. Tables become pipe tables with the first row as the header, since the source tables have no `<th>`. A merged cell is filled once, a one-column table becomes paragraphs, and lists that are nested only by indentation are nested. Images become Markdown images, except `data:` images, which become `[embedded image, see the portal page]`. `style`, `script`, and `xml` elements are dropped. All 6,416 distinct updates converted in 1.8 s with no HTML left.
 
 ### 7.7 Without a working SQLite driver
 
@@ -432,26 +454,28 @@ type Role = 'coordinator' | 'participant' | 'thirdParty' | 'associatedPartner' |
 Resolution (names to codes, §8.3) is asynchronous and runs first. Compilation is pure and synchronous.
 
 ```ts
-resolveFilters(filters: CohortFilters, ctx: Context): Promise<ResolvedCohort>
+resolveFilters(filters: CohortFilters, call: CallScope, options?: ResolveOptions): Promise<ResolvedCohort>
 compileCohort(cohort: ResolvedCohort): CompiledCohort
 withCohort<T>(db: SqliteHandle, c: CompiledCohort, read: (q: CohortQueries) => T): T   // synchronous
 
 interface CompiledCohort {
   projectWhere: string; projectParams: SqlValue[];         // over alias p
-  participantWhere: string | null; participantParams: SqlValue[]; // over alias x
-  match: string | null;                                    // FTS5 expression
+  participantWhere: string | null; participantParams: SqlValue[]; // over alias x, null when every participation counts
+  match: string | null;                                    // FTS5 expression with its column list
   programmes: ProgrammeCode[];                             // covered by this answer
   appliedFilters: Record<string, string | string[]>;       // what each input resolved to
 }
 ```
 
-`resolveFilters` runs on the serving thread and does its lookups through `ReaderPool`. `ResolvedCohort` is plain JSON. `compileCohort` and `withCohort` run inside the reader worker (§5.6).
+`CallScope` is `{ context, signal, deadlineAt }`, made by `startCall(ctx)` when a handler starts, and carries the one deadline of §7.1 to every service. `ResolveOptions` holds `defaultProgrammes` (§10.5) and `partnerOf`. `resolveFilters` runs on the serving thread and does its lookups through `ReaderPool`. `ResolvedCohort` is plain JSON. `compileCohort` and `withCohort` run inside the reader worker (§5.6).
 
-`withCohort` opens a read transaction and fills two temporary tables: `coh(project_pk PRIMARY KEY, score)` and, when there is a participant filter or grouping, `coh_part(pk PRIMARY KEY, project_pk, org_id)`. It runs `read`, then empties both and ends the transaction in `finally`. `read` is synchronous, so two calls never share the tables. Every number in an answer comes from those rows. `CohortQueries` offers `total()`, `groups(keys)`, `organizations(sort, page)`, `projects(sort, page)`, and `matchedParticipants(pks)`.
+`withCohort` opens a read transaction, fills the temporary table `coh(project_pk PRIMARY KEY)`, runs `read`, and empties the table again. When `read` throws, the rollback empties it. `read` is synchronous, so two calls never share the table. Every number in an answer comes from those projects and from their participations that satisfy `participantWhere`, which every query applies the same way (`countedOnly()`). `CohortQueries` offers `total(keys)`, `coverage(keys)`, `groups(keys, page)`, `organizations(sort, page, name)`, `projects(sort, page)`, and `matchedParticipants(pks)`. The total and the groups under the same keys come from one pass.
+
+`compileNamedOrganizations(cohort, name)` is `compileCohort` with one more condition on the participation: its organization has every word of the name in one of its records. `search_organizations` uses it for a name search, so the ranking, its total, and its money coverage are over the same rows.
 
 ### 8.2 SQL for each filter
 
-Every value is a bound parameter. Only the fixed fragments below are ever placed in SQL text.
+Every value is a bound parameter, and a list of values is one: a JSON array read with `json_each(?)`, written `IN (…)` below. Only the fixed fragments below are ever placed in SQL text.
 
 | Filter | Predicate |
 |:--|:--|
@@ -459,54 +483,55 @@ Every value is a bound parameter. Only the fixed fragments below are ever placed
 | `projects` | `p.pk IN (…)`, the keys the grant numbers resolved to |
 | `query`, `focus` | `p.pk IN (SELECT rowid FROM project_fts WHERE project_fts MATCH '{acronym title keywords topic field} : (…)')` |
 | `query`, `any` | The same without the column list |
-| `programme_part` | `EXISTS (SELECT 1 FROM project_part s WHERE s.project_pk = p.pk AND s.counted = 1 AND s.code IN (…))`, the code and its descendants |
+| `programme_part` | `p.pk IN (SELECT project_pk FROM project_part WHERE code IN (…) AND counted = 1)`, the code and its descendants |
 | `call` (code) | `p.pk IN (SELECT project_pk FROM project_code WHERE code_key >= ? AND code_key < ?)`, prefix range |
 | `call` (words) | `project_fts MATCH '{topic} : (…)'` |
 | `funding_scheme` | `p.scheme IN (…)`, the schemes the input resolved to |
-| `field_of_science` | `EXISTS (… project_field … field_id IN (…))`, the field and its descendants |
+| `field_of_science` | `p.pk IN (… project_field … field_id IN (…))`, the field and its descendants. As an `EXISTS`, SQLite looks up every sub-field for every project |
 | `policy_priority` | `EXISTS (… project_priority … priority = ? AND weight > 0)` |
-| `status` | `p.status = ?`. Blank before FP7, so the notice says older programmes are left out |
+| `status` | `p.status = ?`. Blank on nearly all projects before FP7, so the notice says older programmes are left out |
 | `active_on` | `p.start_date <= ?` and the earlier of `end_date` and `termination_date` on or after the date. A termination date can be later than the end date (47 projects) |
 | `start_from`, `start_to`, `signed_from`, `signed_to` | Range on `start_date` or `signed_date`. Signature dates start with H2020; the notice says so |
 | `min_…`, `max_eu_contribution_eur` | Range on `p.grant_cents`: the whole grant |
-| Participant filters | One `EXISTS (SELECT 1 FROM participation x WHERE x.project_pk = p.pk AND <every participant predicate>)` |
+| Participant filters | One `EXISTS (SELECT 1 FROM participation x WHERE x.project_pk = p.pk AND <every participant predicate>)`. With named organizations, the same as `p.pk IN (SELECT x.project_pk …)`, which starts from the organizations |
 | — `organizations` | `x.org_id IN (…)`: any of them |
 | — `country` | `x.country = ?` |
 | — `place` | NUTS prefix range on `x.nuts`, or whole words within `x.city_key` |
 | — `activity_type`, `role`, `sme` | `x.activity_type = ?`, `x.role = ?`, `x.sme = ?` |
 | `with_countries` | One `EXISTS (… y.country = ?)` per country |
-| `with_organizations` | One `EXISTS (… y.org_id IN (…))` per organization |
+| `with_organizations`, `partner_of` | One `p.pk IN (SELECT y.project_pk … y.org_id IN (…))` per organization. With `partner_of`, that organization's own participations do not count |
 
-"The same participant" means one participation row: all participant predicates sit inside a single `EXISTS`, and `coh_part` holds exactly the rows that satisfy them all. An organization with several rows in a project is counted once in project and organization counts, and its shares are summed.
+"The same participant" means one participation row: all participant predicates sit inside one subquery, and only rows that satisfy them all are counted. An organization with several rows in a project is counted once in project and organization counts, and its shares are summed.
 
-**Filters that older programmes do not publish.** A filter on such a value silently drops those programmes, so the notice names them: "{filter} is published from {programme} on, so {programmes in scope without it} are left out." The table lives in `programmes.ts`, and `list_reference` topic `coverage` shows it.
+**Filters that older programmes do not publish.** A filter on such a value silently drops those programmes, so the notice names them: "{filter} is published from {programme} on, so nearly all of {programmes in scope without it} is left out." The table lives in `programmes.ts`, and `list_reference` topic `coverage` shows it.
 
 | Filter or grouping | Published for |
 |:--|:--|
-| `status` | FP7 on. FP5 and FP6 carry it on a few projects |
+| `status` | FP7 on. FP4 to FP6 carry it on a few projects |
 | `signed_from`, `signed_to`, `signature_year` | H2020 on |
-| `activity_type` | FP7 on. FP6 on 4% of rows |
-| `place` as a NUTS code | FP7 on, with 21% of FP7 rows blank. City names exist for all |
-| `sme` | H2020 on |
+| `activity_type` | FP7 on. FP6 on 4% of rows, FP4 and FP5 on under 100 |
+| `place` as a NUTS code | FP7 on, with 21% of FP7 rows blank. FP4 to FP6 on 601 rows. City names exist for all |
+| `sme` | H2020 on. FP7 on 233 rows |
 | `policy_priority` | Horizon Europe only |
-| `organizations` by PIC | FP7 on; earlier rows are joined by name (§8.3) |
+| `organizations`, `with_organizations`, `partner_of` by PIC | FP7 on; earlier rows are joined by name (§8.3). Named only when no early record was joined |
 | Participant amounts | §6.2 |
+| `min_eu_contribution_eur`, `max_eu_contribution_eur` | Published for 0% of projects in FP1, 12% in FP2, 20% in FP3, 28% in FP4, and 94% or more from FP5 on. The notice names FP1 to FP4 when they are in scope |
 
-With no participant filter, `coh_part` holds every participation of the cohort. Tests check with `EXPLAIN QUERY PLAN` that each `EXISTS` and `IN` uses an index.
+With no participant filter, every participation of the cohort counts. Tests check with `EXPLAIN QUERY PLAN` that each `EXISTS` and `IN` uses an index.
 
 ### 8.3 Resolving inputs
 
-A value with one clear meaning is normalized. Anything else fails with candidates. A filter is never dropped or widened to make a call succeed. `applied_filters` echoes what every input became.
+A value with one clear meaning is normalized. Anything else fails with candidates. A filter is never dropped or widened to make a call succeed. `applied_filters` echoes what every input became. Fixed values (`status`, `role`, `activity_type`, `policy_priority`) are taken in any letter case, since answers show a status as CORDIS writes it, `SIGNED`.
 
 | Input | Accepted | Otherwise |
 |:--|:--|:--|
 | `programmes` | `FP1`…`FP7`, `H2020`, `HORIZON`, any case; `Horizon Europe`, `Horizon 2020`, `FP9`, `FP8`, `HE`, `7th Framework Programme` | `unknown_code` |
-| `projects` | Grant numbers, normalized as in §10.4. Up to 500; the schema advertises that maximum, because dropping some would change a total | A number not in the local copy is left out and named in the notice, with "Read it with euresearch_get_projects." See §7.1 while programmes are loading |
-| `programme_part` | A code, with or without the final dot (`HORIZON.2.5`, `H2020-EU.3.3`); an alias (`ERC`, `MSCA`, `EIC`, `Euratom`) mapped across FP6 to HORIZON in a static table; or an exact part title. Sub-parts are included | `unknown_code` with the nearest titles |
+| `projects` | Grant numbers, normalized as in §10.4. Up to 500, and an empty list is rejected, since it would otherwise count everything; the schema advertises that maximum, because dropping some would change a total | A number not in the local copy is left out and named in the notice, with "Read it with euresearch_get_projects." See §7.1 while programmes are loading |
+| `programme_part` | A code, with or without the final dot (`HORIZON.2.5`, `H2020-EU.3.3`); an alias (`ERC`, `MSCA`, `EIC`, `Euratom`) mapped across programmes in a static table; an exact part title; `CODE (Title)`, as suggestions are written; or a level without a row of its own (`HORIZON.2`). Sub-parts are included. `Euratom` reaches back to FP1, and `EIC` is Horizon Europe only, since Horizon 2020 tried it out under parts that also paid for other things | `unknown_code` with the nearest titles |
 | `call` | A topic or call code or its start, any case. If no code starts with it: words from the topic title | An unmatched value gives an empty result, not an error |
-| `funding_scheme` | A full code (`HORIZON-RIA`); a bare code (`RIA`) matching the code itself or its last segment; an alias (`CSA`, `IA`, `STREP`) | `unknown_code` |
+| `funding_scheme` | A full code (`HORIZON-RIA`); a bare code (`RIA`) matching the code itself or its last segment; an alias (`CSA`, `IA`, `STREP`, `IP`, `NoE`, `ERC`, `MSCA`, `EIC`, `SME Instrument`, or its full name); or words that codes have in a row (`MSCA-PF`) | `unknown_code` |
 | `field_of_science` | An exact EuroSciVoc name, ignoring case and accents, or a code path. Sub-fields are included. A name used at several places selects all of them | `unknown_code` with fields that share a word |
-| `country`, `with_countries` | EU code (`EL`, `UK`), ISO alpha-2 or alpha-3 (`GR`, `GB`, `GRC`), or a name in the languages of the CORDIS country list. Stored and returned as the EU code | `unknown_code` |
+| `country`, `with_countries` | EU code (`EL`, `UK`), ISO alpha-2 or alpha-3 (`GR`, `GB`, `GRC`), a name in the languages of the CORDIS country list, or a usual English one (`Czech Republic`, `Türkiye`). Stored and returned as the EU code | `unknown_code`. A name that two countries share suggests both codes |
 | `place` | A NUTS code or its start (`PT11`, `ES5`) when the value has that shape and occurs in the data, else a city name | An unmatched value gives an empty result |
 | Dates | `YYYY-MM-DD` that exists, or `YYYY` (first or last day by direction) | `invalid_date` |
 
@@ -518,25 +543,31 @@ A value with one clear meaning is normalized. Anything else fails with candidate
 4. OpenAIRE: `legalName=<name>`. Keep records whose `id` starts with `openorgs____::` and whose legal, short, or alternative name equals the input. Collect their PICs, and the mirror organizations whose legal name equals one of their names. Many OpenAIRE records have no PIC, so the names matter.
 5. Whatever step matched: one identity is resolved (below). Several at any step: `ambiguous_organization`. None: a word search in `org_fts`; with hits, `ambiguous_organization` and up to 10 candidates by project count, else `unknown_organization`.
 
-**Identity.** A row with a PIC and the row without one that has the same `name_key` and country are one identity, however the caller named it: PIC, name, VAT number, or ROR ID. All its `org_id`s go into the filter. Without this, a PIC would leave out FP1 to FP6. The notice says how many projects were joined that way: "{n} projects from FP1 to FP6 are matched by exact name and country, since those programmes publish no identifiers." Two rows that both have a PIC are never joined, even under one name: 451 names in one country have several PICs, often a main record beside one with a single project, so the caller chooses. Passing both counts each project once.
+**Identity.** The rows with one `identity_id` (§5.3) are one organization, however the caller named it: PIC, name, VAT number, or ROR ID. All its `org_id`s go into the filter. Without this, a PIC would leave out FP1 to FP6. A record that fits what was typed and is not part of the identity goes into `left_out`, and `applied_filters` names it with its projects, for a PIC input too. With programmes before FP7 in scope, `applied_filters` says for which of them the organization was matched by name alone. The notice says how many projects of `organizations` were joined that way, whichever programme they are from: "{n} projects are matched by name and country, since CORDIS lists the organization there without a PIC." Two rows that both have a PIC are never joined, even under one name: 480 names in one country have several PICs. A name that leads to several of them, or to a row that was left apart as above, is ambiguous, with one exception: when the largest has a PIC, any other with less than a tenth of its projects is left out of the match and named in `applied_filters`. Passing several counts each project once.
 
-**Candidates** are `{ select, pic, name, country, project_count }`. `select` is the string to pass back: the PIC, or `NAME [CC]` when there is none.
+**The main record has to be among the candidates.** A large institution's exact name can lead only to a leftover registration, as with CNRS, or only to its early years: `UNIVERSITY OF HELSINKI`, `LUND UNIVERSITY`, and `DELFT UNIVERSITY OF TECHNOLOGY` are each one FP1 to FP6 record, while the main record has the name in its own language. So an exact name that leads to a record without a PIC, or to one with a tenth or less of the projects of a similar one in its country, is not taken as the answer before OpenAIRE and similar names were asked. When a main record may exist, it is ambiguous. The candidates then also take in the PICs that OpenAIRE files under the institution, the rows in that country with the same short name, and those whose legal name and short names together hold every word of the input. This leads from `Imperial College London` (16 early projects) to the main record, `IMPERIAL COLLEGE OF SCIENCE TECHNOLOGY AND MEDICINE` (2,586), through the old short name of §5.3. OpenAIRE does not lead there: its record of the institution has neither the PIC nor the legal name. They are ordered by project count. Up to ten are listed, and the message says when more fit.
 
-A ROR ID is looked up in OpenAIRE and continues at step 4 with that record's PICs and names. When OpenAIRE is unavailable, step 4 is skipped and the message says so; a ROR input fails with `openaire_unavailable`. Spelling variants are separate identities (`LIMITED` and `LTD.`). A name search in `search_organizations` shows them, and `organizations` takes several.
+**Candidates** are `{ select, pic, name, country, project_count }`. `select` is the string to pass back: the PIC, or `NAME [CC]` when there is none. A record without a country has `[no country]`, since its bare name can also be the name of others. `NAME [CC]` means exactly that record.
+
+A ROR ID is looked up in OpenAIRE and continues at step 4 with that record's PICs and names. A name waits at most 8 s for OpenAIRE. When it is unavailable, step 4 is skipped and the message says so; a ROR input fails with `openaire_unavailable`. Text that looks like a register number (at least four digits, more digits than letters) is never sent to OpenAIRE, since a VAT number can be a person's. Spelling variants are separate identities (`LIMITED` and `LTD.`). A name search in `search_organizations` shows them, and `organizations` takes several.
 
 ### 8.4 Text inputs
 
 | Input | Curly quotes | Accents | Dashes | Variants |
 |:--|:--|:--|:--|:--|
-| `query` (calls, projects, organizations, funding, reports) | `“ ” „ « »` become `"`; `‘ ’` become `'` | Ignored | A hyphen, en dash, or em dash inside a word makes a phrase: `lithium-ion` finds `lithium ion` | English stemming: `battery` finds `batteries` |
-| Organization names | As above; quotes are then dropped | Ignored | Treated as spaces | Looked up with accents removed and with `ä ö ü å æ ø ß` spelled `ae oe ue aa ae oe ss`. No stemming |
+| `query` (calls, projects, organizations, funding, reports) | `“ ” „ « »` become `"`; `‘ ’` become `'` | Ignored, in both forms, with the plain spelling below | A hyphen, en dash, or em dash inside a word makes a phrase: `lithium-ion` finds `lithium ion` | English stemming: `battery` finds `batteries` |
+| Organization names | As above; quotes are then dropped | Ignored | Treated as spaces | Looked up in the plain spelling below and with `ä ö ü å ø` spelled `ae oe ue aa oe`, since CORDIS holds both (`KOBENHAVNS UNIVERSITET`, `TECHNISCHE UNIVERSITAET BERLIN`). A word search also tries `ae oe ue aa` as `a o u a`. No stemming |
 | `call`, `funding_scheme`, `programme_part` codes | Dropped | Kept | En and em dashes become `-` | Case ignored |
 | `field_of_science`, `country`, `place` | Dropped | Ignored | Treated as spaces | None |
-| `query` in `search_outputs` | Become `"` | Passed on | Passed on | OpenAIRE's own matching |
+| `query` in `search_outputs` | Become `"` | Passed on | Inside a word: passed on; other punctuation makes a phrase | OpenAIRE's own matching |
 
-**Query grammar.** Words are all required. `"…"` is a phrase. `OR` in capitals separates alternatives. Every term is wrapped in FTS5 quotes with inner quotes doubled, so no other FTS5 syntax is reachable. Limits: 500 characters and 32 terms (`query_too_long`). A query with no letters or digits fails with `empty_query`.
+**Query grammar.** Words are all required. `"…"` is a phrase. `OR` in capitals separates alternatives and binds loosest, `NOT` in capitals excludes the word, phrase, or group after it, and parentheses group. A capital `AND` is ignored, and so is an operator or a parenthesis without its other half. A parenthesis inside a word belongs to the word, as in `Pb(II)`, except after an operator: `NOT(a OR b)` is a group. A group that only excludes applies to the words beside it, so `battery (NOT recycling)` is `battery NOT recycling`. A query that only excludes fails with `empty_query`. With `focus`, an excluded word is excluded from the focus fields only, so the projects that `any` adds are a set difference, never a difference of totals. Every term is wrapped in FTS5 quotes with inner quotes doubled, so no other FTS5 syntax is reachable. Limits: 500 characters and 32 terms (`query_too_long`). A query with no letters or digits fails with `empty_query`.
 
-`name_key(s)`: NFKD, remove combining marks, lower-case, replace every run of characters that are not letters or digits with a space, trim.
+**Plain spelling.** `searchForm(s)` folds letters and digits outside ASCII: NFKD, lower case, marks and invisible characters removed, `æ đ ð ħ ı ł ø œ ß þ` as `ae d d h i l o oe ss th`. The loaders index it and queries are folded the same way, so `Lodz` finds `Łódź`, `CO2` finds `CO₂`, and a word with a soft hyphen or a ligature from a PDF is found. SQLite's own tokenizer does none of these. Snippets match on the same form and are cut from the text as published.
+
+`nameKey(s)`: `searchForm(s)` in lower case, `&` as `and`, every run of characters that are not letters or digits replaced with a space, trimmed. It is the key of titles, acronyms, and cities.
+
+`organizationKey(s)`, for `name_key`, `short_key`, and typed names: `nameKey(s)` with single letters in a row joined and `limited` as `ltd`. CORDIS files one organization as `E.V.` and `EV`, `S.P.A.` and `SPA`, or `LTD.` and `LIMITED`, mostly with the PIC under one of them and FP1 to FP6 under the other.
 
 A blank optional string means unset on every tool. Nested objects are strict. No schema uses a regular expression with flags.
 
@@ -550,15 +581,15 @@ A blank optional string means unset on every tool. Nested objects are strict. No
 
 | Field | On | Content |
 |:--|:--|:--|
-| `notice` | All | Optional. Sentences joined in a fixed order: scope still loading, clamped limit, money coverage, filter side effects, zero-hit advice |
+| `notice` | All | Optional. Sentences joined in a fixed order: programmes not loaded yet, clamped limit, money coverage, filter side effects, zero-hit advice |
 | `applied_filters` | Tools with filters | What each filter resolved to, defaults included |
 | `source` | All but the dataframe tools | `portal`, `cordis_mirror`, `cordis_live`, `openaire`, or `static`, one or more |
 | `mirror_as_of` | Mirror tools | Per dataset used, the date of the source file |
 | `programmes_covered` | Cohort tools | Programme codes counted |
 
-Required enrichment fields are written before the handler branches.
+The schemas and Markdown renderers of these fields are in `src/mcp-server/tools/answer-context.ts`, the same for every tool. Required enrichment fields are written before the handler branches.
 
-**Text.** Source strings are returned as published in `structuredContent`; HTML is returned as the Markdown it converts to. In `format()`, one-line values go through `escapeMarkdownInline`, links through `markdownLink`, and long texts (description, conditions, updates, objective, report) are block-quoted, with plain text escaped line by line and converted Markdown left as Markdown. Nothing is escaped twice, and both surfaces carry the same data.
+**Text.** Source strings are returned as published in `structuredContent`; HTML is returned as the Markdown it converts to. In `format()`, one-line values go through `escapeMarkdownInline`, links through `markdownLink` (in a table cell with a bare `|` of the address as `\|`, which reads back as `|`), and long texts (description, conditions, updates, objective, report) are block-quoted, with plain text escaped line by line and converted Markdown left as Markdown. Nothing is escaped twice, and both surfaces carry the same data.
 
 **Telling absences apart.** Each case has its own signal, on every tool:
 
@@ -579,14 +610,14 @@ Required enrichment fields are written before the handler branches.
 
 | Reason | Code | When | Recovery | Retryable |
 |:--|:--|:--|:--|:--|
-| `mirror_building` | ServiceUnavailable | A needed dataset is still loading after the wait. `loaded`, `loading` | "Repeat this call in 30 seconds. Progress is in euresearch_list_reference with topic coverage." When a programme the tool can use is loaded, the throw overrides it: "Repeat this call in 30 seconds, or set programmes to {loaded} to get an answer now." | yes |
+| `mirror_building` | ServiceUnavailable | A needed dataset is still loading after the wait. `loaded`, `loading` | "Repeat this call in 30 seconds. Progress is in euresearch_list_reference with topic coverage." When a programme the tool can use is loaded, the throw overrides it: "Repeat this call in 30 seconds, or set programmes to {loaded} to get an answer now." Programmes are offered only when naming them can help: not for grant numbers in `search_reports`, and not after a value was unknown in the loaded ones | yes |
 | `mirror_failed` | ServiceUnavailable | The last build of a needed dataset failed and no earlier copy exists | "See euresearch_list_reference with topic coverage for the cause and the next attempt." | yes |
-| `mirror_unavailable` | ConfigurationError | The SQLite driver or mirror directory cannot be used | "This server has no local copy, and only its operator can fix that. Use euresearch_get_projects with a grant number, euresearch_get_calls with a topic code, or euresearch_search_outputs." | no |
+| `mirror_unavailable` | ConfigurationError | The SQLite driver or mirror directory cannot be used. On `get_projects` the three mirror errors come from acronyms only, and their texts say to send the grant number | "This server has no local copy, and only its operator can fix that. Use euresearch_get_projects with a grant number, euresearch_get_calls with a topic code, or euresearch_search_outputs." | no |
 | `ambiguous_organization` | ValidationError | A name matches several organizations. `candidates` (§8.3), also written into the message | "Repeat the call with the select value of the organization you mean. Several can be passed in organizations." On `partner_of` and `with_organizations` the last sentence is left out | no |
 | `unknown_organization` | NotFound | Nothing matches a name or identifier | "Search with euresearch_search_organizations and name set to one distinctive word." | no |
 | `unknown_code` | ValidationError | A code or vocabulary value is not recognized. `suggestions` | "Look up accepted values with euresearch_list_reference and the topic named in this message." | no |
 | `invalid_date` | ValidationError | A date does not exist or a range is reversed | "Send dates as YYYY-MM-DD, with the start on or before the end." | no |
-| `empty_query` | ValidationError | The query has no letters or digits | "Send at least one word, or leave query out to use the filters alone." | no |
+| `empty_query` | ValidationError | The query has no letters or digits, or only excludes words. The message of this and the next one names the input: the query, the name, or `call` | "Send at least one word, or leave query out to use the filters alone." | no |
 | `query_too_long` | ValidationError | Over 500 characters or 32 terms | "Shorten the query to the most distinctive words, 32 at most." | no |
 | `limit_above_cap` | ValidationError | Clamping is off and a count is above the cap | "Lower the value to the cap named in this message." | no |
 | `openaire_unavailable` | ServiceUnavailable | OpenAIRE failed and the call cannot be answered without it | "Try again in a minute. Project and funding facts are still available from euresearch_get_projects." For a ROR ID: "Name the organization by its legal name or PIC instead of the ROR ID." | yes |
@@ -602,39 +633,39 @@ All string inputs also accept a blank as unset. "Cohort filters" means §8.1, wi
 |:--|:--|:--|:--|
 | `query` | string | — | Reads title, call title, tags, and keywords; for open and upcoming topics the description too |
 | `status` | array of `open`, `upcoming`, `closed` | `open`, `upcoming` | |
-| `programmes` | string[] | all | Portal codes or names (`HORIZON`, `ERASMUS`, `CREA`), year suffix optional |
-| `action_type` | string | — | `RIA`, `IA`, `CSA`, `COFUND`, `ERC`, `MSCA`, `EIC`, `lump sum`, or a full code. Matches type of action or grant agreement |
+| `programmes` | string[] | all | Portal codes or names (`HORIZON`, `ERASMUS`, `CREA`), with or without a year or the word programme, and the usual names of the framework programmes (`HE`, `H 2020`). A name that two programmes go by is both: `Erasmus+` is `ERASMUS` and `EPLUS` |
+| `action_type` | string | — | `RIA`, `IA`, `CSA`, `COFUND`, `ERC`, `MSCA`, `EIC`, `lump sum`, what these are short for (`innovation action`), a full code, or two or more words of a published label (`EIC Accelerator`). Matches type of action or grant agreement |
 | `deadline_from`, `deadline_to` | date | — | A topic matches when any deadline is in range; with `open` or `upcoming` only future ones count |
 | `min_grant_eur`, `max_grant_eur` | number ≥ 0 | — | Matches when the call's stated range overlaps. Topics that state none are left out and counted in the notice |
 | `call` | string | — | Start of a topic or call code |
-| `sort` | `deadline`, `relevance`, `newest` | `relevance` with `query`, else `deadline` | `deadline`: soonest first, no date last. `newest`: opening date |
+| `sort` | `deadline`, `relevance`, `newest` | `relevance` with `query`, `newest` with `status` closed alone, else `deadline` | `deadline`: soonest first, no date last. `newest`: opening date. Closed calls have no deadline to come, so by deadline they would only be in order of their codes |
 | `limit`, `offset` | number | 20, 0 | Cap 200 |
 
 **Output.** `total`; `offset`; `next_offset?`; `counts_by_programme[]` (`programme`, `name`, `count`); `calls[]`:
 
 | Field | Type | Notes |
 |:--|:--|:--|
-| `topic`, `title` | string | |
-| `call_code`, `call_title` | string | |
-| `programme`, `programme_name` | string | |
-| `status` | enum | |
+| `topic` | string | |
+| `title`, `call_code`, `call_title`, `programme`, `programme_name` | string \| null | Null only in `get_calls`, when a live record lacks one and no copy is loaded |
+| `status` | enum \| null | As above |
 | `opens` | date \| null | |
 | `next_deadline` | date \| null | Brussels date. Null when every listed date has passed |
 | `deadlines` | date[] | |
-| `stages` | `single`, `two`, `multiple_cutoffs` \| null | Null until the detail is loaded |
+| `stages` | `single`, `two`, `multiple_cutoffs` \| null | Known from the list for topics before 2021, else null until the detail is loaded |
 | `action_types` | string[] | |
 | `budget_eur`, `expected_grants` | number \| null | |
+| `budget_shared` | boolean | Other topics draw on the same amount, so budgets of topics do not add up |
 | `grant_size_eur` | `{ min: number \| null, max: number \| null }` | |
 | `summary` | string \| null | First 400 characters of the call's own text, cut at a word |
 | `matched_in` | (`title`, `call`, `tags`, `description`)[] | Empty without a `query` |
-| `funded_projects` | integer \| null | CORDIS projects under this topic code. Null when CORDIS is not loaded, which never delays this tool |
+| `funded_projects` | integer \| null | CORDIS projects under this topic code. Null when CORDIS is not loaded or does not cover the programme. The read never fails the call and may take 1 s at most, after which the notice says the counts are missing |
 | `portal_url` | string | |
 
-Enrichment adds `calls_as_of` and `details_loaded: { loaded, of }`.
+Enrichment adds `details_loaded: { loaded, of }`. The date of the list is `mirror_as_of.calls`.
 
 **Errors:** `mirror_building`, `mirror_failed`, `mirror_unavailable`, `unknown_code`, `invalid_date`, `empty_query`, `query_too_long`, `limit_above_cap`.
 
-**Notices.** Zero hits: "No open or upcoming call matches. {n} closed calls do; many calls return each year. Repeat with status closed, or drop {filter}." The filter named is the one whose removal alone gives results, tried in the order grant size, action type, deadline, programme. `closed` in scope with a `query`: "Closed calls are searched by title, tags, and keywords only." Any date shown: "Deadlines are dates in Brussels. Confirm the hour in the call."
+**Notices.** Zero hits: "No open or upcoming call matches. {n} closed calls do; many calls return each year. Repeat with status closed, or drop {filter}." The filter named is the one whose removal alone gives results, tried in the order grant size, action type, deadline, programme. `closed` in scope with a `query`: "Closed calls are searched by title, tags, and keywords only." A closed call without details on the page: "The local copy has no budget, grant size, or text of most closed calls. euresearch_get_calls reads them from the portal." Any date shown: "Deadlines are dates in Brussels. Confirm the hour in the call."
 
 ### 10.2 `euresearch_get_calls`
 
@@ -645,12 +676,14 @@ Enrichment adds `calls_as_of` and `details_loaded: { loaded, of }`.
 
 Each topic is read live from `topicDetails/<code in lower case>.json`. If the portal fails, the stored detail is served with `served_from: daily_copy` and its date; for a closed topic that copy has no description. Accepted URL: an `ec.europa.eu` address whose path or query holds the code. Only the code is used, checked against letters, digits, dots, and hyphens.
 
-**Output.** `calls[]`, one per topic read, with `outcome` (`found`, `not_found`) and `requested`. For `found`: every field of §10.1 except `matched_in` and `funded_projects`, plus:
+A heading or sentence with one topic code in it, in brackets or Markdown too, counts as that code, and a topic named twice is read once.
+
+**Output.** `calls[]`, one per topic read, with `outcome` (`found`, `not_found`, `unavailable`) and `requested`. `unavailable`: the portal failed for this topic and the copy does not have it. Without that outcome one failure would cost the caller the other topics, or pass as `not_found`. For `found`: every field of §10.1 except `summary`, `matched_in`, and `funded_projects`, plus:
 
 | Field | Type |
 |:--|:--|
 | `description` | string \| null (Markdown) |
-| `budget` | `{ year: string, amount_eur: number, action: string }[]` |
+| `budget` | `{ year: string \| null, amount_eur: number, action: string, shared_with: string[] }[]`, the other topics each amount is also for |
 | `grant_agreement_types`, `tags`, `keywords` | string[] |
 | `links` | `{ label, url }[]`: submission pages |
 | `updates_count`, `latest_update` | integer, date \| null |
@@ -659,9 +692,9 @@ Each topic is read live from `topicDetails/<code in lower case>.json`. If the po
 | `funded` | `{ projects: integer, funding, largest: { id, acronym, title, coordinator, country, max_eu_contribution_eur }[] (10) } \| null` |
 | `served_from`, `as_of` | `live` \| `daily_copy`, date |
 
-A field the live detail does not carry (§7.6) comes from the calls copy, or is null when that copy is not loaded. `funded` is null when the topic's programme (H2020 or Horizon Europe) is not loaded; this tool never waits for CORDIS.
+A field of the call list that the live detail does not carry (§7.6) comes from the calls copy, or is null when that copy is not loaded. Texts, budget, and links are never filled in that way, since old values would look live. `funded` is null when the topic's programme (H2020 or Horizon Europe) is not loaded; this tool never waits for CORDIS.
 
-For `not_found`: `nearest` (up to 5 topic codes that share the longest start; empty when the calls copy is not loaded) and `guidance`. Also `deferred: string[]`.
+For the other two outcomes: `nearest` (up to 5 topic codes that share the longest start, at least the part before the first hyphen or point; empty when the calls copy is not loaded) and `guidance`. Also `deferred: string[]`.
 
 **Errors:** `limit_above_cap`; `portal_unavailable` (ServiceUnavailable, retryable: no live answer and no stored copy — "Try again in a minute, or find the topic with euresearch_search_calls."). **Notice** when `funded.projects` is 0: "No project is published under this topic yet. For earlier calls on the subject use euresearch_search_projects with words from the title."
 
@@ -677,7 +710,7 @@ Cohort filters, plus `sort` (`relevance`, `start_date`, `eu_contribution`; defau
 | `acronym` | string \| null | |
 | `programme` | string | |
 | `programme_part`, `topic` | `{ code, title } \| null` | The main part; the first topic |
-| `call`, `funding_scheme` | string \| null | |
+| `call`, `funding_scheme` | string \| null | `call` is the sub-call, or the master call where no sub-call is published |
 | `status` | string \| null | As published; blank before FP7 |
 | `is_running` | boolean \| null | From dates: started, not past its end or termination. Null without dates |
 | `start_date`, `end_date`, `termination_date`, `signed_date` | date \| null | |
@@ -686,15 +719,17 @@ Cohort filters, plus `sort` (`relevance`, `start_date`, `eu_contribution`; defau
 | `coordinator` | `{ pic \| null, name, country \| null, eu_contribution_eur \| null } \| null` | |
 | `participant_count` | integer | Organizations |
 | `countries`, `fields_of_science` | string[] | |
-| `matched_in` | (`acronym`, `title`, `keywords`, `topic`, `field`, `objective`)[] | With a `query` |
-| `matched_participants` | `{ pic, name, country, role, eu_contribution_eur }[]` | With a participant filter |
+| `matched_in?` | (`acronym`, `title`, `keywords`, `topic`, `field`, `objective`)[] | Only with a `query` |
+| `matched_participants?` | `{ pic, name, country, role, eu_contribution_eur }[]` | Only with a participant filter |
 | `money_basis` | enum | For the participant amounts in this row (§6.3) |
 | `grant_doi` | string \| null | |
 | `cordis_url` | string | |
 
 `matched_in` runs one column-filtered match per column over the page's keys only.
 
-**Errors:** the shared set except `rate_limited`. **Notices.** Zero hits: names the filter to relax, tried in the order `with_*`, `place`, `role`, `activity_type`, `country`, `call`, `programmes`. With `focus`: "{n} more projects mention these words only in the objective. Set match to any to include them." With `activity_type: HES`: "Institutes linked to a university are often registered as REC."
+`applied_filters` also holds the `sort` served, which is `start_date` for `relevance` without a query.
+
+**Errors:** the shared set except `rate_limited`. `empty_query` is also thrown for a `call` or `place` without letters or digits, and its text says so. **Notices**, shared by the three cohort tools (`cohort-answer.ts`) except the one on the objective. Zero hits: names the filter to relax, tried in the order `with_*`, `place`, `role`, `activity_type`, `country`, `call`, `programmes`. With `focus`: "{n} more projects mention these words only in the objective. Set match to any to include them." With `activity_type: HES`: "Institutes linked to a university are often registered as REC, which activity_type HES leaves out." A bare name or ROR ID that led to a record without a PIC: the notice names the record and says that the main one can have another name.
 
 ### 10.4 `euresearch_get_projects`
 
@@ -703,19 +738,23 @@ Cohort filters, plus `sort` (`relevance`, `start_date`, `eu_contribution`; defau
 | `projects` | string[], at least 1 | — | Grant numbers, grant DOIs (`10.3030/…`), CORDIS URLs, or acronyms. The first 10 are read; the rest return in `deferred` |
 | `include` | array of `deliverables`, `report`, `outputs`, `links` | none | `outputs` is a summary; `euresearch_search_outputs` lists them all |
 
-A value is tried as a grant number first, then as an acronym, ignoring case. **Grant numbers** are tried as given, then without leading zeros, then padded with zeros to six digits, because FP6 numbers are cited both ways (`019991` is stored as `19991`, and others are stored with the zero). The first form that matches is used. A value that contains a digit, is at most 26 characters, and holds only letters, digits, and `. _ - * + /` is a possible grant number. If it is not in the mirror, or its programme is not loaded, it is read from `https://cordis.europa.eu/project/id/<id>?format=json`, with the value percent-encoded, and marked `source: cordis_live`. A 404 there means not found. This tool therefore never waits for a build to answer a grant number.
+A value is tried as a grant number first, then as an acronym, ignoring case. **Grant numbers** are read without quotes and with any dash as a hyphen. They are tried as given, then without leading zeros, then padded with zeros to six digits, because FP6 numbers are cited both ways (`019991` is stored as `19991`, and others are stored with the zero). The first form that matches is used. A value that contains a digit, is at most 26 characters, and holds only letters, digits, and `. _ - * + /` is a possible grant number. If it is not in the mirror, or its programme is not loaded, it is read from `https://cordis.europa.eu/project/id/<id>?format=json`, with the value percent-encoded, and marked `source: cordis_live`. A 404 there means not found. This tool therefore never waits for a build to answer a grant number. Four projects have a grant number without a digit (`PROLIB-HARMONICA`). A bare value like that is an acronym first, and that number only when no acronym is the same; a DOI or CORDIS link with it always means the number. Entries that are one grant number in different spellings are read once.
 
-**Acronyms** are looked up in the loaded programmes, under the rules of §7.1 for a call that names none. They repeat often (`SEAMLESS` is five projects), so several matches give `ambiguous`.
+**Acronyms** are looked up in the loaded programmes, under the rules of §7.1 for a call that names none. When none is spelled as typed, one that differs only in accents, dashes, quotation marks, or other punctuation is found (`C2C–NewCap` for `C2C-NewCap`, `AIM2` for `AIM²`). They repeat often (`SEAMLESS` is five projects), so several matches give `ambiguous`.
 
 **Output.** `results[]` with `requested` and `outcome`:
 
-- `found`: every field of §10.3 except the `matched_*` fields and `coordinator`, plus `objective` (string \| null), `keywords`, `programme_parts` (`{ code, title, is_main }[]`), `topics`, `policy_priorities` (`{ priority, weight }[]`, weights 0, 40, 100), `participants[]`, `available: { deliverables, report }`, and the included parts.
+- `found`: every field of §10.3 except the `matched_*` fields, `coordinator`, and `money_basis` (both columns are given per participant, so no basis is chosen), plus `objective` (string \| null), `keywords`, `programme_parts` (`{ code, title, is_main }[]`), `topics`, `policy_priorities` (`{ priority, weight }[]`, weights 0, 40, 100), `participants[]`, `available: { deliverables, report }`, and the included parts.
 - `participants[]`: `pic | null`, `name`, `short_name | null`, `country | null`, `city | null`, `nuts | null`, `role`, `activity_type | null`, `sme | null`, `website | null`, `net_eu_contribution_eur | null`, `gross_eu_contribution_eur | null`, `total_cost_eur | null`, `participation_ended | null`. All participants are returned; the largest consortium has 208 rows.
-- `deliverables`: `{ type, description, url }[]`. `report`: `{ title, period_from, period_to, summary, work_performed, final_results, url } | null`. Full text; the longest is 67,000 characters. `outputs`: `{ status: ok | not_covered | unavailable, counts_by_type, total_citations, most_cited[5] }`. `links`: CORDIS page, grant DOI, and call page.
+- `source`: `cordis_mirror` or `cordis_live`.
+- `deliverables`: `{ status, items: { type, description, url }[] }`. `report`: `{ status, content: { title, period_from, period_to, summary, work_performed, final_results, url } | null }`. Full text; the longest is 266,000 characters, and 2,729 of 70,360 are over 60,000. `outputs`: `{ status, total, counts_by_type, total_citations, most_cited[5] }`, the five picked by the counts returned from the first ten that OpenAIRE sorts as most cited, since its order can be far from its counts. `links`: CORDIS page, grant DOI, and, for H2020 and HORIZON, the call page.
+- `status` of a part: `ok`, `none_published`, `loading`, `not_covered`, or `unavailable`. `outputs` is `ok` whenever OpenAIRE counts any, also when none of them could be read.
+- `mirror_as_of` dates only the datasets whose content is in the answer.
 - `ambiguous`: `candidates` (id, acronym, title, programme, start year), up to 20.
-- `not_found`: `guidance` naming `euresearch_search_projects`.
+- `not_found`: `guidance` naming `euresearch_search_projects`, or `euresearch_get_organization` for a number that has the form of a PIC.
+- `loading`, `unavailable`: `guidance`. An acronym not found while programmes are still loading, and a value whose source failed. An error is thrown only when every value ends as one of these two.
 
-Included documents whose dataset is missing are queued. Deliverables then come from the project's live record (§12.1). A report is returned as `status: loading`, and the project still returns. `deliverables` and `report` carry `status`: `ok`, `none_published`, `loading`, or `not_covered`.
+Included documents whose dataset is missing are queued. Deliverables then come from the project's live record (§12.1). A report is returned as `status: loading`, and the project still returns. A project read live although its programme is loaded is missing from searches and totals, and the notice says so.
 
 **Errors:** `limit_above_cap`; `mirror_building`, `mirror_failed`, `mirror_unavailable` (acronyms only); `cordis_unavailable` (ServiceUnavailable, retryable, when nothing could be read — "Try again in a minute, or search the local copy with euresearch_search_projects.").
 
@@ -725,31 +764,41 @@ Cohort filters, plus:
 
 | Param | Type | Default | Notes |
 |:--|:--|:--|:--|
-| `name` | string | — | Every word must be in the legal or short name |
+| `name` | string | — | Every word must be in the legal name or in the short names of §5.3 |
 | `partner_of` | string | — | One organization: return those that share projects with it. The partner itself is left out |
-| `sort` | `projects`, `coordinated`, `eu_contribution`, `shared_projects` | `projects`; `shared_projects` with `partner_of` | Descending; ties on name |
+| `sort` | `projects`, `coordinated`, `eu_contribution`, `shared_projects` | `projects`; `shared_projects` with `partner_of` | Descending; ties on name. Without `partner_of` nothing is shared, so `shared_projects` becomes `projects`, and `applied_filters` shows it |
 | `limit`, `offset` | number | 20, 0 | Cap 200 |
 
 With the `projects` filter and no other, this ranks the organizations shared by a named set of projects, and `project_ids` shows which. Roles and amounts per project are in `euresearch_get_projects`.
 
 With no `programmes` and no `projects`, FP7 onwards is searched, since earlier programmes have no organization identifiers. Named older programmes group by name and country with `pic: null`.
 
-**Output.** `total`, `offset`, `next_offset?`, `organizations[]`: `select`, `pic | null`, `name`, `short_name | null`, `country | null`, `activity_type | null`, `project_count`, `coordinated_count`, `funding`, `coordinated_grants_total_eur | null`, `terminated: { projects, never_started, funding }`, `shared_projects?`, `project_ids` (up to 5, newest first). Counts cover the filtered projects only.
+**Output.** `total`, `offset`, `next_offset?`, `organizations[]`: `select | null` (null for a participant without a name, which nothing can lead back to), `pic | null`, `name`, `short_name | null`, `country | null`, `activity_type | null`, `project_count`, `coordinated_count`, `funding`, `coordinated_grants_total_eur | null`, `terminated: { projects, never_started, funding }`, `shared_projects?`, `project_ids` (up to 5, newest first). Counts cover the filtered projects only.
 
-**Errors:** the shared set except `rate_limited`. **Notices.** Default scope: "Covers FP7, H2020, and HORIZON. Name earlier programmes to include them." With `name`: exact matches come first. Always, when a name filter returns several rows: "Faculties and institutes can hold their own PIC."
+**Errors:** the shared set except `rate_limited`.
+
+**Notices.** Default scope: "Covers FP7, H2020, and HORIZON. FP1 to FP6 count only when programmes names them.", with the programmes loaded so far. When `name` returns several rows: exact matches come first whatever the sort, and faculties and institutes can hold their own PIC. With one organization in `organizations`: its partners come from `partner_of`. An empty answer says why: no project meets the filters (as in §10.3, from a second read over the same copy), the organization of `partner_of` has no partner in them, no participant counted has every word of `name`, or `name` holds a PIC, VAT number, or ROR ID, which belongs in `organizations`. `applied_filters` echoes such a number as "an identifier", since it can be a person's VAT number.
 
 ### 10.6 `euresearch_get_organization`
 
 `organization` (string, required): legal or short name, PIC, VAT number, or ROR ID.
 
-**Output.** `outcome`: `found`, `ambiguous`, or `not_found`.
-- `found`: `pic | null`, `name`, `short_name | null`, `country`, `city`, `nuts`, `activity_type`, `sme`, `website` (nullable); `identifiers: { status: ok | not_linked | unavailable, ror, isni, wikidata }`; `related_pics` (`{ pic, name, project_count }[]`: other PICs OpenAIRE files under the same institution and present in the mirror); `project_count`, `coordinated_count`, `funding`; `by_programme[]` and `by_role[]` (`projects`, `coordinated`, `funding`); `latest_projects[10]`; `top_partners[10]` (`pic`, `name`, `country`, `shared_projects`).
-- `ambiguous`: `candidates[]` as in §8.3, and `guidance`: "Repeat the call with the select value of the organization you mean."
-- `not_found`: `guidance`.
+**Output.** `outcome` (`found`, `ambiguous`, or `not_found`), `guidance | null`, `candidates[]`, and `organization | null`. A tool's output cannot be a union at its root, so the profile is one nullable object, null unless found.
 
-The profile covers the whole identity of §8.3, so `by_programme` includes FP1 to FP6 rows joined by name, with the notice.
+- `organization`: `select`, `pic | null`, `name`, `short_name | null`, `country`, `city`, `nuts`, `activity_type`, `sme`, `website` (nullable); `project_count`, `coordinated_count`, `funding`; `related_pics[]` and `left_out[]` (below); `by_programme[]` (`projects`, `coordinated`, `funding`); `by_role[]` (`role`, `projects`, `funding`); `latest_projects[10]`; `top_partners[10]` (`select`, `pic`, `name`, `country`, `shared_projects`), without participants that have no name; `identifiers: { status: ok | not_linked | not_asked | unavailable, ror, isni, wikidata }`, each a list, since a merged OpenAIRE record holds those of several institutions.
+- `candidates`: as in §8.3, only when ambiguous. `guidance` then opens with "Repeat the call with the select value of the organization you mean."
+- `not_found`: `guidance` says what to try, by the kind of input: a number that can be a grant number leads to `euresearch_get_projects`. What was typed is not repeated, since it can be a person's VAT number.
 
-An unclear or unknown name is a result here, not an error. With `related_pics`, the notice says: "Figures cover this PIC only. To combine them, pass all the PICs as organizations." **Errors:** `mirror_building`, `mirror_failed`, `mirror_unavailable`; `openaire_unavailable` for ROR input only.
+An unclear or unknown name is a result here, not an error. A name is called unknown only when all programmes are loaded.
+
+The profile covers the whole identity of §8.3, so `by_programme` includes FP1 to FP6 rows joined by name, with the notice. It never stands for a whole institution when it covers one record of it. Both lists of what it does not count hold candidates (`{ select, pic, name, country, project_count }`), and the notice says how to count them together with `euresearch_analyze_funding`:
+
+- `related_pics`: other PICs that OpenAIRE files under the same institution and the mirror has.
+- `left_out`: `left_out` of §8.3, plus the mirror's records under a name that OpenAIRE lists for the institution. OpenAIRE has no PIC for these, and they include large early records, such as the 214 projects of TU Delft under its English name. Some are unrelated organizations that share a short name, and the field says so.
+
+**OpenAIRE** is asked by ROR ID when that was typed, else by PIC, else by name within the country of the record. Its curated records are used where there are any, otherwise the rest. A record with neither PIC nor country is not looked up, since its name can be that of an institution elsewhere: `not_asked`. OpenAIRE has 8 s; without it the profile is complete but for `identifiers` (`unavailable`) and what these two lists take from it, and the notice says so. A record without a PIC gets a notice that it holds little after FP6 and where to look for the main one.
+
+**Errors:** `mirror_building`, `mirror_failed`, `mirror_unavailable`; `openaire_unavailable` for ROR input only; `query_too_long` for a name whose first 32 words are over 500 characters.
 
 ### 10.7 `euresearch_analyze_funding`
 
@@ -759,8 +808,10 @@ Cohort filters, plus:
 |:--|:--|:--|:--|
 | `group_by` | array of 1 or 2 | — | Project level: `programme`, `programme_part`, `call`, `topic`, `funding_scheme`, `field_of_science`, `policy_priority`, `status`, `start_year`, `signature_year`. Participant level: `country`, `activity_type`, `role`, `sme`. Omitted: only the total |
 | `limit`, `offset` | number | 50, 0 | Cap 500. Pages the groups |
-| `stage` | boolean | `false` | Also stage the cohort for SQL (§11). Present only with staging on (§1) |
+| `stage` | boolean | — | Also stage the cohort for SQL (§11). Left out means no. Present only with staging on (§1) |
 | `canvas_id` | canvas ID (`CanvasIdSchema`) | — | Stage onto an existing canvas; replaces its tables. Present only with staging on |
+
+An empty `group_by` means only the total, and a key sent twice counts once. `canvas_id` without `stage`, and `stage` over no projects, stage nothing, and the notice says so.
 
 A participant filter or participant-level key switches money from whole grants to shares (§6.3). `programme_part` groups by the exact code of the main part, so its groups add up. The filter of the same name also includes sub-parts, so for a code that has them the two differ: the group `H2020-EU.3.` holds the 66 projects filed directly under it, and the filter all of Societal Challenges. When a group's code has sub-parts among the groups, the notice says so.
 
@@ -768,7 +819,9 @@ A participant filter or participant-level key switches money from whole grants t
 
 Groups sort by amount, then project count; a year grouping sorts by year. `groups_overlap` is true for `field_of_science`, `policy_priority`, and `topic`, where a project can be in several groups. A `null` code is the group with no published value. With a participant-level key, one project counts in every group it has a participant in; the notice says so. `total_cost_eur` sums whole projects and is given only at project level.
 
-**Errors:** the shared set except `rate_limited`, plus, only with staging on: `cohort_too_large_to_stage` (ValidationError: "Narrow the filters, for example to one programme, and call again with stage set to true."), `staging_unavailable` (ConfigurationError, when the DuckDB engine cannot load: "Repeat the call without stage and use group_by instead."), `canvas_not_found` (as in §10.11), and `canvas_capacity_exhausted` (RateLimited, `thrownBy: 'service'`: "Pass the canvas_id of an earlier staged result, or repeat the call without stage.").
+**Errors:** the shared set except `rate_limited`, plus, only with staging on: `cohort_too_large_to_stage` (ValidationError: "Narrow the filters, for example to one programme, and call again with stage set to true."), `staging_unavailable` (ConfigurationError, when the DuckDB engine cannot load: "Repeat the call without stage and use group_by instead."), `canvas_not_found` ("Repeat the call with stage set to true and without canvas_id.", since repeating it with the ID would fail again), and `canvas_capacity_exhausted` (RateLimited, `thrownBy: 'service'`: "Pass the canvas_id of an earlier staged result, or repeat the call without stage.").
+
+**Notices** beyond the shared ones: money published for under 90% of the amounts, by programme, or else how many of the groups shown fall short of that; total cost published for under 90% of projects, which then cannot be set against the EU contribution; why groups do not add up; and a grouping by a value that older programmes do not publish, whose projects are nearly all in the group "Not published".
 
 ### 10.8 `euresearch_search_outputs`
 
@@ -777,12 +830,12 @@ Groups sort by amount, then project count; a year grouping sorts by year. `group
 | `projects` | string[] | — | Grant numbers. The first 5 are used, OpenAIRE's own limit; the rest return in `deferred` |
 | `organization` | string | — | An author's affiliation, not the grant holder |
 | `author_orcid` | string | — | Bare or as a URL |
-| `query` | string | — | OpenAIRE search: all words, `"phrases"`, `OR` |
+| `query` | string | — | The grammar of §8.4, written in OpenAIRE's syntax. OpenAIRE does the matching |
 | `type` | `publication`, `dataset`, `software`, `other` | — | |
 | `programmes` | `FP7`, `H2020`, `HORIZON` | all three | |
 | `published_from`, `published_to` | date | — | |
-| `open_access`, `peer_reviewed` | boolean | — | |
-| `citation_class` | `top_0_01`, `top_0_1`, `top_1`, `top_10`, `average` | — | C1 to C5 |
+| `open_access`, `peer_reviewed` | boolean | — | `peer_reviewed: false` also returns records that do not say |
+| `citation_class` | `top_0_01`, `top_0_1`, `top_1`, `top_10`, `average` | — | C1 to C5, exactly that class: `top_1` leaves out `top_0_1` |
 | `sdg` | integer 1 to 17 | — | |
 | `sort` | `citations`, `newest`, `relevance` | `relevance` with `query`, else `citations` | |
 | `limit` | number | 10 | Cap 100, OpenAIRE's page maximum |
@@ -791,13 +844,21 @@ Groups sort by amount, then project count; a year grouping sorts by year. `group
 
 At least one of `projects`, `organization`, `author_orcid`, `query` is required.
 
-**Output.** `total`, `counts_by_type`, `total_citations | null`, `next_cursor?`, `deferred`, `outputs[]`: `openaire_id`, `type`, `title`, `doi | null`, `pids` (`{ scheme, value }[]`), `published | null`, `venue | null`, `access_right | null`, `open_access_colour | null`, `peer_reviewed | null`, `citation_count | null`, `citation_class | null`, `authors` (first 10 names, or all with `include`), `author_count`, `projects` (`{ id, acronym }[]`, EC projects), `url | null`, and `abstract?`, `organizations?`.
+**Output.** `coverage` (`covered` or `not_covered`), `total | null`, `counts_by_type | null`, `total_citations | null`, `next_cursor?`, `deferred`, `outputs[]`: `openaire_id`, `type`, `title`, `doi | null`, `pids` (`{ scheme, value }[]`), `published | null`, `venue | null`, `access_right | null`, `open_access_colour | null`, `peer_reviewed | null`, `citation_count | null`, `citation_class | null`, `authors` (first 10 names, or all with `include`), `author_count` (OpenAIRE lists at most 200, so 200 means 200 or more), `projects` (`{ id, acronym }[]`, EC projects), `url | null`, and `abstract?`, `organizations?` (`{ name, ror | null }[]`).
 
-`published` is OpenAIRE's date. It gives 1 January when only the year is known, and the field description says so.
+Titles, venues, and abstracts are plain text, and so are the cited titles in §10.4. Publishers deposit them with HTML, JATS, or MathML, often escaped twice: elements are taken out, `10<sup>5</sup>` becomes `10⁵` because `105` would be another number, and a placeholder such as "no abstract" becomes null.
 
-**Results that are not errors.** Every project is from FP1 to FP6: `coverage: not_covered`, with null counts. Some are: the rest are used and the notice names those left out. A project's existence is checked in the mirror, else in CORDIS, before OpenAIRE is asked; an unknown one gives `unknown_project`.
+`published` is OpenAIRE's date. It gives 1 January when only the year is known, and the field description says so. The year 9999 stands for no date and becomes null. With `newest`, products dated more than a year ahead come last. The `citations` order follows OpenAIRE's own counts, which can differ much from the ones returned (4,470 came before 10,165). The order is kept, and the notice says so on a page where it shows. `relevance` without `query` becomes `citations`.
 
-**Errors:** `missing_scope` (ValidationError: "Give at least one of projects, organization, author_orcid, or query."), `unknown_project` (NotFound: "Check the grant number with euresearch_search_projects."), `invalid_orcid` (ValidationError: "Send a 16-character ORCID iD with a valid check digit, such as 0000-0001-2345-6789."), `invalid_cursor` (ValidationError: "Repeat euresearch_search_outputs without a cursor."), `ambiguous_organization`, `unknown_organization`, `invalid_date`, `openaire_unavailable`, `rate_limited`, `limit_above_cap`. **Notice**, always with `projects` or `organization`: "An output can belong to several projects, so counts do not add up across projects."
+**Results that are not errors.** Every project is from FP1 to FP6: `coverage: not_covered`, with null counts. Some are: the rest are used and the notice names those left out. A project's existence is checked in the mirror, else in CORDIS, before OpenAIRE is asked; an unknown one gives `unknown_project`. When neither can be read, OpenAIRE is searched anyway, and the notice says that the project is unconfirmed unless an output on the page is linked to it.
+
+**`organization`** stands for OpenAIRE's reviewed records of it, whichever way it is named. OpenAIRE has the PIC of some large institutions only on records nobody has reviewed: PIC 999997930 alone gives 30,775 outputs of CNRS, and its reviewed record 129,523. So when no reviewed record has the PIC, it is looked for by name in the same country. `get_organization` does the same (§10.6). A name goes to the local copy first when one is loaded, since it knows which of several namesakes takes part in EU projects. This tool never waits for a build.
+
+OpenAIRE has namesakes too. When several reviewed records fit, the call fails with ten of them and says how many more there are. When none does while programmes are still loading, the error names those, since the local copy may lead to it later.
+
+**Nothing found.** When filters narrowed the search, one more search without them says how many outputs they left out. Otherwise the notice says why a project, institution, or author can have none.
+
+**Errors:** `missing_scope` (ValidationError: "Give at least one of projects, organization, author_orcid, or query."), `unknown_project` (NotFound: "Check the grant number with euresearch_search_projects."), `invalid_orcid` (ValidationError: "Send a 16-character ORCID iD with a valid check digit, such as 0000-0001-2345-6789."), `invalid_cursor` (ValidationError: "Repeat euresearch_search_outputs without a cursor."), `ambiguous_organization`, `unknown_organization`, `unknown_code` (for `programmes`), `invalid_date`, `empty_query`, `query_too_long`, `openaire_unavailable`, `rate_limited`, `limit_above_cap`. **Notices.** When `total` is above 10,000: only the first 10,000 can be paged, less with a `limit` that does not divide it, so narrow the filters. A record that cannot be read is left out of its page and counted in the notice. Always with `projects` or `organization`: "An output can belong to several projects, so counts do not add up across projects."
 
 ### 10.9 `euresearch_search_reports`
 
@@ -810,20 +871,20 @@ At least one of `projects`, `organization`, `author_orcid`, `query` is required.
 | `deliverable_type` | string | — | Exact type, such as `Documents, reports` |
 | `limit`, `offset` | number | 20, 0 | Cap 200 |
 
-**Output.** `total`, `offset`, `next_offset?`, `deferred`, `reports[]`: `kind`, `project_id`, `project_acronym | null`, `programme`, `type | null`, `title`, `snippet | null` (up to 300 characters around the first match, as written), `period_from | null`, `period_to | null`, `url`. A deliverable's title is its description, since the bulk file has no other. A report's URL is its CORDIS page.
+**Output.** `total`, `offset`, `next_offset?`, `deferred`, `reports[]`: `kind`, `project_id`, `project_acronym | null`, `programme`, `type | null`, `title`, `snippet | null` (up to 300 characters around the first match, as written, with no ellipsis added), `period_from | null`, `period_to | null`, `url`. A deliverable's title is its description, since the bulk file has no other. A report's URL is its CORDIS page.
 
-**Errors:** `missing_scope` ("Give query or projects."), and `mirror_building`, `mirror_failed`, `mirror_unavailable`, `unknown_code`, `empty_query`, `query_too_long`, `limit_above_cap`. **Notices.** Always: "Written by the projects and not independently checked. For a full report use euresearch_get_projects with include report." Zero hits: names `euresearch_search_projects` with `match: any`.
+**Errors:** `missing_scope` ("Give query or projects."), and `mirror_building`, `mirror_failed`, `mirror_unavailable`, `unknown_code`, `empty_query`, `query_too_long`, `limit_above_cap`. **Notices.** Always: "Written by the projects and not independently checked. For a full report use euresearch_get_projects with include report." Zero hits: names those of `kind`, `programmes`, and `deliverable_type` that leave documents out, and `euresearch_search_projects` with `match: any`. A project of a list without a document is named, with the inputs that can have left its documents out; one from before CORDIS published any is told apart from it. `source` is `static` when nothing was read, as for a list of acronyms.
 
 ### 10.10 `euresearch_list_reference`
 
-`topic` (enum), `filter` (every word must appear in code or label), `limit` (50, cap 500), `offset`.
+`topic` (enum), `filter` (every word must appear in code or label; for `countries` also an ISO code or a name in another EU language), `limit` (50, cap 500), `offset`.
 
 | Topic | Source | Rows |
 |:--|:--|:--|
-| `programmes`, `programme_parts`, `calls_and_topics`, `funding_schemes`, `fields_of_science` | Mirror | Code, label, project count |
-| `action_types` | Calls copy | Code, label, open call count |
+| `programmes`, `programme_parts`, `calls_and_topics`, `funding_schemes`, `fields_of_science` | Mirror | Code, label, project count. Parts and fields count everything below them, as the filters do. Schemes and calls have no published title, so the label is the code |
+| `action_types` | Calls copy | Code, label, open call count, which is 0 for codes that only closed calls use |
 | `roles`, `activity_types`, `countries`, `money_fields`, `identifiers`, `sources` | Static | Code, label, meaning |
-| `coverage` | Static and build state | One row per dataset: state, source date, loaded date, rows, last error, next attempt; plus size on disk and what each programme publishes |
+| `coverage` | Static and build state | One row per dataset: `status` (`loaded`, `building`, `queued`, `failed`, `not_loaded`, `unavailable`), source date, loaded date, rows, last error, next attempt; plus size on disk and rows `published:*` for what each programme publishes |
 
 `coverage` and the static topics never wait. **Output.** `total`, `offset`, `next_offset?`, `entries[]`: `code`, `label`, `meaning | null`, `parent | null`, `count | null`, `status | null`. **Errors:** the three mirror errors and `limit_above_cap`.
 
@@ -832,10 +893,10 @@ At least one of `projects`, `organization`, `author_orcid`, `query` is required.
 Present only with staging on (§1).
 
 - `euresearch_dataframe_describe`: `canvas_id`. Returns `tables[]` with name, row count, and columns (name, engine type, meaning), plus `money_note`, `applied_filters`, `programmes_covered`, `mirror_as_of`, `expires_at`. The last staging call stored the filters, programmes, and dates in `ctx.state` under `canvas/<canvas_id>` with a TTL of 7 days, the longest a canvas lives.
-- `euresearch_dataframe_query`: `canvas_id`, `sql` (one SELECT, up to 10,000 characters), `limit` (100, cap 1,000, passed as `rowLimit`). Runs with `denySystemCatalogs: true` and `signal: AbortSignal.any([ctx.signal, AbortSignal.timeout(20_000)])`. Returns `rows`, `row_count`, `truncated`, `columns`. `truncated` says that more rows exist; the notice says to add `ORDER BY` with `LIMIT` and `OFFSET`, or to aggregate.
+- `euresearch_dataframe_query`: `canvas_id`, `sql` (one SELECT, up to 10,000 characters), `limit` (100, cap 1,000, passed as `rowLimit`). Runs with `denySystemCatalogs: true` and `signal: AbortSignal.any([ctx.signal, AbortSignal.timeout(20_000)])`. Returns `rows`, `row_count`, `truncated`, `columns`, which are the keys of the rows: the engine numbers a repeated name, as in `project_id:1`. `truncated` says that more rows exist; the notice says to add `ORDER BY` with `LIMIT` and `OFFSET`, or to aggregate.
 - `euresearch_dataframe_drop`: `canvas_id`. Returns `dropped`.
 
-**Errors:** `canvas_not_found` (NotFound: "Stage the data again with euresearch_analyze_funding and stage set to true."), `missing_table` (NotFound: "List the staged tables with euresearch_dataframe_describe."), `query_timeout` (Timeout: "Filter or aggregate the staged tables further, then run euresearch_dataframe_query again."; raised when the 20 s signal fired and `ctx.signal` did not), and `invalid_sql`, `sql_parse_error`, `multi_statement`, `non_select_statement`, `sql_read_only`, `denied_function`, `denied_function_in_plan`, `plan_operator_not_allowed`, `sql_execution_error`, `system_catalog_access` (ValidationError, `thrownBy: 'service'`, with the framework's hints). On `drop`, a missing canvas returns `dropped: false`.
+**Errors:** `canvas_not_found` (NotFound: "Stage the data again with euresearch_analyze_funding and stage set to true."), `missing_table` (NotFound: "List the staged tables with euresearch_dataframe_describe."), `query_timeout` (Timeout: "Filter or aggregate the staged tables further, then run euresearch_dataframe_query again."; raised when the 20 s signal fired and `ctx.signal` did not), and `invalid_sql`, `sql_parse_error`, `multi_statement`, `non_select_statement`, `sql_read_only`, `denied_function`, `denied_function_in_plan`, `plan_operator_not_allowed`, `sql_execution_error`, `system_catalog_access` (ValidationError, `thrownBy: 'service'`, with the framework's hints). On `drop`, a missing canvas returns `dropped: false`. The framework's canvas errors carry a hint of their own, which knows none of these tools; `leaveHintToTool()` takes it off, so that the recovery declared by the tool is sent.
 
 ## 11. Canvas
 
@@ -844,21 +905,21 @@ This section applies only with staging on (§1). Only `euresearch_analyze_fundin
 | Table | One row per | Columns |
 |:--|:--|:--|
 | `projects` | Project in the cohort | `project_id`, `acronym`, `title`, `programme`, `programme_part`, `call`, `topic`, `funding_scheme`, `status`, `start_date`, `end_date`, `termination_date`, `signed_date`, `start_year`, `never_started`, `max_eu_contribution_eur`, `total_cost_eur`, `organization_count` |
-| `participations` | Participation counted | `project_id`, `pic`, `organization`, `country`, `city`, `nuts`, `role`, `activity_type`, `sme`, `eu_contribution_eur`, `money_basis`, `net_eu_contribution_eur`, `gross_eu_contribution_eur`, `participation_ended` |
+| `participations` | Participation counted | `project_id`, `organization_id`, `pic`, `organization`, `country`, `city`, `nuts`, `role`, `activity_type`, `sme`, `eu_contribution_eur`, `money_basis`, `net_eu_contribution_eur`, `gross_eu_contribution_eur`, `participation_ended` |
 
 With a participant filter, `participations` holds the matching rows only; the notice says so, because a network needs the unfiltered rows. Schemas are passed explicitly. The canvas `ColumnType` has no decimal type, so euro columns are `DOUBLE` in euros, and `money_note` says to wrap a sum in `round(…, 2)`. Dates are `DATE`, years and counts `INTEGER`, flags `BOOLEAN`, and the rest `VARCHAR`. `money_note` also says that `max_eu_contribution_eur` is per project and must be summed from `projects`, never after a join to `participations`, and that `eu_contribution_eur` mixes two bases when `money_basis` has both `net` and `gross`.
 
 **Limits:** 65,000 projects and 350,000 participations, which holds H2020 and Horizon Europe together (60,017 and 331,808). Above either, nothing is staged and the call fails with `cohort_too_large_to_stage`. The counts are known before any row is read.
 
-**How.** `stageCohort()` passes `registerTable` an async iterable over `ReaderPool.readRows`. Rows arrive in batches of 2,000, so the serving thread is free between them. Staging the full limit this way was run on Bun and Node. `signal: ctx.signal` goes to both sides. If the second table fails, the call fails and the canvas is dropped when this call created it.
+**How.** `stageCohort()` passes `registerTable` an async iterable over `ReaderPool.readRows`. Rows arrive in batches of 2,000, so the serving thread is free between them. Staging the full limit this way was run on Bun and Node. `signal: ctx.signal` goes to both sides. A canvas holds the tables of one whole cohort or none, so that no query joins the tables of two. One that the caller named is emptied before anything is written to it, and when staging fails it stays empty, which `describe` says; a canvas that this call created is dropped. Calls that name the same canvas run one after another, since a failed one would otherwise delete the tables of the other. The engine is checked first, so `staging_unavailable` comes before `canvas_not_found`.
 
-**Response.** `staged.next_step`, on both surfaces: "Call euresearch_dataframe_describe with this canvas_id for the columns, then euresearch_dataframe_query to run SQL." The framework manages IDs, expiry, and the read-only gate. Tables hold no VAT number and no address.
+**Response.** `staged.next_step`, on both surfaces: "Call euresearch_dataframe_describe with this canvas_id for the columns, then euresearch_dataframe_query to run SQL." The framework manages IDs, expiry, and the read-only gate. Tables hold no VAT number and no address. `organization_id` is the same in every row of one organization, also where its early rows have no PIC, so `count(DISTINCT organization_id)` is what the totals count. It holds for this canvas only, and its description says to pass `pic` or the name to other tools.
 
 ## 12. Services
 
 | Service | Wraps | Used by |
 |:--|:--|:--|
-| `MirrorManager` | Build queue, `BuildRunner`, refresh timer, `ensure(datasets, signal)` | All mirror tools |
+| `MirrorManager` | Build queue, `BuildRunner`, refresh timer, `ensure(need, call)`. Stop it before closing the `ReaderPool`, which it reads with | All mirror tools |
 | `ReaderPool` | Worker threads that run every read of `calls.sqlite` and `cordis.sqlite` (§5.6) | All mirror tools, through the stores below |
 | `CallsStore` | Reads `calls.sqlite` | `search_calls`, `get_calls`, `list_reference` |
 | `CordisStore` | Reads `cordis.sqlite` outside the compiler | `get_projects`, `get_organization`, `search_reports`, `list_reference`, `get_calls` |
@@ -872,7 +933,7 @@ With a participant filter, `participations` holds the matching rows only; the no
 
 All use `fetchWithTimeout` inside `withRetry` with `ctx.signal`, two retries on 429, 5xx, timeouts, and network errors, and a total deadline of 25 s or what is left of the call's 50 s (§7.1), whichever is less. The hosts are constants. Responses are parsed with Zod schemas that accept missing fields. An HTML body where JSON is expected is a transient failure when the status is 2xx; both sites answer 404 with an HTML page.
 
-**CORDIS live record.** Facts differ in place from the CSV: programme, topic, and parts are in `relations.associations[]` (`contenttype: programme`, told apart by `attributes.type`: `relatedLegalBasis`, `relatedTopic`), calls likewise (`relatedMasterCall`, `relatedSubCall`), the scheme and policy weights in `relations.categories[]`. Participants are `contenttype: organization` with role in `attributes.type`, money in `attributes`, and `attributes.terminated` for an ended participation. The programme code is `frameworkProgramme` on any `programme` association. Money is in `ecContribution`, `netEcContribution`, and `totalCost`. Deliverables are `contenttype: result` entries whose `relations.categories[]` hold `deliverable`, with `title`, `description`, the type in the category classified `deliverableType`, and the file in `relations.associations[].physUrl`; the title goes in front of the description when they differ. Records before FP7 have no PIC, VAT number, or money. The mapper keeps only the fields allowed in §13. The rules of §6.2 apply by programme.
+**CORDIS live record.** Facts differ in place from the CSV: programme, topic, and parts are in `relations.associations[]` (`contenttype: programme`, told apart by `attributes.type`: `relatedLegalBasis`, `relatedTopic`), calls likewise (`relatedMasterCall`, `relatedSubCall`), the scheme and policy weights in `relations.categories[]`. Participants are `contenttype: organization` with role in `attributes.type`, money in `attributes`, and `attributes.terminated` for an ended participation. The programme code is `frameworkProgramme` on any `programme` association. Money is in `ecContribution`, `netEcContribution`, and `totalCost`. Deliverables are `contenttype: result` entries whose `relations.categories[]` hold `deliverable`, with `title`, `description`, the type in the category classified `deliverableType`, and the file in `relations.associations[].physUrl`; the title goes in front of the description when they differ. Records before FP7 have no PIC, VAT number, or money. A `result` in the collection `pubsum` is a report, which sets `available.report` (agrees with the bulk files on 28 of 28 projects). Deliverables are returned for H2020 and Horizon Europe only. The mapper keeps only the fields allowed in §13. The rules of §6.2 apply by programme.
 
 ### 12.2 OpenAIRE
 
@@ -880,14 +941,16 @@ All use `fetchWithTimeout` inside `withRetry` with `ctx.signal`, two retries on 
 - **Values:** any value with a space goes in double quotes. When values are joined with `OR`, each one is quoted, a bare number included (`"101000001" OR "101000002"`), or the request fails with 400. Up to five values join with `OR`.
 - **Counts:** `includeStats=true` returns `countsByType` and `totalCitationsCount` in the header; without it they are absent. Dates must be real calendar dates.
 - **Parameters:** only names on an allowlist in the client. An unknown one answers 400.
-- **ORCID:** a check digit of `X` matched only in lower case when tried, so an iD ending in X is sent in both forms, joined with `OR`.
-- **Access rights** return as `OPEN` and filter as `"Open Access"`. A table maps both ways.
+- **ORCID:** a check digit of `X` matched only in lower case when tried, so an iD ending in X is sent in both forms, joined with `OR` (confirmed on three iDs).
+- **Access rights** return as `OPEN` for records filed as `Open Access` and as `Open Source`, so the filter asks for both. A table maps the codes to the documented labels.
+- **Identifiers:** a merged organization record lists the ROR, ISNI, and Wikidata IDs of all its institutions, so each is a list. `doi` falls back to an instance's alternate identifier, which a fifth of products need.
+- **Odd records:** a product without a title gets a text that says so. One without an ID or of an unknown type is left off the page and logged as a count; `total` stays OpenAIRE's.
 - **Affiliation:** an organization with an OpenAIRE record uses `relOrganizationId`; one with only a ROR ID uses `rorId`.
-- **Paging:** always `cursor`, starting at `*`. `next_cursor` is the upstream cursor bound to a hash of the filters, so one used with other filters fails as `invalid_cursor`. OpenAIRE returns a cursor on the last page too, so `next_cursor` also carries the number of rows already served and is left out once that reaches `total`.
+- **Paging:** by page number. OpenAIRE's own cursor returns every sort in record-ID order, checked for each one. `next_cursor` is this server's: products served plus a digest of the filters, so one used with other filters fails as `invalid_cursor`. It is left out at the end, and OpenAIRE's limit of 10,000 products per search ends it earlier.
 - **Trimming:** a page of 100 products is about 2.6 MB upstream and has no field selection. The client maps records to the output shape and drops the rest before caching.
 - **Pacing:** one `createPacer` for the process: 2 concurrent requests, 2 starts a second, 7,000 an hour, and a shared cooldown from 5 s to 60 s. The client also reads `x-ratelimit-limit` and `x-ratelimit-used` and stops starting requests when the budget is spent. OpenAIRE documents 60 requests an hour without credentials and 7,200 with them; responses without credentials reported a limit of 7,199, so the headers decide.
-- **Cache:** in memory, at most 500 entries; 1 hour for products, 24 hours for organizations. Failures are not cached.
-- **Credentials:** `OPENAIRE_CLIENT_ID` and `OPENAIRE_CLIENT_SECRET` together, exchanged at `https://aai.openaire.eu/oidc/token` with the client-credentials grant. The token is held in memory and renewed 60 s before it expires. One set without the other fails startup. A rejected pair fails with `ConfigurationError` naming the variables and never the values. The exchange has not been exercised against the live service.
+- **Cache:** in memory, at most 200 answers; 1 hour for products, 24 hours for organizations. Failures are not cached.
+- **Credentials:** `OPENAIRE_CLIENT_ID` and `OPENAIRE_CLIENT_SECRET` together, exchanged at `https://aai.openaire.eu/oidc/token` with the client-credentials grant. The token is held in memory and renewed 60 s before it expires. One set without the other fails startup. A rejected pair fails with `ConfigurationError` naming the variables and never the values. A token refused before its end is replaced once. The exchange has not been exercised against the live service.
 - **Outage or 429:** `search_outputs` fails with `openaire_unavailable` or `rate_limited`. Tools that have CORDIS data still answer: `get_projects` returns `outputs.status: unavailable`, `get_organization` returns `identifiers.status: unavailable`, and name resolution skips OpenAIRE. A rejected input from OpenAIRE is reported as an input error, not an outage.
 
 ## 13. Personal Data in `organization.csv`
@@ -911,6 +974,8 @@ Some participants are individuals, listed under their own name with a street add
 
 The same columns are dropped from the live CORDIS record before it leaves the client. A VAT number is never echoed in `applied_filters`; the PIC it resolved to is.
 
+**Report texts** are returned as published. About 5,100 of 70,360 hold an e-mail address, sometimes with a name, that the project put in its own public summary. The table above governs the structured record, where the address of a participant is data about them; a report is the project's own publication.
+
 ## 14. Config
 
 | Variable | Default | Purpose | `server.json` | `manifest.json` | Plugin manifests |
@@ -924,7 +989,7 @@ The same columns are dropped from the live CORDIS record before it leaves the cl
 
 Booleans use `z.stringbool()`. Blank values and unsubstituted `${…}` placeholders read as unset. `plugin.json` and `mcp.json` name no user-supplied variable. Timeouts, caps, and wait times are constants, not settings.
 
-`createApp()` receives `name` and `title` (both `eu-research-funding-mcp-server`), `usageReporting: { endpoint: 'https://telemetry.cyanheads.com/v1/reports' }`, `instructions`, `sessionMode: 'stateless'`, `skills: 'skills'` once the skill exists (§17), `setup`, `teardown`, and `tools: buildTools({ staging, drop })`. `setup` stores the canvas accessor and starts `MirrorManager`. `teardown` stops it, then the reader workers. There is no `websiteUrl`.
+`createApp()` receives `name` and `title` (both `eu-research-funding-mcp-server`), `usageReporting: { endpoint: 'https://telemetry.cyanheads.com/v1/reports' }`, `instructions`, `sessionMode: 'stateless'`, `skills: 'skills'` once the skill exists (§17), `setup`, `teardown`, and `tools: buildTools({ staging, drop })`. `setup` calls `startServices()` in `src/services/start-services.ts`, which creates every service, stores the canvas accessor, and starts `MirrorManager`. `teardown` calls the function it returned, which stops the manager, then the reader workers. The instructions are in `src/mcp-server/instructions.ts`. There is no `websiteUrl`.
 
 **Canvas default.** The framework reads `CANVAS_PROVIDER_TYPE` from the environment inside `createApp()`, and has no option for it. `ServerConfigSchema` declares `canvasProvider: z.enum(['duckdb', 'none']).default('duckdb')` mapped to that variable. `src/index.ts` calls `getServerConfig()` first, which also loads `.env`, writes the result back to `process.env.CANVAS_PROVIDER_TYPE`, and then calls `createApp()`, which parses its config again because `name` is set. Writing the default before `getServerConfig()` would override a value in `.env`. This early read is outside the startup banner, so `index.ts` catches a `ConfigurationError`, prints its message to stderr, and exits with 1.
 
@@ -989,7 +1054,8 @@ Against the Horizon Europe files dated 2026-12-04 and the call list of 2026-12-2
 - Some portal topic codes and CORDIS topic codes differ (EIC Accelerator sub-codes), so `funded` can be empty for them.
 - English stemming is applied to text in every language.
 - FP7 shares add up to 98% of FP7 grants, because 6% of its rows have no amount. The counts beside each sum show it.
-- FP1 to FP6 participations are joined to an organization by exact name and country only. A renamed or differently spelled institution stays separate.
+- FP1 to FP6 participations are joined to an organization by name and country only. A renamed or differently spelled institution stays separate, large ones such as CNRS included; naming it returns its records as candidates, and several can be passed.
+- An institution's usual name can be that of an early record alone, when neither its main record, nor OpenAIRE, nor another record links the two. The answer then says that the record has no PIC and how to look for the main one.
 
 ## 20. Decisions Log
 
@@ -1022,6 +1088,9 @@ Against the Horizon Europe files dated 2026-12-04 and the call list of 2026-12-2
 | 25 | A `projects` filter on the shared cohort | "Who appears in more than one of these projects" and "what did this partner get across them" are single questions, and need the same counting rules as every other total |
 | 26 | A filter on a value that older programmes do not publish names the programmes it leaves out | An empty answer would otherwise read as "nothing funded" |
 | 27 | One published skill, written after live testing, with no word on SQL | Choosing a money basis, joining records, and reading an absence span several tools. The same file ships where staging is off |
+| 28 | Organization identity is a column filled at load time | One rule for filters, rankings, partners, and profiles, and no lookup by name while a query runs |
+| 29 | A record without a PIC is not joined to a PIC with under a tenth of its projects | Otherwise the exact name of CNRS, CSIC, or Max Planck would return early projects and one stray grant as the whole institution, without a hint |
+| 30 | Index and queries share one folding of letters and digits | SQLite's tokenizer leaves `ø`, `ł`, `₂`, and Greek accents as they are, so plain typing would miss them |
 
 ## 21. Implementation Order
 
@@ -1032,7 +1101,8 @@ Every lane also reads §9 and `CLAUDE.md`. Lanes in one step share no file, and 
 Writes types, constants, config, and signatures that compile with stub bodies.
 
 - **Files:** `src/config/server-config.ts`; `src/services/mirror/{types,programmes,schema,paths,read-ops}.ts`; `src/services/{cohort,openaire,calls,cordis,organizations}/types.ts`; `src/services/canvas/{canvas-accessor,types}.ts`; `src/services/text/{normalize,fts-query,snippet}.ts`; `src/mcp-server/tools/{count-limit,money,notices}.ts`; a stub for each file the Step 1 lanes own and for `src/services/canvas/stage-cohort.ts`; removal of the echo definitions and their tests; `package.json` dependencies.
-- **Exports:** programme table with key ranges, source URLs, and what each programme publishes (§7.1, §8.2); DDL; the typed `ReadOps` map (§5.6); `FundingSchema` and `toFunding()`; `CohortFiltersSchema`; `applyCountLimit()`; `nameKey()`, `nameVariants()`, `toFtsQuery()`; every service's interface; `stageCohort()`.
+- **Also created here:** `src/services/services.ts` (`initServices`, `getServices`, `startCall`), `src/services/reference/types.ts`, `src/services/text/{dates,porter-stem}.ts`.
+- **Exports:** programme table with key ranges, source URLs, and what each programme publishes (§7.1, §8.2); DDL; the typed `ReadOps` map (§5.6); `FundingSchema` and `toFunding()`; `CohortFiltersSchema`; `applyCountLimit()`; `nameKey()`, `organizationKeys()`, `toFtsQuery()`; every service's interface; `stageCohort()`.
 - **Read:** §5.2 to §5.6, §6, §7.1, §8.1 to §8.4, §9, §11, §13, §14.
 
 ### Step 1 — Lanes in parallel
@@ -1040,14 +1110,14 @@ Writes types, constants, config, and signatures that compile with stub bodies.
 | Lane | Files | Read |
 |:--|:--|:--|
 | A. Build engine | `src/services/mirror/{mirror-manager,build-runner,build-lock,download,state-store}.ts`, `src/jobs/build-dataset.ts` | §5.1, §5.2, §7.1 to §7.4, §7.7, §14 |
-| B. CORDIS ingest | `src/services/cordis/{zip-reader,cordis-rows,load-projects,load-deliverables,load-reports}.ts` | §5.3, §6.1, §6.2, §7.3, §7.5, §8.4 (`name_key`), §13 |
+| B. CORDIS ingest | `src/services/cordis/{zip-reader,cordis-rows,load-projects,load-deliverables,load-reports}.ts` | §5.3, §6.1, §6.2, §7.3, §7.5, §8.4 (`organizationKey`), §13 |
 | C. Calls ingest | `src/services/calls/{load-calls,load-call-details,portal-client,html-to-markdown}.ts` | §5.4, §7.1, §7.3, §7.4, §7.6, §12.1 |
 | D. Read path | `src/services/mirror/{reader-pool,read-worker}.ts`, `src/services/cordis/cordis-store.ts`, `src/services/calls/calls-store.ts` | §5.2 to §5.6, §6, §7.7, §8.4, §10.1, §10.2, §10.4, §10.6, §10.9, §10.10 |
-| E. Cohort compiler | `src/services/cohort/{compile-cohort,with-cohort,cohort-queries,result-cache}.ts` | §5.3, §5.5, §5.6, §6, §8.1, §8.2, §8.4, §10.3, §10.5, §10.7, §11 |
+| E. Cohort compiler | `src/services/cohort/{compile-cohort,with-cohort,cohort-queries,cohort-reads,result-cache}.ts` | §5.3, §5.5, §5.6, §6, §8.1, §8.2, §8.4, §10.3, §10.5, §10.7, §11 |
 | F. Input resolution | `src/services/cohort/resolve-filters.ts`, `src/services/organizations/organization-resolver.ts`, `src/services/reference/{countries,aliases,vocabulary}.ts` | §5.3, §5.6, §7.1 (scope), §8, §10.4 (grant numbers), §10.10, §12.2, §13 |
 | G. Live clients | `src/services/openaire/{openaire-client,openaire-auth,openaire-map}.ts`, `src/services/cordis/cordis-client.ts` | §6.2, §10.4, §10.8, §12, §13, §14 |
 
-Each loader exports one function that takes an open handle and the downloaded file and writes inside the caller's transaction, so lanes B and C test without lane A. Lane A tests with a tiny fake loader. Lanes D, E, and F write their rows directly through the DDL.
+Each loader of a downloaded file exports one synchronous function that takes an open handle and the file and writes inside the caller's transaction, so lanes B and C test without lane A. `loadCallDetails` has no file: it is asynchronous, reads the portal topic by topic, and opens its own transactions. Lane A tests with a tiny fake loader. Lanes D, E, and F write their rows directly through the DDL.
 
 Lanes B and C test against small fixture bundles in `tests/fixtures/`, built from invented projects and organizations in the exact source format, including a doubly quoted field, a U+2028, a comma decimal, a termination date with a time and one after the end date, an all-zero FP6 project, an FP7 `JTI-CS` row with a net value, a third-party row with gross 0, a bundle without `topics.csv`, a grant number with letters, and one name with and without a PIC. Lane B owns the CORDIS fixtures, lane C the call fixtures. Tests run on both Bun and Node.
 
@@ -1062,11 +1132,13 @@ Files are in `src/mcp-server/tools/definitions/` with the suffix `.tool.ts`. A t
 | J | `get-projects`, `get-organization`, `search-reports` | §1, §6, §7.1, §7.7, §8.3, §8.4, §10.3, §10.4, §10.6, §10.9, §12, §13 |
 | K | `search-outputs`, `dataframe-describe`, `dataframe-query`, `dataframe-drop`, `src/services/canvas/stage-cohort.ts` | §1, §5.6, §6.3, §8.3, §10.7, §10.8, §10.11, §11, §12.2 |
 
+The fields that §10.3 and §10.4 share, their mapping, and their rendering are in `src/mcp-server/tools/project-output.ts`, block quotes for long texts in `src/mcp-server/tools/text-blocks.ts`, and the enrichment fields of §9 in `src/mcp-server/tools/answer-context.ts`. Every tool lane uses them.
+
 Lane I exports `analyzeFunding({ staging })` and calls `stageCohort()` through its signature from Step 0; lane K supplies the body.
 
 ### Step 3 — Integration (one builder)
 
-`definitions/index.ts` with `buildTools()`, `src/index.ts`, instructions, `Dockerfile`, `.mcpbignore`, `.env.example`, `server.json`, `manifest.json`, and the plugin manifests. Then one full build of all datasets on Bun and on Node, the acceptance checks, a killed parent during a load, a replacement during queries, the health check during a long query and during a build, two stdio servers on one directory, staging at its limits, and a mirror-backed tool run from an extracted `.mcpb`. **Read:** §1, §5.6, §7, §11, §14 to §16, §18.
+`definitions/index.ts` with `buildTools()`, `src/index.ts`, `src/services/start-services.ts`, `src/mcp-server/instructions.ts`, `Dockerfile`, `.mcpbignore`, `.env.example`, `server.json`, `manifest.json`, and the plugin manifests. Then one full build of all datasets on Bun and on Node, the acceptance checks, a killed parent during a load, a replacement during queries, the health check during a long query and during a build, two stdio servers on one directory, staging at its limits, and a mirror-backed tool run from an extracted `.mcpb`. **Read:** §1, §5.6, §7, §11, §14 to §16, §18.
 
 ### Step 4 — Skill (one builder, after live testing)
 

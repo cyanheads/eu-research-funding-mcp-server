@@ -1,0 +1,274 @@
+/**
+ * @fileoverview Compiles resolved filters to SQL conditions with bound parameters.
+ *
+ * A list of values goes in as one JSON parameter, so the SQL text does not depend on how many there
+ * are. A filter that names several values of an indexed column selects its projects through that
+ * index, as `p.pk IN (SELECT …)`. The same filter as a correlated `EXISTS` makes SQLite look up
+ * every value for every project, which takes seconds for a field of science with its sub-fields.
+ * @module services/cohort/compile-cohort
+ */
+
+import type { SqlValue } from '@cyanheads/mcp-ts-core/mirror';
+import { type KeyRange, programmeKeyRange } from '@/services/mirror/programmes.js';
+import { matchText } from '@/services/mirror/text-match.js';
+import type { ProgrammeCode } from '@/services/mirror/types.js';
+import type {
+  CallFilter,
+  CompiledCohort,
+  NameFilter,
+  PlaceFilter,
+  ResolvedCohort,
+} from './types.js';
+
+/** A condition and the values of its placeholders, in order. */
+interface Condition {
+  params: SqlValue[];
+  sql: string;
+}
+
+/** Sorts after every text that starts with the one in front of it. */
+const LAST_CHARACTER = '\u{10FFFF}';
+
+/** Columns of `project_fts` that `focus` searches: all but the objective. */
+const FOCUS_COLUMNS = '{acronym title keywords topic field}';
+
+function condition(sql: string, ...params: SqlValue[]): Condition {
+  return { sql, params };
+}
+
+function allOf(conditions: readonly Condition[]): Condition {
+  return {
+    sql: conditions.map(({ sql }) => sql).join(' AND '),
+    params: conditions.flatMap(({ params }) => params),
+  };
+}
+
+function inList(column: string, values: readonly (number | string)[]): Condition {
+  return condition(`${column} IN (SELECT value FROM json_each(?))`, JSON.stringify(values));
+}
+
+function startsWith(column: string, prefix: string): Condition {
+  return condition(`${column} >= ? AND ${column} < ?`, prefix, prefix + LAST_CHARACTER);
+}
+
+// --- Projects ---
+
+/** The key blocks of programmes, given oldest first, as few ranges: neighbouring blocks are one. */
+function keyRanges(programmes: readonly ProgrammeCode[]): KeyRange[] {
+  const ranges: KeyRange[] = [];
+  for (const { first, last } of programmes.map(programmeKeyRange)) {
+    const before = ranges.at(-1);
+    if (before?.last === first - 1) before.last = last;
+    else ranges.push({ first, last });
+  }
+  return ranges;
+}
+
+/** The programmes covered, over a column that holds project keys. Without any, no row is in them. */
+function inProgrammes(column: string, programmes: readonly ProgrammeCode[]): Condition {
+  const ranges = keyRanges(programmes);
+  return {
+    sql: `(${ranges.map(() => `${column} BETWEEN ? AND ?`).join(' OR ') || '0'})`,
+    params: ranges.flatMap(({ first, last }) => [first, last]),
+  };
+}
+
+/** Projects whose text matches. The key ranges let the index skip the programmes left out. */
+function textMatches(expression: string, programmes: readonly ProgrammeCode[]): Condition {
+  const scope = inProgrammes('rowid', programmes);
+  return condition(
+    `p.pk IN (SELECT rowid FROM project_fts WHERE project_fts MATCH ? AND ${scope.sql})`,
+    expression,
+    ...scope.params,
+  );
+}
+
+/** The expression of a query, limited to the columns that its scope searches. */
+function queryExpression({ scope, text }: NonNullable<ResolvedCohort['query']>): string {
+  const { expression } = matchText(text);
+  return scope === 'focus' ? `${FOCUS_COLUMNS} : (${expression})` : expression;
+}
+
+function callCondition(call: CallFilter, programmes: readonly ProgrammeCode[]): Condition {
+  if (call.kind === 'words') return textMatches(`{topic} : (${call.match})`, programmes);
+  const { params, sql } = startsWith('l.code_key', call.prefix);
+  return condition(`p.pk IN (SELECT l.project_pk FROM project_code l WHERE ${sql})`, ...params);
+}
+
+/** The earlier of the end and the termination counts, and the first and last days are in. */
+function activeOn(date: string): Condition {
+  return condition(
+    `p.start_date <= ? AND COALESCE(MIN(p.end_date, p.termination_date), p.end_date, p.termination_date) >= ?`,
+    date,
+    date,
+  );
+}
+
+/** Conditions over the project alone, with the alias `p`. */
+function projectConditions(cohort: ResolvedCohort, match: string | null): Condition[] {
+  const { programmes } = cohort;
+  const conditions = [inProgrammes('p.pk', programmes)];
+  const add = <T>(value: T | null, toCondition: (value: T) => Condition) => {
+    if (value !== null) conditions.push(toCondition(value));
+  };
+  const compare = (column: string, operator: '=' | '<=' | '>=', value: number | string | null) =>
+    add(value, (bound) => condition(`${column} ${operator} ?`, bound));
+
+  add(cohort.project_pks, (pks) => inList('p.pk', pks));
+  add(match, (expression) => textMatches(expression, programmes));
+  add(cohort.call, (call) => callCondition(call, programmes));
+  add(cohort.part_codes, (codes) => {
+    const { params, sql } = inList('s.code', codes);
+    return condition(
+      `p.pk IN (SELECT s.project_pk FROM project_part s WHERE ${sql} AND s.counted = 1)`,
+      ...params,
+    );
+  });
+  add(cohort.field_ids, (ids) => {
+    const { params, sql } = inList('f.field_id', ids);
+    return condition(`p.pk IN (SELECT f.project_pk FROM project_field f WHERE ${sql})`, ...params);
+  });
+  add(cohort.policy_priority, (priority) =>
+    condition(
+      'EXISTS (SELECT 1 FROM project_priority w WHERE w.project_pk = p.pk AND w.priority = ? AND w.weight > 0)',
+      priority,
+    ),
+  );
+  add(cohort.schemes, (schemes) => inList('p.scheme', schemes));
+  add(cohort.active_on, activeOn);
+  compare('p.status', '=', cohort.status);
+  compare('p.start_date', '>=', cohort.start_from);
+  compare('p.start_date', '<=', cohort.start_to);
+  compare('p.signed_date', '>=', cohort.signed_from);
+  compare('p.signed_date', '<=', cohort.signed_to);
+  compare('p.grant_cents', '>=', cohort.min_grant_cents);
+  compare('p.grant_cents', '<=', cohort.max_grant_cents);
+  return conditions;
+}
+
+/** Projects in which any of these records takes part. */
+function hasRecordOf(orgIds: readonly number[]): Condition {
+  const { params, sql } = inList('y.org_id', orgIds);
+  return condition(`p.pk IN (SELECT y.project_pk FROM participation y WHERE ${sql})`, ...params);
+}
+
+/** Who has to be in the project, whether or not their participation is counted. */
+function partnerConditions(cohort: ResolvedCohort): Condition[] {
+  const { partner_of_org_ids, with_countries, with_org_ids } = cohort;
+  return [
+    ...with_countries.map((country) =>
+      condition(
+        'EXISTS (SELECT 1 FROM participation y WHERE y.project_pk = p.pk AND y.country = ?)',
+        country,
+      ),
+    ),
+    ...with_org_ids.map(hasRecordOf),
+    ...(partner_of_org_ids ? [hasRecordOf(partner_of_org_ids)] : []),
+  ];
+}
+
+// --- Participations ---
+
+/** A region by the start of its code, or a city by whole words of its name. */
+function inPlace(place: PlaceFilter): Condition {
+  return place.kind === 'nuts'
+    ? startsWith('x.nuts', place.prefix)
+    : condition("instr(' ' || x.city_key || ' ', ?) > 0", ` ${place.city_key} `);
+}
+
+/** Every record of the organizations of which one record has all words of a name. */
+function isNamed({ match }: NameFilter): Condition {
+  return condition(
+    `x.org_id IN (
+       SELECT o.org_id FROM org_fts f JOIN org m ON m.org_id = f.rowid
+         JOIN org o ON o.identity_id = m.identity_id
+       WHERE org_fts MATCH ?
+     )`,
+    match,
+  );
+}
+
+/** Conditions that one participation has to meet together, with the alias `x`. */
+function participationConditions(cohort: ResolvedCohort, name: NameFilter | null): Condition[] {
+  const { participant, partner_of_org_ids } = cohort;
+  const conditions: Condition[] = [];
+  const equals = (column: string, value: SqlValue) => {
+    if (value !== null) conditions.push(condition(`${column} = ?`, value));
+  };
+  if (name) conditions.push(isNamed(name));
+  if (partner_of_org_ids) {
+    const { params, sql } = inList('x.org_id', partner_of_org_ids);
+    conditions.push(condition(`NOT ${sql}`, ...params));
+  }
+  if (participant) {
+    const { activity_type, country, org_ids, place, role, sme } = participant;
+    if (org_ids) conditions.push(inList('x.org_id', org_ids));
+    if (place) conditions.push(inPlace(place));
+    equals('x.country', country);
+    equals('x.activity_type', activity_type);
+    equals('x.role', role);
+    equals('x.sme', sme === null ? null : Number(sme));
+  }
+  return conditions;
+}
+
+/**
+ * Projects with a participation that counts. Those of named organizations are found through the
+ * organizations, and any other through the project.
+ */
+function hasCounted({ params, sql }: Condition, areOrganizationsNamed: boolean): Condition {
+  return condition(
+    areOrganizationsNamed
+      ? `p.pk IN (SELECT x.project_pk FROM participation x WHERE ${sql})`
+      : `EXISTS (SELECT 1 FROM participation x WHERE x.project_pk = p.pk AND ${sql})`,
+    ...params,
+  );
+}
+
+// --- Cohort ---
+
+function compile(cohort: ResolvedCohort, name: NameFilter | null): CompiledCohort {
+  const { applied_filters, participant, programmes, query } = cohort;
+  const match = query && queryExpression(query);
+  const required = participationConditions(cohort, name);
+  const counted = required.length > 0 ? allOf(required) : null;
+  const areOrganizationsNamed = name !== null || Boolean(participant?.org_ids);
+  const projects = allOf([
+    ...projectConditions(cohort, match),
+    ...partnerConditions(cohort),
+    ...(counted ? [hasCounted(counted, areOrganizationsNamed)] : []),
+  ]);
+  return {
+    appliedFilters: query ? { ...applied_filters, query: query.text } : applied_filters,
+    match,
+    participantParams: counted?.params ?? [],
+    participantWhere: counted?.sql ?? null,
+    programmes,
+    projectParams: projects.params,
+    projectWhere: projects.sql,
+    query: query?.text ?? null,
+  };
+}
+
+/**
+ * Compiles the filters. Pure. The conditions of a participant filter all apply to one participation
+ * row, and with `partner_of_org_ids` the organization's own participations fail them.
+ *
+ * Throws `ValidationError`, reason `empty_query` or `query_too_long`, for a query that `parseQuery`
+ * does not take.
+ */
+export function compileCohort(cohort: ResolvedCohort): CompiledCohort {
+  return compile(cohort, null);
+}
+
+/**
+ * Compiles the filters as {@link compileCohort} does, with one more on the participation: its
+ * organization has every word of the name. All records of such an organization count, so that it
+ * has the same figures as when it is named in a filter.
+ */
+export function compileNamedOrganizations(
+  cohort: ResolvedCohort,
+  name: NameFilter,
+): CompiledCohort {
+  return compile(cohort, name);
+}

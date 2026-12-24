@@ -21,7 +21,11 @@
       "env": {
         "MCP_TRANSPORT_TYPE": "stdio",
         "MCP_AUTH_MODE": "none",
-        "NODE_ENV": "production"
+        "CANVAS_PROVIDER_TYPE": "none",
+        "NODE_ENV": "production",
+        "EURESEARCH_MIRROR_DIR": "${user_config.EURESEARCH_MIRROR_DIR}",
+        "OPENAIRE_CLIENT_ID": "${user_config.OPENAIRE_CLIENT_ID}",
+        "OPENAIRE_CLIENT_SECRET": "${user_config.OPENAIRE_CLIENT_SECRET}"
       }
     }
   },
@@ -32,5 +36,28 @@
   },
   "tools_generated": true,
   "prompts_generated": true,
-  "user_config": {}
+  "user_config": {
+    "EURESEARCH_MIRROR_DIR": {
+      "title": "Data folder",
+      "description": "Directory for the local copy of the call list and CORDIS (about 2 GB). A folder in the user cache directory when unset.",
+      "type": "directory",
+      "required": false,
+      "default": ""
+    },
+    "OPENAIRE_CLIENT_ID": {
+      "title": "OpenAIRE client ID",
+      "description": "Client ID of a free OpenAIRE service account. OpenAIRE documents 7,200 requests an hour with one and 60 without. Set it together with the client secret.",
+      "type": "string",
+      "required": false,
+      "default": ""
+    },
+    "OPENAIRE_CLIENT_SECRET": {
+      "title": "OpenAIRE client secret",
+      "description": "Client secret of the same OpenAIRE service account.",
+      "type": "string",
+      "sensitive": true,
+      "required": false,
+      "default": ""
+    }
+  }
 }

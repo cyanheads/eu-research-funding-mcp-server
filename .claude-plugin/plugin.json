@@ -32,6 +32,32 @@
     "streamable-http",
     "cyanheads"
   ],
+  "userConfig": {
+    "EURESEARCH_MIRROR_DIR": {
+      "type": "string",
+      "title": "Data folder",
+      "description": "Directory for the local copy of the call list and CORDIS (about 2 GB). A folder in the user cache directory when unset.",
+      "sensitive": false,
+      "required": false,
+      "default": ""
+    },
+    "OPENAIRE_CLIENT_ID": {
+      "type": "string",
+      "title": "OpenAIRE client ID",
+      "description": "Client ID of a free OpenAIRE service account. OpenAIRE documents 7,200 requests an hour with one and 60 without. Set it together with the client secret.",
+      "sensitive": false,
+      "required": false,
+      "default": ""
+    },
+    "OPENAIRE_CLIENT_SECRET": {
+      "type": "string",
+      "title": "OpenAIRE client secret",
+      "description": "Client secret of the same OpenAIRE service account.",
+      "sensitive": true,
+      "required": false,
+      "default": ""
+    }
+  },
   "mcpServers": {
     "eu-research-funding-mcp-server": {
       "command": "npx",
@@ -40,7 +66,10 @@
         "@cyanheads/eu-research-funding-mcp-server"
       ],
       "env": {
-        "MCP_TRANSPORT_TYPE": "stdio"
+        "MCP_TRANSPORT_TYPE": "stdio",
+        "EURESEARCH_MIRROR_DIR": "${user_config.EURESEARCH_MIRROR_DIR}",
+        "OPENAIRE_CLIENT_ID": "${user_config.OPENAIRE_CLIENT_ID}",
+        "OPENAIRE_CLIENT_SECRET": "${user_config.OPENAIRE_CLIENT_SECRET}"
       }
     }
   }

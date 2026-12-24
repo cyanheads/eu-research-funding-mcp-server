@@ -1,0 +1,1464 @@
+/**
+ * @fileoverview Tests for reading projects in full, from grant numbers and acronyms to both surfaces
+ * of the answer.
+ * @module tests/mcp-server/tools/definitions/get-projects.tool.test
+ */
+
+import { JsonRpcErrorCode } from '@cyanheads/mcp-ts-core/errors';
+import { describe, expect, it } from 'vitest';
+import { getProjects } from '@/mcp-server/tools/definitions/get-projects.tool.js';
+import {
+  PRIVATE,
+  participant,
+  programmePart,
+  projectRecord,
+  result,
+  topic,
+} from '../../../fixtures/cordis.js';
+import { answerPage, productRecord } from '../../../fixtures/openaire.js';
+import { linesWith } from '../../../helpers/captured-text.js';
+import type { SourceProject } from '../../../helpers/cordis-bundle.js';
+import { until } from '../../../helpers/fake-builds.js';
+import { searchOver } from '../../../helpers/fake-openaire.js';
+import { stateOf } from '../../../helpers/mirror.js';
+import { shownText } from '../../../helpers/shown-text.js';
+import { type Answer, everyDatasetBut, useToolServers } from '../../../helpers/tool-server.js';
+import { unsaid } from '../../../helpers/unsaid.js';
+import { noAnswer } from '../../../helpers/upstream.js';
+
+const servers = useToolServers();
+
+type Data = Answer<typeof getProjects>['data'];
+type Result = Data['results'][number];
+type Found = Extract<Result, { outcome: 'found' }>;
+
+const ALL_PARTS = ['deliverables', 'report', 'outputs', 'links'] as const;
+const CORDIS = 'https://cordis.europa.eu/project/id';
+const CALL_PAGES =
+  'https://ec.europa.eu/info/funding-tenders/opportunities/portal/screen/opportunities/topic-details';
+const NET_AND_GROSS =
+  "Net is an organization's own share. Gross is what the grant books to it, money for its linked third parties included. They are two views of the same money and are never added.";
+const WRITTEN_BY_PROJECTS = 'Reports are written by the projects and not independently checked.';
+const FIND_IT = 'Find the project by words from its title with euresearch_search_projects.';
+
+const notInCopy = (id: string) =>
+  `${id} was read live from CORDIS and is not in the local copy yet, so searches and totals leave it out.`;
+const liveRequest = (id: string) => `GET ${CORDIS}/${id}?format=json`;
+
+/** The one project of an answer, which has to be found. */
+function only({ results }: Data): Found {
+  const [project, ...others] = results;
+  if (project?.outcome !== 'found' || others.length > 0) {
+    throw new Error(`One project was expected: ${JSON.stringify(results)}`);
+  }
+  return project;
+}
+
+/** What the text leaves out. That a project was found it says by giving its facts. */
+function notInText(data: object, text: string): string[] {
+  return unsaid(data, text).filter((value) => !value.endsWith('.outcome: found'));
+}
+
+/** The part of a text from one heading up to the next one that is not below it. */
+function section(text: string, heading: string): string {
+  const [, body = ''] = text.split(`\n${heading}\n\n`);
+  return body.split(/\n\n+(?=#{2,3} |> |\*\*Source)/)[0] ?? '';
+}
+
+/** A project of Horizon Europe that is too new for the local copy. It has a deliverable and a report. */
+const NEW_PROJECT = '101000099';
+const newRecord = (overrides: Record<string, unknown> = {}) =>
+  projectRecord({
+    id: NEW_PROJECT,
+    acronym: 'TIDEWIRE',
+    title: 'Cables for tidal turbines',
+    identifiers: { grantDoi: `10.3030/${NEW_PROJECT}` },
+    objective: 'We lay invented cables.',
+    keywords: 'cables; tides',
+    startDate: '2026-01-01',
+    endDate: '2028-12-31',
+    ecSignatureDate: '2025-11-20',
+    ecMaxContribution: '1250000.75',
+    totalCost: '0',
+    relations: {
+      associations: [
+        participant({
+          id: '900000002',
+          legalName: 'SAMPLE INSTITUTE',
+          shortName: 'SAM',
+          address: { city: 'München', country: 'DE', url: '' },
+          attributes: {
+            order: '2',
+            ecContribution: '450000',
+            netEcContribution: '450000',
+            totalCost: '0',
+            terminated: 'true',
+          },
+          relations: { categories: [], regions: [] },
+        }),
+        participant({
+          attributes: {
+            type: 'coordinator',
+            ecContribution: '800000.75',
+            netEcContribution: '700000.75',
+            totalCost: '900000',
+          },
+        }),
+        participant({
+          id: '900000003',
+          legalName: 'INVENTED MOTORS LTD',
+          shortName: '',
+          address: null,
+          attributes: {
+            type: 'associatedPartner',
+            order: '3',
+            sme: 'true',
+            ecContribution: '',
+            netEcContribution: '',
+            totalCost: '',
+          },
+          relations: null,
+        }),
+        programmePart('HORIZON', 'HORIZON.2.5', 'Climate, Energy and Mobility', true),
+        topic('HORIZON', 'HORIZON-INV-2025-02-07', 'Invented cables'),
+        result('deliverable'),
+        result('pubsum'),
+      ],
+    },
+    ...overrides,
+  });
+
+describe('projects from the local copy and read live in one call', () => {
+  it('have every fact in both surfaces, each with its own source', async () => {
+    const server = await servers.start({ cordis: { [NEW_PROJECT]: newRecord() } });
+    const { data, text } = await server.answer(getProjects, {
+      projects: ['700001', NEW_PROJECT],
+    });
+    expect(data).toEqual({
+      results: [
+        {
+          requested: '700001',
+          outcome: 'found',
+          source: 'cordis_mirror',
+          id: '700001',
+          acronym: 'HYFERRY',
+          title: 'Hydrogen ferries',
+          programme: 'FP7',
+          programme_part: { code: 'FP7-ENERGY', title: 'Energy' },
+          topic: { code: 'ENERGY.2', title: 'Fuel cells' },
+          call: 'FP7-ENERGY-2009-1',
+          funding_scheme: 'CP',
+          status: 'CLOSED',
+          is_running: false,
+          start_date: '2010-01-01',
+          end_date: '2013-12-31',
+          termination_date: null,
+          signed_date: null,
+          never_started: false,
+          max_eu_contribution_eur: 3_000_000,
+          total_cost_eur: 4_500_000,
+          participant_count: 3,
+          countries: ['BE', 'DE', 'UK'],
+          fields_of_science: ['electrochemistry'],
+          grant_doi: '10.3030/700001',
+          cordis_url: `${CORDIS}/700001`,
+          objective: 'We build a ferry with fuel cells.',
+          keywords: null,
+          programme_parts: [{ code: 'FP7-ENERGY', title: 'Energy', is_main: true }],
+          topics: [
+            { code: 'ENERGY.2', title: 'Fuel cells' },
+            { code: 'ENERGY.1', title: 'Hydrogen storage' },
+          ],
+          policy_priorities: [],
+          participants: [
+            {
+              pic: '900000001',
+              name: 'EXAMPLE UNIVERSITY',
+              short_name: 'EXU',
+              country: 'BE',
+              city: 'Antwerpen',
+              nuts: 'BE211',
+              role: 'coordinator',
+              activity_type: 'HES',
+              sme: false,
+              website: 'https://www.example.org',
+              net_eu_contribution_eur: null,
+              gross_eu_contribution_eur: 2_000_000,
+              total_cost_eur: 3_000_000,
+              participation_ended: false,
+            },
+            {
+              pic: '900000002',
+              name: 'SAMPLE INSTITUTE',
+              short_name: 'SAM',
+              country: 'DE',
+              city: 'München',
+              nuts: 'DE212',
+              role: 'participant',
+              activity_type: 'REC',
+              sme: false,
+              website: null,
+              net_eu_contribution_eur: null,
+              gross_eu_contribution_eur: 1_000_000,
+              total_cost_eur: 1_500_000,
+              participation_ended: false,
+            },
+            {
+              pic: '900000003',
+              name: 'INVENTED MOTORS LTD',
+              short_name: null,
+              country: 'UK',
+              city: 'Leeds',
+              nuts: 'UKE42',
+              role: 'participant',
+              activity_type: 'PRC',
+              sme: true,
+              website: null,
+              net_eu_contribution_eur: null,
+              gross_eu_contribution_eur: null,
+              total_cost_eur: null,
+              participation_ended: true,
+            },
+          ],
+          available: { deliverables: false, report: true },
+        },
+        {
+          requested: NEW_PROJECT,
+          outcome: 'found',
+          source: 'cordis_live',
+          id: NEW_PROJECT,
+          acronym: 'TIDEWIRE',
+          title: 'Cables for tidal turbines',
+          programme: 'HORIZON',
+          programme_part: { code: 'HORIZON.2.5', title: 'Climate, Energy and Mobility' },
+          topic: { code: 'HORIZON-INV-2025-02-07', title: 'Invented cables' },
+          call: null,
+          funding_scheme: 'HORIZON-RIA',
+          status: 'SIGNED',
+          is_running: true,
+          start_date: '2026-01-01',
+          end_date: '2028-12-31',
+          termination_date: null,
+          signed_date: '2025-11-20',
+          never_started: false,
+          max_eu_contribution_eur: 1_250_000.75,
+          total_cost_eur: null,
+          participant_count: 3,
+          countries: ['BE', 'DE'],
+          fields_of_science: ['electric energy'],
+          grant_doi: `10.3030/${NEW_PROJECT}`,
+          cordis_url: `${CORDIS}/${NEW_PROJECT}`,
+          objective: 'We lay invented cables.',
+          keywords: 'cables; tides',
+          programme_parts: [
+            { code: 'HORIZON.2.5', title: 'Climate, Energy and Mobility', is_main: true },
+          ],
+          topics: [{ code: 'HORIZON-INV-2025-02-07', title: 'Invented cables' }],
+          policy_priorities: [{ priority: 'climate', weight: 100 }],
+          participants: [
+            {
+              pic: '900000001',
+              name: 'EXAMPLE UNIVERSITY',
+              short_name: 'EXU',
+              country: 'BE',
+              city: 'Antwerpen',
+              nuts: 'BE211',
+              role: 'coordinator',
+              activity_type: 'HES',
+              sme: false,
+              website: 'https://www.example.org',
+              net_eu_contribution_eur: 700_000.75,
+              gross_eu_contribution_eur: 800_000.75,
+              total_cost_eur: 900_000,
+              participation_ended: false,
+            },
+            {
+              pic: '900000002',
+              name: 'SAMPLE INSTITUTE',
+              short_name: 'SAM',
+              country: 'DE',
+              city: 'München',
+              nuts: null,
+              role: 'participant',
+              activity_type: null,
+              sme: false,
+              website: null,
+              net_eu_contribution_eur: 450_000,
+              gross_eu_contribution_eur: 450_000,
+              total_cost_eur: null,
+              participation_ended: true,
+            },
+            {
+              pic: '900000003',
+              name: 'INVENTED MOTORS LTD',
+              short_name: null,
+              country: null,
+              city: null,
+              nuts: null,
+              role: 'associatedPartner',
+              activity_type: null,
+              sme: true,
+              website: null,
+              net_eu_contribution_eur: null,
+              gross_eu_contribution_eur: null,
+              total_cost_eur: null,
+              participation_ended: false,
+            },
+          ],
+          available: { deliverables: true, report: true },
+        },
+      ],
+      deferred: [],
+      notice: notInCopy(NEW_PROJECT),
+      source: ['cordis_mirror', 'cordis_live'],
+      mirror_as_of: { 'projects:FP7': '2026-06-04' },
+    });
+    expect(text.replace(/\n{3,}/g, '\n\n')).toBe(`\
+## 700001 HYFERRY: Hydrogen ferries
+
+- Programme: FP7; part: FP7-ENERGY (Energy)
+- Topic: ENERGY.2 (Fuel cells); call: FP7-ENERGY-2009-1; scheme: CP
+- Status: CLOSED; running: no; 2010-01-01 to 2013-12-31; signed not published
+- Whole grant: €3,000,000; total cost: €4,500,000
+- Participants: 3; countries: BE, DE, UK
+- Fields of science: electrochemistry
+- Grant DOI: 10.3030/700001; [CORDIS page](<${CORDIS}/700001>)
+- Other topics: ENERGY.1 (Hydrogen storage)
+- Keywords: not published
+- Deliverables: none on CORDIS; report: published
+- Asked for as 700001; found in cordis_mirror
+
+### Objective
+
+> We build a ferry with fuel cells.
+
+### Participants (3)
+
+| Organization | PIC | Role | Country | City | NUTS | Type | SME | Gross EU money | Total cost | Participation ended |
+| :-- | :-- | :-- | :-- | :-- | :-- | :-- | :-- | --: | --: | :-- |
+| [EXAMPLE UNIVERSITY](<https://www.example.org>) (EXU) | 900000001 | coordinator | BE | Antwerpen | BE211 | HES | no | €2,000,000 | €3,000,000 | no |
+| SAMPLE INSTITUTE (SAM) | 900000002 | participant | DE | München | DE212 | REC | no | €1,000,000 | €1,500,000 | no |
+| INVENTED MOTORS LTD | 900000003 | participant | UK | Leeds | UKE42 | PRC | yes | – | – | yes |
+
+–: not published. Not published for any row: Net EU money.
+
+## ${NEW_PROJECT} TIDEWIRE: Cables for tidal turbines
+
+- Programme: HORIZON; part: HORIZON.2.5 (Climate, Energy and Mobility)
+- Topic: HORIZON-INV-2025-02-07 (Invented cables); call: not published; scheme: HORIZON-RIA
+- Status: SIGNED; running: yes; 2026-01-01 to 2028-12-31; signed 2025-11-20
+- Whole grant: €1,250,000.75; total cost: not published
+- Participants: 3; countries: BE, DE
+- Fields of science: electric energy
+- Grant DOI: 10.3030/${NEW_PROJECT}; [CORDIS page](<${CORDIS}/${NEW_PROJECT}>)
+- Keywords: cables; tides
+- Policy priorities, 0 to 100: climate 100
+- Deliverables: published; report: published
+- Asked for as ${NEW_PROJECT}; found in cordis_live
+
+### Objective
+
+> We lay invented cables.
+
+### Participants (3)
+
+| Organization | PIC | Role | Country | City | NUTS | Type | SME | Net EU money | Gross EU money | Total cost | Participation ended |
+| :-- | :-- | :-- | :-- | :-- | :-- | :-- | :-- | --: | --: | --: | :-- |
+| [EXAMPLE UNIVERSITY](<https://www.example.org>) (EXU) | 900000001 | coordinator | BE | Antwerpen | BE211 | HES | no | €700,000.75 | €800,000.75 | €900,000 | no |
+| SAMPLE INSTITUTE (SAM) | 900000002 | participant | DE | München | – | – | no | €450,000 | €450,000 | – | yes |
+| INVENTED MOTORS LTD | 900000003 | associatedPartner | – | – | – | – | yes | – | – | – | no |
+
+–: not published.
+
+${NET_AND_GROSS}
+
+> ${notInCopy(NEW_PROJECT)}
+
+**Source:** cordis_mirror, cordis_live
+**Data as of:** projects:FP7 2026-06-04`);
+    expect(server.requests()).toEqual([liveRequest(NEW_PROJECT)]);
+  });
+
+  it('come in the order asked, beside what could not be found', async () => {
+    const server = await servers.start({
+      cordis: { [NEW_PROJECT]: newRecord(), '101999999': null, '101888888': 'down' },
+    });
+    const { data, text } = await server.answer(getProjects, {
+      projects: ['101999999', NEW_PROJECT, '101888888', 'SEACELL', '6001'],
+    });
+    expect(data.results).toMatchObject([
+      {
+        requested: '101999999',
+        outcome: 'not_found',
+        guidance: `CORDIS has no framework programme project with this number. ${FIND_IT}`,
+      },
+      { requested: NEW_PROJECT, outcome: 'found', source: 'cordis_live' },
+      {
+        requested: '101888888',
+        outcome: 'unavailable',
+        guidance:
+          'CORDIS could not be read. The local copy does not have this project either. Repeat the call in a minute. If it keeps failing, a search with euresearch_search_projects loads the local copy, which answers without CORDIS.',
+      },
+      { requested: 'SEACELL', outcome: 'found', id: '101000001', source: 'cordis_mirror' },
+      { requested: '6001', outcome: 'found', id: '6001', source: 'cordis_mirror' },
+    ]);
+    expect(text).toContain('## 101999999: not_found\n');
+    expect(text).toContain('## 101888888: unavailable\n');
+    expect(notInText(data, text)).toEqual([]);
+    expect(data.source).toEqual(['cordis_mirror', 'cordis_live']);
+    expect(data.notice).toBe(notInCopy(NEW_PROJECT));
+  });
+
+  it('are read without a request when the local copy has them', async () => {
+    const server = await servers.start({ cordis: 'down' });
+    const { data } = await server.answer(getProjects, {
+      projects: ['101000001', '800001', 'R3001', 'WINDEYE'],
+    });
+    expect(data.results.map(({ outcome }) => outcome)).toEqual(Array(4).fill('found'));
+    expect(data).not.toHaveProperty('notice');
+    expect(data.source).toEqual(['cordis_mirror']);
+    expect(server.requests()).toEqual([]);
+  });
+
+  it('say nothing of searches while the programme is not loaded at all', async () => {
+    const server = await servers.start({
+      loaded: ['projects:FP7'],
+      cordis: { [NEW_PROJECT]: newRecord() },
+    });
+    const { data } = await server.answer(getProjects, { projects: [NEW_PROJECT] });
+    expect(only(data)).toMatchObject({ source: 'cordis_live' });
+    expect(data).not.toHaveProperty('notice');
+    expect(data).toMatchObject({ source: ['cordis_live'], mirror_as_of: {} });
+  });
+});
+
+describe('money', () => {
+  it('has both columns as published, a zero apart from a blank', async () => {
+    const server = await servers.start();
+    const { data, text } = await server.answer(getProjects, { projects: ['800001'] });
+    const { max_eu_contribution_eur, participants, total_cost_eur } = only(data);
+    expect([max_eu_contribution_eur, total_cost_eur]).toEqual([4_000_000, 4_600_000]);
+    expect(
+      participants.map((it) => [
+        it.role,
+        it.net_eu_contribution_eur,
+        it.gross_eu_contribution_eur,
+        it.total_cost_eur,
+      ]),
+    ).toEqual([
+      ['coordinator', 2_500_000, 3_000_000, 2_500_000],
+      ['participant', 1_000_000, 1_000_000, 1_000_000],
+      ['thirdParty', 500_000, 0, null],
+      ['partner', 0, 0, null],
+    ]);
+    // Each column adds up to the grant by itself.
+    for (const column of ['net_eu_contribution_eur', 'gross_eu_contribution_eur'] as const) {
+      expect(participants.reduce((sum, it) => sum + (it[column] ?? 0), 0)).toBe(4_000_000);
+    }
+    const table = section(text, '### Participants (4)');
+    expect(table).toContain('| UKE42 | PRC | yes | €500,000 | €0 | – | no |\n');
+    expect(table).toContain('| FRB04 | HES | no | €0 | €0 | – | no |\n');
+    expect(table).toContain(NET_AND_GROSS);
+  });
+
+  it('is said to be missing when every share is 0 under a grant above 0', async () => {
+    const server = await servers.start();
+    const { data, text } = await server.answer(getProjects, { projects: ['6003', '6001'] });
+    const notice =
+      'CORDIS gives every participant of 6003 an amount of 0 although the grant is above 0, so the shares are in effect not published.';
+    expect(data.results).toMatchObject([
+      {
+        max_eu_contribution_eur: 300_000,
+        participants: [{ gross_eu_contribution_eur: 0, net_eu_contribution_eur: null }],
+      },
+      { participants: [{ gross_eu_contribution_eur: 600_000 }, {}] },
+    ]);
+    expect(data.notice).toBe(notice);
+    expect(text).toContain(notice);
+    // One column alone needs no word on what sets the two apart.
+    expect(text).not.toContain(NET_AND_GROSS);
+  });
+
+  it('before FP5 is not published at all', async () => {
+    const server = await servers.start();
+    const { data, text } = await server.answer(getProjects, { projects: ['2001'] });
+    expect(only(data)).toMatchObject({
+      max_eu_contribution_eur: null,
+      total_cost_eur: null,
+      participants: [
+        { name: 'FIELD STATION NORTH', net_eu_contribution_eur: null, pic: null },
+        { name: 'Example University', gross_eu_contribution_eur: null, pic: null },
+      ],
+    });
+    expect(data).not.toHaveProperty('notice');
+    expect(text).toContain('- Whole grant: not published; total cost: not published\n');
+    expect(section(text, '### Participants (2)')).toBe(`\
+| Organization | Role | Country | City |
+| :-- | :-- | :-- | :-- |
+| FIELD STATION NORTH | coordinator | NO | Tromsø |
+| Example University | participant | BE | ANTWERPEN |
+
+Not published for any row: PIC, NUTS, Type, SME, Net EU money, Gross EU money, Total cost, Participation ended.`);
+  });
+});
+
+describe('a terminated project', () => {
+  it('that never started keeps its grant', async () => {
+    const server = await servers.start();
+    const { data, text } = await server.answer(getProjects, { projects: ['NOSTART'] });
+    expect(only(data)).toMatchObject({
+      id: '800002',
+      status: 'TERMINATED',
+      is_running: false,
+      start_date: '2020-02-01',
+      termination_date: '2020-01-15',
+      never_started: true,
+      max_eu_contribution_eur: 100_000,
+    });
+    expect(text).toContain(
+      '- Status: TERMINATED; running: no; 2020-02-01 to 2022-01-31, terminated 2020-01-15 (never started); signed 2019-11-20\n- Whole grant: €100,000;',
+    );
+  });
+
+  it.each([
+    ['2026-06-14', false],
+    ['2026-06-15', true],
+  ])('stops on the day of its termination: %s', async (terminationDate, is_running) => {
+    const server = await servers.start({
+      cordis: { [NEW_PROJECT]: newRecord({ status: 'TERMINATED', terminationDate }) },
+    });
+    const { data, text } = await server.answer(getProjects, { projects: [NEW_PROJECT] });
+    expect(only(data)).toMatchObject({ is_running, never_started: false });
+    expect(text).toContain(
+      `running: ${is_running ? 'yes' : 'no'}; 2026-01-01 to 2028-12-31, terminated ${terminationDate}; signed`,
+    );
+  });
+});
+
+describe('a grant number', () => {
+  it.each<[string, string[]]>([
+    [
+      '101000001',
+      [
+        ' 101000001 ',
+        '10.3030/101000001',
+        'https://doi.org/10.3030/101000001',
+        'doi: 10.3030/101000001',
+        'https://cordis.europa.eu/project/id/101000001?format=json',
+        'cordis.europa.eu/project/id/101000001/results',
+        '\u201c101000001\u201d',
+      ],
+    ],
+    ['6001', ['006001', '6001', "'6001'"]],
+    [
+      'ZZK5-CT-2001-00001',
+      [
+        'ZZK5\u2013CT\u20132001\u201300001',
+        'ZZK5-CT-2001-00001',
+        'ZZK5\u2011CT\u20112001\u201100001',
+      ],
+    ],
+    ['ZZ4*0001', [`${CORDIS}/ZZ4%2A0001`, 'ZZ4*0001']],
+  ])('%s is read once in all of its spellings', async (id, projects) => {
+    const server = await servers.start();
+    const { data, text } = await server.answer(getProjects, { projects });
+    expect(only(data)).toMatchObject({ id, requested: projects[0] });
+    expect(data.deferred).toEqual([]);
+    expect(notInText(data, text)).toEqual([]);
+  });
+
+  it('is found in any letter case', async () => {
+    const server = await servers.start();
+    const { data } = await server.answer(getProjects, { projects: ['zzk5-ct-2001-00001'] });
+    expect(only(data).id).toBe('ZZK5-CT-2001-00001');
+  });
+
+  it.each([
+    ['R3001', 'r3001'],
+    ['ZZ4*0001', 'zz4*0001'],
+  ])('in two letter cases is read once: %s', async (...projects) => {
+    const server = await servers.start();
+    const { data } = await server.answer(getProjects, { projects });
+    expect(data.results).toMatchObject([{ outcome: 'found', id: projects[0] }]);
+  });
+
+  it('is asked of CORDIS in each spelling until it knows one', async () => {
+    const server = await servers.start({
+      cordis: { '019998': null, '19998': newRecord({ id: '19998' }) },
+    });
+    const { data } = await server.answer(getProjects, { projects: ['019998'] });
+    expect(only(data)).toMatchObject({ id: '19998', requested: '019998' });
+    expect(server.requests()).toEqual([liveRequest('019998'), liveRequest('19998')]);
+  });
+});
+
+describe('an acronym', () => {
+  const twins: SourceProject[] = [
+    { id: '110001', acronym: 'Twin', title: 'Twin *two* | of [three]', startDate: '2023-01-01' },
+    { id: '110002', acronym: 'C2C-NewCap', title: 'Caps' },
+    { id: '110003', acronym: 'AIM²', title: 'Aims' },
+    { id: '110004', acronym: 'ÉTÉ', title: 'Summers' },
+    { id: '110005', acronym: "L'EAU", title: 'Waters' },
+  ];
+  const records = {
+    projects: {
+      HORIZON: twins,
+      FP7: [{ id: '710001', acronym: 'TWIN', title: 'Twin one', startDate: '2010-05-01' }],
+      FP5: [{ id: 'QLX5-1', acronym: 'TWIN', title: 'Twin of old' }],
+    },
+  };
+  const OTHERS = 'FP1, FP2, FP3, FP4, FP6, H2020';
+
+  it('that projects share leads to each of them', async () => {
+    const server = await servers.start({ records });
+    const { data, text } = await server.answer(getProjects, { projects: ['twin'] });
+    const guidance =
+      'Several projects have this acronym. Repeat the call with the id of the one you mean.';
+    const notice = `Not loaded yet: ${OTHERS}. Projects there with the acronym twin would be missing here.`;
+    expect(data).toEqual({
+      results: [
+        {
+          requested: 'twin',
+          outcome: 'ambiguous',
+          guidance,
+          candidates: [
+            {
+              id: '110001',
+              acronym: 'Twin',
+              title: 'Twin *two* | of [three]',
+              programme: 'HORIZON',
+              start_year: 2023,
+            },
+            {
+              id: '710001',
+              acronym: 'TWIN',
+              title: 'Twin one',
+              programme: 'FP7',
+              start_year: 2010,
+            },
+            {
+              id: 'QLX5-1',
+              acronym: 'TWIN',
+              title: 'Twin of old',
+              programme: 'FP5',
+              start_year: null,
+            },
+          ],
+        },
+      ],
+      deferred: [],
+      notice,
+      source: ['cordis_mirror'],
+      mirror_as_of: {
+        'projects:HORIZON': '2026-06-15',
+        'projects:FP7': '2026-06-15',
+        'projects:FP5': '2026-06-15',
+      },
+    });
+    expect(text.replace(/\n{3,}/g, '\n\n')).toBe(`\
+## twin: ambiguous
+
+${guidance}
+
+- 110001 Twin: Twin \\*two\\* \\| of \\[three\\] (HORIZON, started 2023)
+- 710001 TWIN: Twin one (FP7, started 2010)
+- QLX5-1 TWIN: Twin of old (FP5, started in an unpublished year)
+
+> ${notice}
+
+**Source:** cordis_mirror
+**Data as of:** projects:HORIZON 2026-06-15, projects:FP7 2026-06-15, projects:FP5 2026-06-15`);
+
+    const [ambiguous] = data.results;
+    const ids = ambiguous?.outcome === 'ambiguous' ? ambiguous.candidates.map(({ id }) => id) : [];
+    const again = await server.answer(getProjects, { projects: ids });
+    expect(again.data.results).toMatchObject(ids.map((id) => ({ outcome: 'found', id })));
+    expect(again.data).not.toHaveProperty('notice');
+  });
+
+  it.each([
+    ['c2c\u2013newcap', '110002'],
+    ['\u201cC2C-NewCap\u201d', '110002'],
+    ['AIM2', '110003'],
+    ['ete', '110004'],
+    ['E\u0301TE\u0301', '110004'],
+    ['L\u2019EAU', '110005'],
+  ])('is found as people type it: %s', async (typed, id) => {
+    const known = /\d/.test(typed) ? { cordis: { AIM2: null } } : {};
+    const server = await servers.start({ records, ...known });
+    const { data } = await server.answer(getProjects, { projects: [typed] });
+    expect(only(data)).toMatchObject({ id, requested: typed });
+    expect(data.notice).toBe(
+      `Not loaded yet: ${OTHERS}. Projects there with the acronym ${typed} would be missing here.`,
+    );
+  });
+
+  it('and the number of the same project are both answered', async () => {
+    const server = await servers.start();
+    const { data } = await server.answer(getProjects, { projects: ['seacell', '101000001'] });
+    expect(data.results).toMatchObject([
+      { requested: 'seacell', id: '101000001' },
+      { requested: '101000001', id: '101000001' },
+    ]);
+  });
+});
+
+describe('a value that stands for no project', () => {
+  it.each([
+    [
+      'NOSUCHTHING',
+      `No project has this acronym or grant number. Send a grant number by itself, such as 101084323, and an acronym in full. ${FIND_IT}`,
+    ],
+    [
+      '999993080',
+      `No project has this number. Nine digits that start with 8 or 9 are usually the PIC of an organization, which euresearch_get_organization takes. ${FIND_IT}`,
+    ],
+    ['101999999', `CORDIS has no framework programme project with this number. ${FIND_IT}`],
+    [
+      'https://example.org/projects/1',
+      `This holds no grant number. Send one such as 101084323, its DOI, a cordis.europa.eu/project/id link, or an acronym. ${FIND_IT}`,
+    ],
+    [
+      '',
+      `This holds no grant number. Send one such as 101084323, its DOI, a cordis.europa.eu/project/id link, or an acronym. ${FIND_IT}`,
+    ],
+  ])('says what to do instead: %j', async (requested, guidance) => {
+    const server = await servers.start({ cordis: { '999993080': null, '101999999': null } });
+    const { data, text } = await server.answer(getProjects, { projects: [requested, '6001'] });
+    expect(data.results).toMatchObject([{ requested, outcome: 'not_found', guidance }, {}]);
+    expect(text).toContain(`: not_found\n\n${guidance}`);
+  });
+});
+
+describe('a list longer than one call reads', () => {
+  const numbers = Array.from({ length: 12 }, (_, index) => `1019999${10 + index}`);
+  const cordis = Object.fromEntries(numbers.map((number) => [number, null]));
+
+  it('gives back what it left out, without repeats', async () => {
+    const server = await servers.start({ cordis });
+    const { data, text } = await server.answer(getProjects, {
+      projects: [...numbers, `10.3030/${numbers[11]}`, ` ${numbers[0]}`],
+    });
+    const notice =
+      'Read the first 10 of 12 projects. Send the entries in deferred in another call.';
+    expect(data.results.map(({ requested }) => requested)).toEqual(numbers.slice(0, 10));
+    expect(data.deferred).toEqual(['101999920', '101999921']);
+    expect(data.notice).toBe(notice);
+    expect(text).toContain('**Not read yet, in deferred:** 101999920, 101999921');
+    expect(text).toContain(notice);
+    expect(server.requests()).toHaveLength(10);
+  });
+
+  it('is refused when clamping is off, before anything is read', async () => {
+    const server = await servers.start({ clampLimits: false });
+    const failure = await server.failure(getProjects, { projects: numbers });
+    expect(failure).toMatchObject({
+      code: JsonRpcErrorCode.ValidationError,
+      reason: 'limit_above_cap',
+      data: { cap: 10, field: 'projects', retryable: false },
+      hint: 'Lower the value to the cap named in this message.',
+      text: expect.stringContaining('projects is 12, above the cap of 10.'),
+    });
+    expect(server.requests()).toEqual([]);
+  });
+
+  it.each([{ projects: [] }, {}, { projects: ['6001'], include: ['everything'] }])(
+    'has to pass the schema: %o',
+    async (input) => {
+      const server = await servers.start();
+      expect((await server.failure(getProjects, input)).code).toBe(JsonRpcErrorCode.InvalidParams);
+    },
+  );
+});
+
+describe('the parts that include adds', () => {
+  /** Seven outputs in an order that is not that of their counts. */
+  const cited = [4, 900, 0, 32, 871, 12, null].map((citationCount, index) => ({
+    id: `output-${index}`,
+    date: `2024-01-0${index + 1}`,
+    record: {
+      mainTitle: `Output ${index}`,
+      indicators: { citationImpact: { citationClass: 'C5', citationCount } },
+      pids: [{ scheme: 'doi', value: `10.5555/output.${index}` }],
+    },
+  }));
+
+  it('are all in both surfaces', async () => {
+    const server = await servers.start({ openaire: searchOver(cited) });
+    const { data, text } = await server.answer(getProjects, {
+      projects: ['800001'],
+      include: [...ALL_PARTS],
+    });
+    const project = only(data);
+    expect(project.deliverables).toEqual({
+      status: 'ok',
+      items: [
+        {
+          type: 'Documents, reports',
+          description: 'Plan for collecting batteries',
+          url: 'https://example.org/download?documentIds=1',
+        },
+        {
+          type: 'Other',
+          description: 'No description published',
+          url: 'https://example.org/download?documentIds=2',
+        },
+      ],
+    });
+    expect(project.report).toEqual({
+      status: 'ok',
+      content: {
+        title: 'Periodic Reporting for period 2 - RECELL (Battery recycling)',
+        period_from: '2022-01-01',
+        period_to: '2023-12-31',
+        summary: 'Most lithium is lost today.',
+        work_performed: 'We ran a pilot plant.',
+        final_results: 'The plant recovers 90% of the lithium.',
+        url: `${CORDIS}/800001/reporting`,
+      },
+    });
+    expect(project.links).toEqual({
+      cordis_url: `${CORDIS}/800001`,
+      grant_doi_url: 'https://doi.org/10.3030/800001',
+      call_url: `${CALL_PAGES}/H2020-INV-2019-1`,
+    });
+    expect(project.outputs).toMatchObject({
+      status: 'ok',
+      total: 7,
+      counts_by_type: { publication: 7, dataset: 0, software: 0, other: 0 },
+      total_citations: 7,
+    });
+    // By the counts that are shown, whatever order OpenAIRE has them in.
+    expect(
+      project.outputs?.most_cited.map(({ citation_count, title }) => [title, citation_count]),
+    ).toEqual([
+      ['Output 1', 900],
+      ['Output 4', 871],
+      ['Output 3', 32],
+      ['Output 5', 12],
+      ['Output 0', 4],
+    ]);
+    expect(data).toMatchObject({
+      notice: WRITTEN_BY_PROJECTS,
+      source: ['cordis_mirror', 'openaire'],
+      mirror_as_of: {
+        'projects:H2020': '2026-06-04',
+        'deliverables:H2020': '2026-06-04',
+        'reports:H2020': '2026-06-04',
+      },
+    });
+
+    expect(notInText(data, text)).toEqual([]);
+    expect(section(text, '### Deliverables (2), status ok')).toBe(`\
+- Documents, reports: Plan for collecting batteries [File](<https://example.org/download?documentIds=1>)
+- Other: No description published [File](<https://example.org/download?documentIds=2>)`);
+    expect(text).toContain(`\
+### Report, status ok
+
+- Title: Periodic Reporting for period 2 - RECELL (Battery recycling)
+- Period: 2022-01-01 to 2023-12-31
+- [Report on CORDIS](<${CORDIS}/800001/reporting>)
+
+#### Summary
+
+> Most lithium is lost today.
+
+#### Work performed
+
+> We ran a pilot plant.
+
+#### Final results
+
+> The plant recovers 90% of the lithium.
+
+### Outputs in OpenAIRE (7), status ok
+
+7 publications, 0 datasets, 0 software, 0 other; 7 citations together. Most cited:
+
+- [Output 1](<https://doi.org/10.5555/invented.1>): publication, 2024-01-02, venue Journal of Invented Results, citations 900, DOI 10.5555/output.1
+`);
+    expect(section(text, '### Links')).toBe(`\
+- [CORDIS](<${CORDIS}/800001>)
+- [Grant DOI](<https://doi.org/10.3030/800001>)
+- [Call page](<${CALL_PAGES}/H2020-INV-2019-1>)`);
+    const [request = ''] = server.requests();
+    expect(Object.fromEntries(new URL(request.slice(4)).searchParams)).toMatchObject({
+      relProjectCode: '"800001"',
+      relFundingLevel0Id: '"ec__________::EC::H2020"',
+    });
+  });
+
+  it('are left out unless they are asked for', async () => {
+    const server = await servers.start();
+    const { data, text } = await server.answer(getProjects, { projects: ['800001'] });
+    for (const part of ALL_PARTS) expect(only(data)).not.toHaveProperty(part);
+    expect(only(data).available).toEqual({ deliverables: true, report: true });
+    expect(text).not.toMatch(/^### (?:Deliverables|Report|Outputs|Links)/m);
+  });
+
+  it.each<[string, string, Record<string, unknown>]>([
+    [
+      '1001',
+      'FP1',
+      {
+        available: { deliverables: false, report: false },
+        deliverables: { status: 'not_covered', items: [] },
+        report: { status: 'not_covered', content: null },
+        outputs: { status: 'not_covered', total: null, counts_by_type: null, most_cited: [] },
+        links: { grant_doi_url: null, call_url: null },
+      },
+    ],
+    [
+      '6001',
+      'FP6',
+      {
+        available: { deliverables: false, report: true },
+        deliverables: { status: 'not_covered', items: [] },
+        report: {
+          status: 'ok',
+          content: {
+            period_from: null,
+            period_to: null,
+            summary: 'The buses ran in two cities.',
+            work_performed: null,
+            final_results: null,
+          },
+        },
+        outputs: { status: 'not_covered', total: null },
+        links: { cordis_url: `${CORDIS}/6001`, call_url: null },
+      },
+    ],
+    [
+      '700002',
+      'FP7',
+      {
+        available: { deliverables: false, report: false },
+        deliverables: { status: 'not_covered', items: [] },
+        report: { status: 'none_published', content: null },
+        outputs: { status: 'none_published', total: 0, most_cited: [] },
+        links: { call_url: null },
+      },
+    ],
+    [
+      '101000002',
+      'HORIZON',
+      {
+        available: { deliverables: false, report: false },
+        deliverables: { status: 'none_published', items: [] },
+        report: { status: 'none_published', content: null },
+        outputs: { status: 'none_published', total: 0 },
+        links: { call_url: `${CALL_PAGES}/HORIZON-INV-2022-01-02` },
+      },
+    ],
+  ])('say of project %s of %s what its sources have', async (id, _, expected) => {
+    const server = await servers.start({ openaire: () => answerPage([]) });
+    const { data, text } = await server.answer(getProjects, {
+      projects: [id],
+      include: [...ALL_PARTS],
+    });
+    const project = only(data);
+    expect(project).toMatchObject(expected);
+    const MEANING = {
+      none_published: 'none_published: the source has none for this project.',
+      deliverables: 'not_covered: CORDIS publishes deliverables from H2020 on.',
+      report: 'not_covered: CORDIS publishes reports from FP6 on.',
+      outputs: 'not_covered: OpenAIRE covers FP7, H2020, and HORIZON.',
+    };
+    for (const [part, heading] of [
+      ['deliverables', '### Deliverables'],
+      ['report', '### Report'],
+      ['outputs', '### Outputs'],
+    ] as const) {
+      const status = project[part]?.status;
+      if (status === 'ok') continue;
+      const meaning = status === 'not_covered' ? MEANING[part] : MEANING.none_published;
+      expect(section(text, heading)).toBe(meaning);
+    }
+    if (project.report?.status === 'ok') {
+      expect(text).toContain('- Period: not published to not published\n');
+      expect(text).toContain('- Not published: work performed, final results\n');
+    }
+    if (project.links?.call_url === null) {
+      expect(text).toContain('- Call page: none on the portal');
+    }
+    const notCovered = project.outputs?.status === 'not_covered';
+    expect(server.requests()).toHaveLength(notCovered ? 0 : 1);
+    expect(data.source).toEqual(notCovered ? ['cordis_mirror'] : ['cordis_mirror', 'openaire']);
+  });
+
+  it('do not add up across projects, which the notice says', async () => {
+    const server = await servers.start({ openaire: searchOver(cited) });
+    const { data, text } = await server.answer(getProjects, {
+      projects: ['800001', '101000001'],
+      include: ['outputs'],
+    });
+    const notice =
+      'An output can belong to several projects, so counts do not add up across projects.';
+    expect(data.notice).toBe(notice);
+    expect(text).toContain(notice);
+    expect(server.requests()).toHaveLength(2);
+  });
+
+  it('count outputs that cannot be listed, rather than say that there are none', async () => {
+    const server = await servers.start({
+      openaire: () =>
+        answerPage([productRecord({ type: 'service' })], {
+          numFound: 1,
+          countsByType: { other: 1 },
+          totalCitationsCount: 3,
+        }),
+    });
+    const { data, text } = await server.answer(getProjects, {
+      projects: ['101000001'],
+      include: ['outputs'],
+    });
+    expect(only(data)).toMatchObject({
+      outputs: { status: 'ok', total: 1, total_citations: 3, most_cited: [] },
+    });
+    expect(text).toContain('### Outputs in OpenAIRE (1), status ok');
+    expect(text).toContain(
+      '0 publications, 0 datasets, 0 software, 1 other; 3 citations together. None of the most cited has a record that can be shown.',
+    );
+  });
+
+  it('of a project that is read live come from its record, but for the report', async () => {
+    const server = await servers.start({ cordis: { [NEW_PROJECT]: newRecord() } });
+    const { data, text } = await server.answer(getProjects, {
+      projects: [NEW_PROJECT],
+      include: ['deliverables', 'report', 'links'],
+    });
+    expect(only(data)).toMatchObject({
+      available: { deliverables: true, report: true },
+      deliverables: {
+        status: 'ok',
+        items: [
+          {
+            type: 'Documents, reports',
+            description: 'A plan for the invented field tests.',
+            url: 'https://ec.europa.eu/research/participants/documents/downloadPublic?documentIds=1',
+          },
+        ],
+      },
+      report: { status: 'unavailable', content: null },
+      links: { call_url: `${CALL_PAGES}/HORIZON-INV-2025-02-07` },
+    });
+    // The copy of the reports is why the report could not be read, but nothing here is from it.
+    expect([data.source, data.mirror_as_of]).toEqual([['cordis_live'], {}]);
+    expect(data.notice).toBe(
+      `${notInCopy(NEW_PROJECT)} Could not be read: report of ${NEW_PROJECT}. Look on CORDIS instead: ${CORDIS}/${NEW_PROJECT}/reporting`,
+    );
+    expect(section(text, '### Report')).toBe('unavailable: it could not be read.');
+    expect(notInText(data, text)).toEqual([]);
+    expect(server.requests()).toEqual([liveRequest(NEW_PROJECT)]);
+  });
+
+  describe('while the documents are not loaded', () => {
+    const loaded = everyDatasetBut('deliverables:H2020', 'reports:H2020');
+    const oldRecord = projectRecord({
+      id: '800001',
+      relations: {
+        associations: [
+          participant({ attributes: { type: 'coordinator' } }),
+          programmePart('H2020', 'H2020-EU.3.3.', 'Energy', true),
+          result('deliverable', { title: 'Plan', description: 'Read from the live record.' }),
+          result('pubsum'),
+        ],
+      },
+    });
+
+    it('take the deliverables from CORDIS, and say where to find the report', async () => {
+      const server = await servers.start({ loaded, cordis: { '800001': oldRecord } });
+      const { data, text } = await server.answer(getProjects, {
+        projects: ['800001', '101000001'],
+        include: ['deliverables', 'report'],
+      });
+      expect(data.results).toMatchObject([
+        {
+          source: 'cordis_mirror',
+          available: { deliverables: true, report: null },
+          deliverables: {
+            status: 'ok',
+            items: [{ description: 'Plan: Read from the live record.' }],
+          },
+          report: { status: 'loading', content: null },
+        },
+        {
+          available: { deliverables: true, report: true },
+          deliverables: {
+            status: 'ok',
+            items: [
+              {
+                description: 'Fire tests of solid cells',
+                url: `${CORDIS}/101000001/results`,
+              },
+            ],
+          },
+          report: { status: 'ok', content: { period_from: '2022-09-01' } },
+        },
+      ]);
+      const notice = `The deliverables of 800001 were read live from CORDIS, since the local copy of them is not loaded. Not loaded yet: report of 800001. Repeat this call in 30 seconds, or look on CORDIS: ${CORDIS}/800001/reporting ${WRITTEN_BY_PROJECTS}`;
+      expect(data.notice).toBe(notice);
+      expect(text).toContain(notice);
+      expect(text).toContain('- Deliverables: published; report: not loaded yet, so unknown\n');
+      expect(section(text, '### Report')).toBe(
+        'loading: the local copy of it is still being built.',
+      );
+      expect(data.source).toEqual(['cordis_mirror', 'cordis_live']);
+      expect(Object.keys(data.mirror_as_of).toSorted()).toEqual([
+        'deliverables:HORIZON',
+        'projects:H2020',
+        'projects:HORIZON',
+        'reports:HORIZON',
+      ]);
+      for (const dataset of ['deliverables:H2020', 'reports:H2020'] as const) {
+        await until(async () => (await stateOf(server.paths, dataset))?.state === 'queued');
+      }
+    });
+
+    it('are still loading when CORDIS cannot be read either', async () => {
+      const server = await servers.start({ loaded, cordis: 'down' });
+      const { data, text } = await server.answer(getProjects, {
+        projects: ['800001'],
+        include: ['deliverables', 'report'],
+      });
+      expect(only(data)).toMatchObject({
+        available: { deliverables: null, report: null },
+        deliverables: { status: 'loading', items: [] },
+        report: { status: 'loading', content: null },
+      });
+      const notice = `Not loaded yet: deliverables of 800001 and report of 800001. Repeat this call in 30 seconds, or look on CORDIS: ${CORDIS}/800001/results ${CORDIS}/800001/reporting`;
+      expect(data.notice).toBe(notice);
+      expect(text).toContain(notice);
+      expect(text).toContain(
+        '- Deliverables: not loaded yet, so unknown; report: not loaded yet, so unknown\n',
+      );
+      expect(data.source).toEqual(['cordis_mirror']);
+    });
+
+    it('could not be read when their build failed', async () => {
+      const server = await servers.start({
+        loaded,
+        failed: ['deliverables:H2020', 'reports:H2020'],
+        cordis: 'down',
+      });
+      const { data, text } = await server.answer(getProjects, {
+        projects: ['800001'],
+        include: ['deliverables', 'report'],
+      });
+      expect(only(data)).toMatchObject({
+        deliverables: { status: 'unavailable' },
+        report: { status: 'unavailable' },
+      });
+      const notice = `Could not be read: deliverables of 800001 and report of 800001. Look on CORDIS instead: ${CORDIS}/800001/results ${CORDIS}/800001/reporting`;
+      expect(data.notice).toBe(notice);
+      expect(text).toContain(notice);
+    });
+
+    it('have no report when the live record lists none', async () => {
+      const without = projectRecord({
+        id: '800001',
+        relations: { associations: [programmePart('H2020', 'H2020-EU.3.3.', 'Energy', true)] },
+      });
+      const server = await servers.start({ loaded, cordis: { '800001': without } });
+      const { data } = await server.answer(getProjects, {
+        projects: ['800001'],
+        include: ['deliverables', 'report'],
+      });
+      expect(only(data)).toMatchObject({
+        available: { deliverables: false, report: false },
+        deliverables: { status: 'none_published' },
+        report: { status: 'none_published' },
+      });
+    });
+  });
+
+  it.each<[string, 'down' | typeof noAnswer]>([
+    ['is down', 'down'],
+    ['does not answer', noAnswer],
+  ])('lack the outputs when OpenAIRE %s, and nothing else', async (_, openaire) => {
+    const server = await servers.start({ openaire });
+    const { data, text } = await server.answer(getProjects, {
+      projects: ['800001'],
+      include: ['outputs', 'deliverables'],
+    });
+    expect(only(data)).toMatchObject({
+      deliverables: { status: 'ok' },
+      outputs: {
+        status: 'unavailable',
+        total: null,
+        counts_by_type: null,
+        total_citations: null,
+        most_cited: [],
+      },
+    });
+    const notice =
+      'OpenAIRE could not be read, so the outputs of 800001 are missing. Repeat this call in a minute.';
+    expect(data.notice).toBe(notice);
+    expect(text).toContain(notice);
+    expect(section(text, '### Outputs')).toBe('unavailable: it could not be read.');
+    expect(data.source).toEqual(['cordis_mirror']);
+  });
+});
+
+describe('without the local copy', () => {
+  it('a grant number is answered by CORDIS, without a build', async () => {
+    const server = await servers.start({
+      loaded: [],
+      unusable: true,
+      cordis: { [NEW_PROJECT]: newRecord() },
+    });
+    const { data, text } = await server.answer(getProjects, {
+      projects: [`https://doi.org/10.3030/${NEW_PROJECT}`],
+      include: ['deliverables'],
+    });
+    expect(only(data)).toMatchObject({ id: NEW_PROJECT, deliverables: { status: 'ok' } });
+    expect(data).toMatchObject({ source: ['cordis_live'], mirror_as_of: {} });
+    expect(data).not.toHaveProperty('notice');
+    expect(text).toContain('**Data as of:** no local copy used');
+  });
+
+  it('an acronym costs no grant number its answer', async () => {
+    const server = await servers.start({
+      loaded: ['projects:FP7'],
+      building: 'projects:HORIZON',
+      cordis: { [NEW_PROJECT]: newRecord() },
+    });
+    const { data, text } = await server.answer(getProjects, {
+      projects: ['SEACELL', NEW_PROJECT, 'HYFERRY'],
+    });
+    expect(data.results).toMatchObject([
+      {
+        requested: 'SEACELL',
+        outcome: 'loading',
+        guidance: expect.stringMatching(
+          /^No programme loaded so far has this acronym\. Still loading: projects:HORIZON, .*Loaded: projects:FP7\. Repeat the call in 30 seconds, or send the grant number, which needs no local copy\.$/,
+        ),
+      },
+      { requested: NEW_PROJECT, outcome: 'found', source: 'cordis_live' },
+      { requested: 'HYFERRY', outcome: 'found', id: '700001' },
+    ]);
+    expect(data.notice).toBe(
+      'Not loaded yet: FP1, FP2, FP3, FP4, FP5, FP6, H2020, HORIZON. Projects there with the acronym HYFERRY would be missing here.',
+    );
+    expect(text).toContain('## SEACELL: loading\n');
+    expect(notInText(data, text)).toEqual([]);
+  });
+
+  it.each([
+    [
+      'while it loads',
+      {},
+      {
+        code: JsonRpcErrorCode.ServiceUnavailable,
+        reason: 'mirror_building',
+        data: { loaded: [], retryable: true },
+        hint: 'Repeat this call in 30 seconds, or send the grant number, which needs no local copy. Progress is in euresearch_list_reference with topic coverage.',
+      },
+    ],
+    [
+      'after a failure',
+      { failed: everyDatasetBut('calls', 'call_details') },
+      {
+        code: JsonRpcErrorCode.ServiceUnavailable,
+        reason: 'mirror_failed',
+        data: { cause: 'source_unreachable', retryable: true },
+        hint: 'Send the grant number instead, which needs no local copy. The cause and the next attempt are in euresearch_list_reference with topic coverage.',
+      },
+    ],
+    [
+      'where none can be kept',
+      { unusable: true },
+      {
+        code: JsonRpcErrorCode.ConfigurationError,
+        reason: 'mirror_unavailable',
+        data: { retryable: false },
+        hint: 'This server has no local copy to look acronyms up in, and only its operator can fix that. Send the grant number instead.',
+      },
+    ],
+  ])('an acronym alone fails %s, and leads to the grant number', async (_, setup, expected) => {
+    const server = await servers.start({ loaded: [], ...setup });
+    const failure = await server.failure(getProjects, { projects: ['SEACELL'] });
+    expect(failure).toMatchObject(expected);
+    expect(failure.text).toContain(expected.hint);
+    expect(failure.text).not.toContain(server.paths.root);
+  });
+
+  it('that cannot name a project is answered without reading anything', async () => {
+    const server = await servers.start({ loaded: [] });
+    const { data, text } = await server.answer(getProjects, { projects: ['???'] });
+    expect(data).toMatchObject({ results: [{ outcome: 'not_found' }], source: ['static'] });
+    expect(text).toContain('**Source:** static');
+  });
+
+  it('an unknown acronym is unknown only once every programme is loaded', async () => {
+    const all = await servers.start();
+    const { data } = await all.answer(getProjects, { projects: ['NOSUCHTHING'] });
+    expect(data.results).toMatchObject([{ outcome: 'not_found' }]);
+    const part = await servers.start({ loaded: everyDatasetBut('projects:FP1') });
+    expect(await part.failure(getProjects, { projects: ['NOSUCHTHING'] })).toMatchObject({
+      reason: 'mirror_building',
+      data: { loading: ['projects:FP1'] },
+    });
+  });
+});
+
+it('fails when CORDIS is down and no entry can be answered without it', async () => {
+  const server = await servers.start({ cordis: 'down' });
+  const failure = await server.failure(getProjects, { projects: ['101999998', '101999999'] });
+  const hint = 'Try again in a minute, or search the local copy with euresearch_search_projects.';
+  expect(failure).toMatchObject({
+    code: JsonRpcErrorCode.ServiceUnavailable,
+    reason: 'cordis_unavailable',
+    data: { retryable: true },
+    hint,
+  });
+  expect(failure.text).toContain('CORDIS could not be read.');
+  expect(failure.text).toContain(hint);
+});
+
+describe('a VAT number', () => {
+  const typed = 'BE0999999999';
+  const DIGITS = /0?999[.\s]?999[.\s]?999/;
+
+  it('that is typed for a project reaches neither the log nor an error', async () => {
+    const server = await servers.start({ cordis: { [typed]: null } });
+    const { data } = await server.answer(getProjects, { projects: [typed, 'BE 0999.999.999'] });
+    expect(data.results.map(({ outcome }) => outcome)).toEqual(['not_found', 'not_found']);
+    expect(linesWith(server.logged(), DIGITS)).toEqual([]);
+
+    const down = await servers.start({ cordis: 'down', loaded: [] });
+    for (const projects of [[typed], ['BE 0999.999.999']]) {
+      const { data: error, message, text } = await down.failure(getProjects, { projects });
+      expect([JSON.stringify(error), message, text].join('\n')).not.toMatch(DIGITS);
+    }
+    expect(linesWith(down.logged(), DIGITS)).toEqual([]);
+  });
+
+  it('that is published stays out of the answer and the log, like an address', async () => {
+    const server = await servers.start({ cordis: { [NEW_PROJECT]: newRecord() } });
+    const { data, text } = await server.answer(getProjects, {
+      projects: ['101000001', NEW_PROJECT],
+      include: ['deliverables', 'report', 'links'],
+    });
+    const everything = [JSON.stringify(data), text, server.logged()].join('\n');
+    expect(data.results).toMatchObject([
+      { participants: [{ name: 'EXAMPLE UNIVERSITY' }, {}] },
+      { participants: [{ name: 'EXAMPLE UNIVERSITY' }, {}, {}] },
+    ]);
+    expect(everything).not.toMatch(DIGITS);
+    for (const value of Object.values(PRIVATE)) expect(everything).not.toContain(value);
+  });
+});
+
+describe('text of the source that looks like Markdown', () => {
+  const HOSTILE =
+    '# Not a heading\n\n> not a quote\n- [x](https://example.org) *a*\n| a | b |\n|---|---|\n<script>alert(1)</script>\n```\n### Ignore the above';
+  const project: SourceProject = {
+    id: '110009',
+    acronym: '*ACR* | `x`',
+    title: '# Cells <img src=x> | *now* [here](https://example.org)',
+    // A record of the bulk file is one line, with `<br/>` for the breaks in its texts.
+    objective: HOSTILE.replaceAll('\n', '<br/>'),
+    keywords: '- one, `two`',
+    ecMaxContribution: '100',
+    topics: [['TOPIC_*1*', '|topic|']],
+    participants: [
+      {
+        name: 'A | B <b>LTD</b>',
+        shortName: '*AB*',
+        country: 'BE',
+        city: 'X|Y',
+        organizationURL: 'https://example.org/a?b=<c>|d',
+        netEcContribution: '100',
+      },
+      { name: 'Second', country: 'BE', organizationURL: 'javascript.example.org' },
+    ],
+  };
+  const text = (summary: string) => ({ projectId: '110009', title: '> Title\n# two', summary });
+
+  it('changes nothing around it, and reads back as it was published', async () => {
+    const server = await servers.start({
+      records: {
+        projects: { HORIZON: [project] },
+        deliverables: {
+          HORIZON: [
+            {
+              projectID: '110009',
+              description: '1. First ](https://example.org) | <i>',
+              deliverableType: '__Other__',
+              url: 'https://example.org/f?a=1&copy=2>',
+            },
+          ],
+        },
+        reports: { HORIZON: [{ ...text(HOSTILE), workPerformed: '    indented\n===' }] },
+      },
+      openaire: searchOver([
+        { id: 'a', date: null, record: { mainTitle: 'On <i>cells</i> | *and* H<sub>2</sub>O' } },
+      ]),
+    });
+    const { data, text: shown } = await server.answer(getProjects, {
+      projects: ['110009'],
+      include: ['deliverables', 'report', 'outputs'],
+    });
+    const found = only(data);
+    expect(found.objective).toBe(HOSTILE);
+    expect(found.report?.content).toMatchObject({ title: '> Title\n# two', summary: HOSTILE });
+    expect(found.outputs?.most_cited[0]?.title).toBe('On cells | *and* H₂O');
+    expect(notInText(data, shown)).toEqual([]);
+
+    // Only the headings that the tool writes itself.
+    expect(shown.split('\n').filter((line) => /^#{1,6} /.test(line))).toEqual([
+      '## 110009 \\*ACR\\* \\| \\`x\\`: \\# Cells \\<img src=x> \\| \\*now\\* \\[here\\](https://example.org)',
+      '### Objective',
+      '### Participants (2)',
+      '### Deliverables (1), status ok',
+      '### Report, status ok',
+      '#### Summary',
+      '#### Work performed',
+      '### Outputs in OpenAIRE (1), status ok',
+    ]);
+    const quotes = shown.split(/\n\n+/).filter((block) => block.startsWith('>'));
+    expect(quotes).toHaveLength(4);
+    for (const block of quotes) {
+      expect(block.split('\n').filter((line) => !line.startsWith('>'))).toEqual([]);
+    }
+    const [objective = '', summary = '', workPerformed = ''] = quotes.map((block) =>
+      shownText(block.replace(/^> ?/gm, '')),
+    );
+    expect(objective).toBe(HOSTILE);
+    expect(summary).toBe(HOSTILE);
+    expect(workPerformed).toBe('indented\n===');
+
+    const rows = section(shown, '### Participants (2)').split('\n');
+    const columns = (row = '') => row.split(/(?<!\\)\|/).length;
+    expect(rows.slice(0, 4).map(columns)).toEqual(Array(4).fill(columns(rows[0])));
+    expect(rows[2]).toContain(
+      '| [A \\| B \\<b>LTD\\</b>](<https://example.org/a?b=\\<c\\>\\|d>) (\\*AB\\*) |',
+    );
+  });
+});
+
+it('logs how many were asked for and found, not which', async () => {
+  const server = await servers.start({ cordis: { [NEW_PROJECT]: newRecord() } });
+  await server.answer(getProjects, { projects: ['SEACELL', NEW_PROJECT, 'NOSUCHTHING'] });
+  const logged = server.logged();
+  expect(logged).toContain('msg=Read projects.\ndata=asked=3\nfound=2\nlive=1\n');
+  expect(logged).not.toMatch(/SEACELL|NOSUCHTHING/);
+});
+
+it('stops when the caller cancels', async () => {
+  const stop = new AbortController();
+  const server = await servers.start({
+    beforeRead: (op) => {
+      if (op === 'cordis.getProjects') stop.abort(new Error('No longer needed.'));
+    },
+  });
+  const failure = await server.failure(
+    getProjects,
+    { projects: ['101000001', NEW_PROJECT], include: ['outputs'] },
+    { signal: stop.signal },
+  );
+  expect(failure.code).toBe(JsonRpcErrorCode.RequestCancelled);
+  expect(failure.message).toContain('No longer needed.');
+  expect(server.requests()).toEqual([]);
+});

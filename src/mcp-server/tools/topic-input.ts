@@ -1,0 +1,75 @@
+/**
+ * @fileoverview Finds the topic code in what a caller sends for a call: the code itself, a link to
+ * its page, or a heading that starts with it. Only the code goes on, never the link.
+ * @module mcp-server/tools/topic-input
+ */
+
+import { codeKey } from '@/services/text/normalize.js';
+
+/** Characters of the codes on the portal. A few end in a hyphen, and a few have no digit. */
+const CODE = /^[A-Z0-9][A-Z0-9.-]*$/;
+
+/** The part of a portal address that comes before the code of a topic. */
+const BEFORE_CODE = /^topic-?details$|^topics$/i;
+
+/** Whether text cannot be mistaken for an ordinary word: `ERC-2027-STG` and `BBI.2018.SO1.D1`. */
+function isUnmistakable(text: string): boolean {
+  return CODE.test(text) && /\d/.test(text) && /[A-Z]/.test(text) && /[.-]/.test(text);
+}
+
+/** What stands between two words of a text or its Markdown. No code holds any of it. */
+const BETWEEN_WORDS = /[\s()[\]{}<>"'`*_|]+/;
+
+/** A code without the punctuation around it, or the file type of an address after it. */
+function bareCode(text: string): string {
+  return codeKey(text)
+    .replace(/^[([{<"'`*_|]+|[\])}>"'`*_|.,:;!?]+$/g, '')
+    .replace(/\.(?:HTML?|JSON)$/, '');
+}
+
+function decode(text: string): string {
+  try {
+    return decodeURIComponent(text);
+  } catch (error) {
+    // A stray `%`. No code holds one, so the text fails the test for a code.
+    if (error instanceof URIError) return text;
+    throw error;
+  }
+}
+
+/** The text as a portal address, with or without its scheme, or null for anything else. */
+function portalAddress(text: string): URL | null {
+  const address = /^(?:[\w-]+\.)*ec\.europa\.eu\//i.test(text) ? `https://${text}` : text;
+  if (!/^https?:\/\//i.test(address)) return null;
+  const url = URL.parse(address);
+  return url && /(?:^|\.)ec\.europa\.eu$/.test(url.hostname) ? url : null;
+}
+
+/** The code in the path, the query, or the `;name=value` parts of an address. */
+function codeInAddress(url: URL): string | null {
+  const parts = `${url.pathname}/${url.search}/${url.hash}`.split(/[/;?&#=]/).map(decode);
+  const named = parts.find((_, at) => BEFORE_CODE.test(parts[at - 1] ?? ''));
+  if (named && CODE.test(bareCode(named))) return bareCode(named);
+  return parts.map(bareCode).findLast(isUnmistakable) ?? null;
+}
+
+/** The code that a heading such as `CODE: Title` starts with, or the one code among the words of a text. */
+function codeInWords(text: string): string | null {
+  const codes = text.split(BETWEEN_WORDS).map(bareCode).filter(isUnmistakable);
+  const [heading] = /^\S+(?=:\s|\s+\p{Pd}\s)/u.exec(text) ?? [];
+  const [first, another] = new Set(codes);
+  const isFirst = heading !== undefined && first !== undefined && codeKey(heading).includes(first);
+  return another === undefined || isFirst ? (first ?? null) : null;
+}
+
+/**
+ * The topic code in a caller's text, in upper case. Null when it holds none, or several without
+ * being a heading, since one entry stands for one topic.
+ */
+export function readTopicCode(input: string): string | null {
+  const text = input.trim();
+  const address = portalAddress(text);
+  if (address) return codeInAddress(address);
+  const code = bareCode(text);
+  return CODE.test(code) ? code : codeInWords(text);
+}

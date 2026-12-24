@@ -16,6 +16,46 @@
       "version": "0.1.0",
       "environmentVariables": [
         {
+          "name": "EURESEARCH_MIRROR_DIR",
+          "description": "Directory for the local copy of the call list and CORDIS (about 2 GB). A folder in the user cache directory when unset.",
+          "format": "filepath",
+          "isRequired": false
+        },
+        {
+          "name": "EURESEARCH_CLAMP_LIMITS",
+          "description": "Serve a count above its cap at the cap and say so. When false, such a count is an error.",
+          "format": "boolean",
+          "isRequired": false,
+          "default": "true"
+        },
+        {
+          "name": "EURESEARCH_DATAFRAME_DROP_ENABLED",
+          "description": "Offer the tool that deletes staged SQL tables. They expire on their own otherwise.",
+          "format": "boolean",
+          "isRequired": false,
+          "default": "false"
+        },
+        {
+          "name": "OPENAIRE_CLIENT_ID",
+          "description": "Client ID of a free OpenAIRE service account. OpenAIRE documents 7,200 requests an hour with one and 60 without. Set it together with the client secret.",
+          "format": "string",
+          "isRequired": false
+        },
+        {
+          "name": "OPENAIRE_CLIENT_SECRET",
+          "description": "Client secret of the same OpenAIRE service account.",
+          "format": "string",
+          "isRequired": false,
+          "isSecret": true
+        },
+        {
+          "name": "CANVAS_PROVIDER_TYPE",
+          "description": "Engine for SQL over staged tables: 'duckdb', or 'none' to turn staging off.",
+          "format": "string",
+          "isRequired": false,
+          "default": "duckdb"
+        },
+        {
           "name": "MCP_LOG_LEVEL",
           "description": "Sets the minimum log level for output (e.g., 'debug', 'info', 'warn').",
           "format": "string",
@@ -67,6 +107,46 @@
           "format": "string",
           "isRequired": false,
           "default": "none"
+        },
+        {
+          "name": "EURESEARCH_MIRROR_DIR",
+          "description": "Directory for the local copy of the call list and CORDIS (about 2 GB). A folder in the user cache directory when unset.",
+          "format": "filepath",
+          "isRequired": false
+        },
+        {
+          "name": "EURESEARCH_CLAMP_LIMITS",
+          "description": "Serve a count above its cap at the cap and say so. When false, such a count is an error.",
+          "format": "boolean",
+          "isRequired": false,
+          "default": "true"
+        },
+        {
+          "name": "EURESEARCH_DATAFRAME_DROP_ENABLED",
+          "description": "Offer the tool that deletes staged SQL tables. They expire on their own otherwise.",
+          "format": "boolean",
+          "isRequired": false,
+          "default": "false"
+        },
+        {
+          "name": "OPENAIRE_CLIENT_ID",
+          "description": "Client ID of a free OpenAIRE service account. OpenAIRE documents 7,200 requests an hour with one and 60 without. Set it together with the client secret.",
+          "format": "string",
+          "isRequired": false
+        },
+        {
+          "name": "OPENAIRE_CLIENT_SECRET",
+          "description": "Client secret of the same OpenAIRE service account.",
+          "format": "string",
+          "isRequired": false,
+          "isSecret": true
+        },
+        {
+          "name": "CANVAS_PROVIDER_TYPE",
+          "description": "Engine for SQL over staged tables: 'duckdb', or 'none' to turn staging off.",
+          "format": "string",
+          "isRequired": false,
+          "default": "duckdb"
         },
         {
           "name": "MCP_LOG_LEVEL",

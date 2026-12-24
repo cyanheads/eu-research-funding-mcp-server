@@ -1,0 +1,425 @@
+/**
+ * @fileoverview Finds calls for proposals in the local copy of the portal's list.
+ * @module mcp-server/tools/definitions/search-calls.tool
+ */
+
+import { tool, z } from '@cyanheads/mcp-ts-core';
+import { JsonRpcErrorCode } from '@cyanheads/mcp-ts-core/errors';
+import { escapeMarkdownInline } from '@cyanheads/mcp-ts-core/utils';
+import {
+  CALL_SORTS,
+  CALL_STATUSES,
+  CALL_TEXT_FIELDS,
+  type CallSearchArgs,
+  type CallSearchValue,
+  type CallSort,
+  type CallStatus,
+} from '@/services/calls/types.js';
+import { blankAsUnset } from '@/services/cohort/types.js';
+import { getServices, startCall } from '@/services/services.js';
+import { brusselsDate, parseDateRange } from '@/services/text/dates.js';
+import { toFtsQuery } from '@/services/text/fts-query.js';
+import { codeKey } from '@/services/text/normalize.js';
+import { CONTEXT_FIELDS, CONTEXT_TRAILER } from '../answer-context.js';
+import {
+  CallFactsSchema,
+  DEADLINE_NOTICE,
+  formatCallFacts,
+  formatCallHeading,
+  toCallFacts,
+} from '../call-output.js';
+import { applyCountLimit, applyOffset, nextOffset } from '../count-limit.js';
+import { readFundedTopics } from '../funded-topics.js';
+import { formatCount } from '../money.js';
+import { joinNotices, mirrorAsOf, offsetPastEndNotice } from '../notices.js';
+import { formatPage, PAGE_FIELDS } from '../page-output.js';
+import { quotePlainText } from '../text-blocks.js';
+
+const MAX_CALLS = 200;
+
+const STILL_TO_APPLY: readonly CallStatus[] = ['open', 'upcoming'];
+
+const CallSchema = CallFactsSchema.extend({
+  summary: z
+    .string()
+    .nullable()
+    .describe(
+      "Start of the call's own text, 400 characters at most. Null for most closed calls and for one without a text.",
+    ),
+  matched_in: z
+    .array(z.enum(CALL_TEXT_FIELDS))
+    .describe('Fields the query matches in. call: title or code of the call. Empty without query.'),
+  funded_projects: z
+    .number()
+    .nullable()
+    .describe(
+      'CORDIS projects funded under this topic so far. Null when CORDIS does not cover the programme or its copy is not ready.',
+    ),
+});
+
+type Sort = Pick<CallSearchArgs, 'query' | 'statuses'>;
+
+/** Closed calls have no deadline to come, so by deadline they would only be in order of their codes. */
+function defaultSort({ query, statuses }: Sort): CallSort {
+  if (query !== null) return 'relevance';
+  return statuses.every((status) => status === 'closed') ? 'newest' : 'deadline';
+}
+
+/** What each filter became. Filters that were not given are left out. */
+function describeFilters(
+  args: CallSearchArgs,
+  { action_types, programmes }: CallSearchValue['applied'],
+): Record<string, string | string[]> {
+  const euros = (amount: number | null) => (amount === null ? null : String(amount));
+  const applied = {
+    query: args.query,
+    status: args.statuses,
+    programmes,
+    action_type: action_types,
+    deadline_from: args.deadline_from,
+    deadline_to: args.deadline_to,
+    min_grant_eur: euros(args.min_grant_eur),
+    max_grant_eur: euros(args.max_grant_eur),
+    call: args.call && `codes that start with ${codeKey(args.call)}`,
+    sort: args.sort,
+  };
+  return Object.fromEntries(
+    Object.entries(applied).filter(
+      (entry): entry is [string, string | string[]] => entry[1] !== null,
+    ),
+  );
+}
+
+type Relaxable = NonNullable<NonNullable<CallSearchValue['zero_hits']>['relax']>;
+
+/** The inputs behind a filter that a search without results can do without. */
+function inputsOf(filter: Relaxable, args: CallSearchArgs): string {
+  const inputs = {
+    action_type: ['action_type'],
+    deadline: ['deadline_from', 'deadline_to'],
+    grant_size: ['min_grant_eur', 'max_grant_eur'],
+    programmes: ['programmes'],
+  } as const satisfies Record<Relaxable, readonly (keyof CallSearchArgs)[]>;
+  return inputs[filter].filter((input) => args[input] !== null).join(' and ');
+}
+
+/** What to change about a search that found nothing. */
+function zeroHitNotice(
+  { closed_matches, relax }: NonNullable<CallSearchValue['zero_hits']>,
+  args: CallSearchArgs,
+): string {
+  const { call, query, statuses } = args;
+  const searched = CALL_STATUSES.filter((status) => statuses.includes(status)).join(' or ');
+  const without = relax && inputsOf(relax, args);
+  const advice = () => {
+    if (closed_matches > 0) {
+      const closed =
+        closed_matches === 1
+          ? '1 closed call does'
+          : `${formatCount(closed_matches)} closed calls do`;
+      return `${closed}; many calls return each year. Repeat with status closed${without ? `, or drop ${without}` : ''}.`;
+    }
+    if (without) return `Drop ${without} to get results.`;
+    if (query !== null) {
+      return 'Calls are written in English and every word of a query is required, so send fewer words, or put OR between alternatives.';
+    }
+    return call === null
+      ? 'No single filter causes this, so drop several.'
+      : 'Send a shorter start of the code in call, or search by subject with query.';
+  };
+  const skipped = STILL_TO_APPLY.filter((status) => !statuses.includes(status));
+  return [
+    `No ${searched} call matches.`,
+    advice(),
+    skipped.length > 0 ? `Calls with status ${skipped.join(' or ')} were not searched.` : '',
+  ]
+    .filter(Boolean)
+    .join(' ');
+}
+
+/** Says what a search misses while details are still being loaded. Null once every call has them. */
+function detailsNotice({ loaded, of }: CallSearchValue['details_loaded']): string | null {
+  if (loaded === of) return null;
+  return `Details of ${formatCount(loaded)} of ${formatCount(of)} open and upcoming calls are loaded so far. The others show no budget, grant size, or summary, and query does not read their text yet.`;
+}
+
+function noGrantSizeNotice(count: number): string {
+  return count === 1
+    ? '1 call that fits otherwise is left out, since no grant size is known for it.'
+    : `${formatCount(count)} calls that fit otherwise are left out, since no grant size is known for them.`;
+}
+
+const CLOSED_DETAILS_NOTICE =
+  'The local copy has no budget, grant size, or text of most closed calls. euresearch_get_calls reads them from the portal.';
+
+export const searchCalls = tool('euresearch_search_calls', {
+  title: 'Search EU calls for proposals',
+  description:
+    'Find EU calls for proposals to apply to, by subject, programme, deadline, type of action, or grant size. Covers every grant programme on the EU Funding & Tenders Portal, such as Horizon Europe, Erasmus+, LIFE, Creative Europe, Digital Europe, and the European Defence Fund, but not procurement tenders, national funders, or calls that EU-funded projects run for others. Searches open and upcoming calls unless status says otherwise, and returns the deadlines, budget, grant size, and start of the text of each. Read one in full, with its conditions, using euresearch_get_calls. For projects that already have a grant use euresearch_search_projects.',
+  annotations: { readOnlyHint: true, openWorldHint: false },
+  input: z.object({
+    query: z
+      .string()
+      .optional()
+      .describe(
+        'Subject in words, such as battery recycling. Reads titles, tags, and keywords, and the full text of open and upcoming calls. All words are required; "..." is a phrase, OR separates alternatives, NOT excludes.',
+      ),
+    status: z
+      .array(z.enum(CALL_STATUSES))
+      .default([...STILL_TO_APPLY])
+      .describe(
+        'open takes proposals now, upcoming is announced and not open yet, closed is over. Add closed to see earlier calls on a subject.',
+      ),
+    programmes: z
+      .array(z.string())
+      .optional()
+      .describe(
+        'Portal codes or names of EU programmes, such as HORIZON, Erasmus+, or LIFE. counts_by_programme in the answer lists codes.',
+      ),
+    action_type: z
+      .string()
+      .optional()
+      .describe(
+        'Type of action or grant agreement: RIA, IA, CSA, COFUND, ERC, MSCA, EIC, lump sum, or a full code such as HORIZON-RIA.',
+      ),
+    deadline_from: z
+      .string()
+      .optional()
+      .describe(
+        'Earliest deadline, as YYYY-MM-DD or YYYY. A call matches when any of its deadlines is in the range; for open and upcoming calls only those still to come count.',
+      ),
+    deadline_to: z.string().optional().describe('Latest deadline, as YYYY-MM-DD or YYYY.'),
+    min_grant_eur: z
+      .number()
+      .min(0)
+      .optional()
+      .describe(
+        'Least EU contribution per grant, in euros. A call matches when the range it states overlaps yours. Calls without a known grant size are left out, as most closed ones are.',
+      ),
+    max_grant_eur: z
+      .number()
+      .min(0)
+      .optional()
+      .describe('Most EU contribution per grant, in euros. Works as min_grant_eur does.'),
+    call: z
+      .string()
+      .optional()
+      .describe('Start of a topic or call code, such as HORIZON-CL5-2027.'),
+    sort: blankAsUnset(z.enum(CALL_SORTS).optional()).describe(
+      'deadline: soonest first, those without a coming one last. relevance: best match for query first. newest: latest opening day first. Without a value: relevance with query, newest when status is closed alone, else deadline.',
+    ),
+    limit: z
+      .number()
+      .min(1)
+      .default(20)
+      .describe('Calls to return. Default 20, at most 200 per call.'),
+    offset: z.number().min(0).default(0).describe('Calls to skip, from next_offset.'),
+  }),
+  output: z.object({
+    ...PAGE_FIELDS,
+    counts_by_programme: z
+      .array(
+        z
+          .object({
+            programme: z.string().describe('Portal code, as programmes takes it.'),
+            name: z.string().describe('Name of the programme.'),
+            count: z.number().describe('Matching calls.'),
+          })
+          .describe('One programme.'),
+      )
+      .describe('All matches by programme, most first, not only those on this page.'),
+    calls: z
+      .array(CallSchema.describe('A call topic.'))
+      .describe('One entry per topic, in the order of sort.'),
+  }),
+  enrichment: {
+    notice: CONTEXT_FIELDS.notice,
+    source: CONTEXT_FIELDS.source,
+    applied_filters: CONTEXT_FIELDS.applied_filters,
+    details_loaded: z
+      .object({
+        loaded: z.number().describe('Those whose text and budget are loaded.'),
+        of: z.number().describe('All open and upcoming calls.'),
+      })
+      .describe(
+        'How many open and upcoming calls have their text and budget in the local copy. Until all do, a search can miss some.',
+      ),
+    mirror_as_of: CONTEXT_FIELDS.mirror_as_of,
+  },
+  enrichmentTrailer: {
+    notice: CONTEXT_TRAILER.notice,
+    source: CONTEXT_TRAILER.source,
+    applied_filters: CONTEXT_TRAILER.applied_filters,
+    details_loaded: {
+      render: ({ loaded, of }) =>
+        `**Details loaded:** ${formatCount(loaded)} of ${formatCount(of)} open and upcoming calls`,
+    },
+    mirror_as_of: CONTEXT_TRAILER.mirror_as_of,
+  },
+  errors: [
+    {
+      reason: 'mirror_building',
+      code: JsonRpcErrorCode.ServiceUnavailable,
+      when: 'A needed dataset is still loading after the wait. loaded and loading name the datasets.',
+      retryable: true,
+      recovery:
+        'Repeat this call in 30 seconds. Progress is in euresearch_list_reference with topic coverage.',
+    },
+    {
+      reason: 'mirror_failed',
+      code: JsonRpcErrorCode.ServiceUnavailable,
+      when: 'The last build of a needed dataset failed and no earlier copy exists.',
+      retryable: true,
+      recovery:
+        'See euresearch_list_reference with topic coverage for the cause and the next attempt.',
+    },
+    {
+      reason: 'mirror_unavailable',
+      code: JsonRpcErrorCode.ConfigurationError,
+      when: 'The SQLite driver or mirror directory cannot be used.',
+      retryable: false,
+      recovery:
+        'This server has no local copy, and only its operator can fix that. Use euresearch_get_projects with a grant number, euresearch_get_calls with a topic code, or euresearch_search_outputs.',
+    },
+    {
+      reason: 'unknown_code',
+      code: JsonRpcErrorCode.ValidationError,
+      when: 'A code or vocabulary value is not recognized. suggestions lists accepted values.',
+      retryable: false,
+      recovery:
+        'Send one of the accepted values that this message names, or look them up where it says.',
+    },
+    {
+      reason: 'invalid_date',
+      code: JsonRpcErrorCode.ValidationError,
+      when: 'A date does not exist or a range is reversed.',
+      retryable: false,
+      recovery: 'Send dates as YYYY-MM-DD, with the start on or before the end.',
+    },
+    {
+      reason: 'empty_query',
+      code: JsonRpcErrorCode.ValidationError,
+      when: 'The query has no letters or digits, or only excludes words.',
+      retryable: false,
+      recovery: 'Send at least one word, or leave query out to use the filters alone.',
+    },
+    {
+      reason: 'query_too_long',
+      code: JsonRpcErrorCode.ValidationError,
+      when: 'The query is over 500 characters or 32 terms.',
+      retryable: false,
+      recovery: 'Shorten the query to the most distinctive words, 32 at most.',
+    },
+    {
+      reason: 'limit_above_cap',
+      code: JsonRpcErrorCode.ValidationError,
+      when: 'Clamping is off and a count is above the cap.',
+      retryable: false,
+      recovery: 'Lower the value to the cap named in this message.',
+    },
+  ],
+
+  async handler(input, ctx) {
+    const call = startCall(ctx);
+    const { limit, notice: limitNotice } = applyCountLimit(input.limit, MAX_CALLS);
+    const deadline = parseDateRange(
+      { field: 'deadline_from', value: input.deadline_from },
+      { field: 'deadline_to', value: input.deadline_to },
+    );
+    const query = input.query?.trim() || null;
+    // A query that cannot be searched for fails here, before anything is waited for.
+    if (query !== null) toFtsQuery(query);
+    const programmes = input.programmes?.filter((programme) => programme.trim() !== '') ?? [];
+    const statuses = input.status.length > 0 ? [...new Set(input.status)] : [...STILL_TO_APPLY];
+    const args: CallSearchArgs = {
+      action_type: input.action_type?.trim() || null,
+      call: input.call?.trim() || null,
+      deadline_from: deadline.from,
+      deadline_to: deadline.to,
+      limit,
+      max_grant_eur: input.max_grant_eur ?? null,
+      min_grant_eur: input.min_grant_eur ?? null,
+      offset: applyOffset(input.offset),
+      programmes: programmes.length > 0 ? programmes : null,
+      query,
+      sort: input.sort ?? defaultSort({ query, statuses }),
+      statuses,
+      today: brusselsDate(),
+    };
+
+    const { mirror, reader } = getServices();
+    const { loaded, pending } = await mirror.ensure(
+      { all: ['calls'], also: ['call_details'] },
+      call,
+    );
+    const found = await reader.read('calls.search', args, call.signal);
+    const funded = await readFundedTopics(found.calls, 0, call);
+
+    const { calls, details_loaded, total, zero_hits } = found;
+    ctx.enrich({
+      notice: joinNotices({
+        scope: [
+          pending.includes('call_details') ? detailsNotice(details_loaded) : null,
+          calls.length > 0 ? funded.notice : null,
+        ],
+        limits: [limitNotice, offsetPastEndNotice(args.offset, total)],
+        filters: [
+          found.no_grant_size > 0 ? noGrantSizeNotice(found.no_grant_size) : null,
+          query !== null && statuses.includes('closed')
+            ? 'Closed calls are searched by title, tags, and keywords only.'
+            : null,
+          calls.some(({ status, summary }) => status === 'closed' && summary === null)
+            ? CLOSED_DETAILS_NOTICE
+            : null,
+          calls.length > 0 ? DEADLINE_NOTICE : null,
+        ],
+        zeroHits: zero_hits && zeroHitNotice(zero_hits, args),
+      }),
+      source: funded.datasets.length > 0 ? ['portal', 'cordis_mirror'] : ['portal'],
+      applied_filters: describeFilters(args, found.applied),
+      details_loaded,
+      mirror_as_of: mirrorAsOf([...loaded, ...funded.datasets]),
+    });
+    ctx.log.info('Searched calls.', { returned: calls.length, total });
+    return {
+      total,
+      offset: args.offset,
+      next_offset: nextOffset(args.offset, calls.length, total),
+      counts_by_programme: found.counts_by_programme,
+      calls: calls.map((hit) => ({
+        ...toCallFacts(hit),
+        summary: hit.summary,
+        matched_in: hit.matched_in,
+        funded_projects: funded.topics.get(hit.topic)?.projects ?? null,
+      })),
+    };
+  },
+
+  format: (result) => {
+    const programmes = result.counts_by_programme.map(
+      ({ count, name, programme }) =>
+        `${escapeMarkdownInline(programme)} ${formatCount(count)} (${escapeMarkdownInline(name)})`,
+    );
+    const calls = result.calls.map((call) => {
+      const { funded_projects, matched_in, summary } = call;
+      return [
+        `### ${formatCallHeading(call)}`,
+        ...formatCallFacts(call),
+        `- Projects funded under it so far: ${funded_projects === null ? 'not counted' : formatCount(funded_projects)}`,
+        ...(matched_in.length > 0 ? [`- Query found in: ${matched_in.join(', ')}`] : []),
+        '',
+        summary === null ? 'No text in the local copy.' : quotePlainText(summary),
+      ].join('\n');
+    });
+    return [
+      {
+        type: 'text',
+        text: [
+          formatPage(result, result.calls.length, ['call', 'calls']),
+          ...(programmes.length > 0 ? [`**By programme:** ${programmes.join('; ')}`] : []),
+          ...calls,
+        ].join('\n\n'),
+      },
+    ];
+  },
+});

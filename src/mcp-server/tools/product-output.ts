@@ -1,0 +1,228 @@
+/**
+ * @fileoverview A publication, dataset, software, or other product of OpenAIRE as
+ * `euresearch_search_outputs` returns it: its schema, its mapping, and its rendering.
+ * @module mcp-server/tools/product-output
+ */
+
+import { z } from '@cyanheads/mcp-ts-core';
+import { escapeMarkdownInline, markdownLink } from '@cyanheads/mcp-ts-core/utils';
+import {
+  CITATION_CLASSES,
+  PRODUCT_TYPES,
+  type Product,
+  type ProductType,
+} from '@/services/openaire/types.js';
+import { formatCount } from './money.js';
+import { toPlainLine, toPlainText } from './plain-text.js';
+import { formatFlag, formatText } from './project-output.js';
+import { quotePlainText } from './text-blocks.js';
+
+/** Parts of an output that are only returned on request. */
+export const OUTPUT_PARTS = ['abstract', 'authors', 'organizations'] as const;
+export type OutputPart = (typeof OUTPUT_PARTS)[number];
+
+/** Names returned when the authors are not asked for. */
+const FIRST_AUTHORS = 10;
+
+/** Most names in a record of OpenAIRE. */
+const MAX_LISTED_AUTHORS = 200;
+
+export const CountsByTypeSchema = z.object({
+  publication: z.number().describe('Articles, books, theses, reports, and other texts.'),
+  dataset: z.number().describe('Datasets.'),
+  software: z.number().describe('Software.'),
+  other: z.number().describe('Everything else, such as slides and videos.'),
+});
+
+export const OutputSchema = z
+  .object({
+    openaire_id: z.string().describe('Identifier of the record in OpenAIRE.'),
+    type: z.enum(PRODUCT_TYPES).describe('Type of output.'),
+    title: z.string().describe('Title, as plain text.'),
+    doi: z.string().nullable().describe('DOI. Not in pids when only a repository reports it.'),
+    pids: z
+      .array(
+        z
+          .object({
+            scheme: z.string().describe('Kind of identifier, such as doi, pmid, or handle.'),
+            value: z.string().describe('The identifier.'),
+          })
+          .describe('One identifier.'),
+      )
+      .describe('Persistent identifiers of the output.'),
+    published: z
+      .string()
+      .nullable()
+      .describe('Date of publication. 1 January can mean that only the year is known.'),
+    venue: z
+      .string()
+      .nullable()
+      .describe('Journal or conference, else the publisher or repository.'),
+    access_right: z
+      .string()
+      .nullable()
+      .describe(
+        'Access to the most open copy: Open Access, Open Source, Embargo, Restricted, Closed Access, or Unknown.',
+      ),
+    open_access_colour: z
+      .string()
+      .nullable()
+      .describe(
+        'How the publisher makes it open: gold, hybrid, or bronze. Null for a copy that is open in a repository only.',
+      ),
+    peer_reviewed: z
+      .boolean()
+      .nullable()
+      .describe('Whether it was peer reviewed. Null when no source says.'),
+    citation_count: z
+      .number()
+      .nullable()
+      .describe('Citations that OpenAIRE knows of. Other indexes count differently.'),
+    citation_class: z
+      .enum(CITATION_CLASSES)
+      .nullable()
+      .describe(
+        'How it ranks by citations in OpenAIRE: the top 0.01%, 0.1%, 1%, 10%, or the rest.',
+      ),
+    authors: z
+      .array(z.string())
+      .describe('The first 10 names in the order published, or all when included.'),
+    author_count: z
+      .number()
+      .describe('Authors in the record. OpenAIRE lists 200 at most, so 200 means 200 or more.'),
+    projects: z
+      .array(
+        z
+          .object({
+            id: z.string().describe('Grant number.'),
+            acronym: z.string().nullable().describe('Acronym.'),
+          })
+          .describe('One project.'),
+      )
+      .describe(
+        'Every EU project the output is linked to, which can be more than those asked for.',
+      ),
+    url: z.string().nullable().describe('Address of the most open copy.'),
+    abstract: z
+      .string()
+      .nullable()
+      .optional()
+      .describe('Only when included. Abstract as plain text, null when none is published.'),
+    organizations: z
+      .array(
+        z
+          .object({
+            name: z.string().describe('Name.'),
+            ror: z.string().nullable().describe('ROR ID. Null when it has none, or several.'),
+          })
+          .describe('One institution.'),
+      )
+      .optional()
+      .describe('Only when included. Institutions the authors belong to.'),
+  })
+  .describe('One output.');
+
+export type Output = z.infer<typeof OutputSchema>;
+
+/** What some repositories store in place of an abstract. */
+const NO_ABSTRACT = /^(?:no (?:abstract|description)(?: (?:available|provided))?|n\/?a)\.?$/i;
+
+function toAbstract(published: string | null): string | null {
+  const text = published === null ? '' : toPlainText(published);
+  return text === '' || NO_ABSTRACT.test(text) ? null : text;
+}
+
+/** A record as the tool returns it. `include` names the parts asked for. */
+export function toOutput(product: Product, include: ReadonlySet<OutputPart>): Output {
+  const { abstract, authors, organizations, title, venue, ...facts } = product;
+  return {
+    ...facts,
+    title: toPlainLine(title),
+    venue: venue === null ? null : toPlainLine(venue),
+    authors: include.has('authors') ? authors : authors.slice(0, FIRST_AUTHORS),
+    author_count: authors.length,
+    ...(include.has('abstract') && { abstract: toAbstract(abstract) }),
+    ...(include.has('organizations') && {
+      organizations: organizations.map(({ name, ror }) => ({ name, ror })),
+    }),
+  };
+}
+
+const TYPE_NAMES = {
+  publication: ['publication', 'publications'],
+  dataset: ['dataset', 'datasets'],
+  software: ['software', 'software'],
+  other: ['other', 'other'],
+} as const satisfies Record<ProductType, readonly [one: string, many: string]>;
+
+/** `79 publications, 4 datasets, 0 software, 0 other` */
+export function formatCountsByType(counts: Record<ProductType, number>): string {
+  return PRODUCT_TYPES.map((type) => {
+    const [one, many] = TYPE_NAMES[type];
+    return `${formatCount(counts[type])} ${counts[type] === 1 ? one : many}`;
+  }).join(', ');
+}
+
+/** `value (note)`, with source text escaped. */
+function withNote(value: string, note: string | null): string {
+  return note === null ? escapeMarkdownInline(value) : escapeMarkdownInline(`${value} (${note})`);
+}
+
+function listOrNone(entries: readonly string[], separator: string): string {
+  return entries.join(separator) || 'none published';
+}
+
+function formatAuthors({ author_count, authors }: Output): string {
+  const count = `${formatCount(author_count)}${author_count >= MAX_LISTED_AUTHORS ? ' or more' : ''}`;
+  const names = listOrNone(authors.map(escapeMarkdownInline), '; ');
+  const cut = authors.length < author_count ? `, the first ${authors.length}` : '';
+  return `- Authors (${count}${cut}): ${names}`;
+}
+
+function formatDoi({ doi, pids }: Output): string {
+  const isListed = pids.some(({ value }) => value === doi);
+  return doi === null || isListed ? formatText(doi) : `${formatText(doi)} (from a repository)`;
+}
+
+/** `; doi: 10.1/b; handle: 1/2, 1/3`, for every identifier but the DOI. */
+function formatOtherPids({ doi, pids }: Output): string {
+  const others = pids.filter(({ value }) => value !== doi);
+  return [...Map.groupBy(others, ({ scheme }) => scheme)]
+    .map(
+      ([scheme, entries]) =>
+        `; ${escapeMarkdownInline(scheme)}: ${entries.map(({ value }) => escapeMarkdownInline(value)).join(', ')}`,
+    )
+    .join('');
+}
+
+/** One output under a heading that links to it. */
+export function formatOutput(output: Output): string {
+  const { abstract, citation_class, citation_count, organizations, projects, title, url } = output;
+  const cited = citation_count === null ? 'not stated' : formatCount(citation_count);
+  return [
+    `### ${url === null ? escapeMarkdownInline(title) : markdownLink(title, url)}`,
+    `- ${output.type}, published ${output.published ?? 'on an unknown date'}; venue: ${formatText(output.venue)}`,
+    `- Citations: ${cited}; class: ${citation_class ?? 'not stated'}; peer reviewed: ${formatFlag(output.peer_reviewed)}`,
+    `- Access: ${formatText(output.access_right)}; colour at the publisher: ${output.open_access_colour === null ? 'none' : escapeMarkdownInline(output.open_access_colour)}`,
+    formatAuthors(output),
+    `- EU projects: ${listOrNone(
+      projects.map(({ acronym, id }) => withNote(id, acronym)),
+      ', ',
+    )}`,
+    `- DOI: ${formatDoi(output)}${formatOtherPids(output)}; OpenAIRE: ${escapeMarkdownInline(output.openaire_id)}`,
+    ...(url === null ? ['- Address: none published'] : []),
+    ...(organizations === undefined
+      ? []
+      : [
+          `- Institutions: ${listOrNone(
+            organizations.map(({ name, ror }) => withNote(name, ror)),
+            '; ',
+          )}`,
+        ]),
+    ...(abstract === undefined
+      ? []
+      : abstract === null
+        ? ['- Abstract: none published']
+        : ['', quotePlainText(abstract)]),
+  ].join('\n');
+}

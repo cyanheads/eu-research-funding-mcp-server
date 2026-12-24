@@ -1,0 +1,465 @@
+/**
+ * @fileoverview Lists the publications, datasets, and software that OpenAIRE links to EU projects, by
+ * project, institution, author, or words.
+ * @module mcp-server/tools/definitions/search-outputs.tool
+ */
+
+import { tool, z } from '@cyanheads/mcp-ts-core';
+import { JsonRpcErrorCode } from '@cyanheads/mcp-ts-core/errors';
+import { escapeMarkdownInline } from '@cyanheads/mcp-ts-core/utils';
+import { type AppliedFilters, blankAsUnset } from '@/services/cohort/types.js';
+import {
+  CITATION_CLASSES,
+  MAX_PRODUCTS_PER_PAGE,
+  MAX_PROJECTS_PER_QUERY,
+  OPENAIRE_PROGRAMMES,
+  PRODUCT_SORTS,
+  PRODUCT_TYPES,
+  type ProductQuery,
+} from '@/services/openaire/types.js';
+import { resolveProgrammes } from '@/services/reference/aliases.js';
+import { getServices, startCall } from '@/services/services.js';
+import { parseDateRange } from '@/services/text/dates.js';
+import { parseQuery } from '@/services/text/fts-query.js';
+import { CONTEXT_FIELDS, CONTEXT_TRAILER, type Source } from '../answer-context.js';
+import { applyCountLimit, applyListLimit } from '../count-limit.js';
+import { countOf } from '../money.js';
+import { joinNotices } from '../notices.js';
+import { parseOrcid } from '../orcid.js';
+import { type Affiliation, resolveAffiliation } from '../product-affiliation.js';
+import {
+  affiliationNotice,
+  citationOrderNotice,
+  otherProgrammesNotice,
+  pageNotices,
+  projectsWithoutNotice,
+  unconfirmedNotice,
+  uncoveredNotice,
+  zeroHitNotice,
+} from '../product-notices.js';
+import {
+  CountsByTypeSchema,
+  formatCountsByType,
+  formatOutput,
+  OUTPUT_PARTS,
+  OutputSchema,
+  toOutput,
+} from '../product-output.js';
+import {
+  type AskedProject,
+  describeProject,
+  findProjects,
+  isCovered,
+} from '../product-projects.js';
+
+/** OpenAIRE reads `solid-state` as `solid state`, but not with another dash. */
+const DASH_IN_WORD = /(?<=[\p{L}\p{N}])[\p{Pd}\u2212](?=[\p{L}\p{N}])/gu;
+
+function appliedFilters(
+  query: ProductQuery,
+  projects: readonly AskedProject[],
+  affiliation: Affiliation | null,
+): AppliedFilters {
+  const { citation_class, open_access, peer_reviewed, published_from, published_to } = query;
+  return {
+    ...(projects.length > 0 && { projects: projects.map(describeProject) }),
+    ...(affiliation && { organization: affiliation.names }),
+    ...(query.author_orcid !== null && { author_orcid: query.author_orcid }),
+    ...(query.query !== null && { query: query.query }),
+    ...(query.type !== null && { type: query.type }),
+    programmes: query.programmes,
+    ...(published_from !== null && { published_from }),
+    ...(published_to !== null && { published_to }),
+    ...(open_access !== null && { open_access: String(open_access) }),
+    ...(peer_reviewed !== null && { peer_reviewed: String(peer_reviewed) }),
+    ...(citation_class !== null && { citation_class }),
+    ...(query.sdg !== null && { sdg: String(query.sdg) }),
+    sort: query.sort,
+  };
+}
+
+export const searchOutputs = tool('euresearch_search_outputs', {
+  title: 'Search outputs of EU projects',
+  description:
+    'List the publications, datasets, software, and other outputs that OpenAIRE links to EU projects of FP7, Horizon 2020, and Horizon Europe, with citations, open access, and counts by type over the whole search. Search by projects, by organization (where an author works, which need not be the organization that got the grant), by author_orcid, or by words in query; at least one is needed, and together they all have to match. Only outputs linked to an EU project are found, not everything a person or institution published. For what projects reported themselves, including deliverables that never became a paper, use euresearch_search_reports. To find projects by subject or participant, use euresearch_search_projects.',
+  annotations: { readOnlyHint: true, openWorldHint: true },
+  input: z.object({
+    projects: z
+      .array(z.string())
+      .optional()
+      .describe(
+        'Grant numbers, such as 955768. An output of any of them counts once. The first 5 are used and the rest come back in deferred.',
+      ),
+    organization: z
+      .string()
+      .optional()
+      .describe(
+        "Institution that an author works at, by legal name, PIC, or ROR ID. It need not have taken part in the project: for the outputs of an organization's projects, find those with euresearch_search_projects and send their numbers in projects.",
+      ),
+    author_orcid: z
+      .string()
+      .optional()
+      .describe('ORCID iD of an author, such as 0000-0002-1825-0097, or its URL.'),
+    query: z
+      .string()
+      .optional()
+      .describe(
+        'Words to find in the record of an output, such as its title, abstract, or authors. All are required; "..." is a phrase, OR separates alternatives, NOT excludes.',
+      ),
+    type: blankAsUnset(z.enum(PRODUCT_TYPES).optional()).describe(
+      'Type of output. All when left out.',
+    ),
+    programmes: z
+      .array(z.string())
+      .optional()
+      .describe(
+        'FP7, H2020, or HORIZON: programmes of the linked projects. All three when left out.',
+      ),
+    published_from: z
+      .string()
+      .optional()
+      .describe(
+        'Earliest date of publication, as YYYY-MM-DD or YYYY. An output known by year only counts as 1 January.',
+      ),
+    published_to: z
+      .string()
+      .optional()
+      .describe('Latest date of publication, as YYYY-MM-DD or YYYY.'),
+    open_access: z
+      .boolean()
+      .optional()
+      .describe(
+        'true: a copy is open access or open source. false: none is, or OpenAIRE does not know.',
+      ),
+    peer_reviewed: z
+      .boolean()
+      .optional()
+      .describe('true: peer reviewed. false: not peer reviewed, or no source says.'),
+    citation_class: blankAsUnset(z.enum(CITATION_CLASSES).optional()).describe(
+      'Rank by citations in OpenAIRE: top_0_01 is the top 0.01%, top_10 the top 10%, average the rest. Exactly this class, so top_1 leaves out top_0_1 and top_0_01.',
+    ),
+    sdg: z
+      .number()
+      .int()
+      .min(1)
+      .max(17)
+      .optional()
+      .describe(
+        'UN Sustainable Development Goal that OpenAIRE assigned, such as 7 for clean energy. Many outputs have none.',
+      ),
+    sort: blankAsUnset(z.enum(PRODUCT_SORTS).optional()).describe(
+      'citations: most cited first, the default without query. relevance: best match first, the default with query, which it needs. newest: latest date first, forthcoming ones included.',
+    ),
+    limit: z
+      .number()
+      .min(1)
+      .default(10)
+      .describe('Outputs to return. Default 10, at most 100 per call.'),
+    cursor: z
+      .string()
+      .optional()
+      .describe('next_cursor of the page before. Send it with the same filters and sort.'),
+    include: z
+      .array(z.enum(OUTPUT_PARTS))
+      .optional()
+      .describe(
+        'Parts to add to each output. abstract: the abstract. authors: every name instead of the first 10. organizations: the institutions of the authors, which can be hundreds for one output of a large collaboration.',
+      ),
+  }),
+  output: z.object({
+    coverage: z
+      .enum(['covered', 'not_covered'])
+      .describe(
+        'not_covered: all projects or programmes asked for are from before FP7, so nothing was searched and the counts are null.',
+      ),
+    total: z.number().nullable().describe('Outputs that match, on all pages together.'),
+    counts_by_type: CountsByTypeSchema.nullable().describe('The same outputs by type.'),
+    total_citations: z
+      .number()
+      .nullable()
+      .describe('Citations of all matching outputs together. Null when OpenAIRE gives no sum.'),
+    next_cursor: z
+      .string()
+      .optional()
+      .describe('cursor of the next page. Left out when there is none.'),
+    deferred: z
+      .array(z.string())
+      .describe(
+        'Entries of projects past the first 5, to send in another call. Counts of two calls do not add up, since an output can belong to projects in both.',
+      ),
+    outputs: z.array(OutputSchema).describe('Outputs of this page, in the order of sort.'),
+  }),
+  enrichment: {
+    notice: CONTEXT_FIELDS.notice,
+    source: CONTEXT_FIELDS.source,
+    applied_filters: CONTEXT_FIELDS.applied_filters,
+  },
+  enrichmentTrailer: {
+    notice: CONTEXT_TRAILER.notice,
+    source: CONTEXT_TRAILER.source,
+    applied_filters: CONTEXT_TRAILER.applied_filters,
+  },
+  errors: [
+    {
+      reason: 'missing_scope',
+      code: JsonRpcErrorCode.ValidationError,
+      when: 'None of projects, organization, author_orcid, and query is given.',
+      retryable: false,
+      recovery: 'Give at least one of projects, organization, author_orcid, or query.',
+    },
+    {
+      reason: 'unknown_project',
+      code: JsonRpcErrorCode.NotFound,
+      when: 'A value of projects is not the grant number of a project.',
+      retryable: false,
+      thrownBy: 'service',
+      recovery: 'Check the grant number with euresearch_search_projects.',
+    },
+    {
+      reason: 'invalid_orcid',
+      code: JsonRpcErrorCode.ValidationError,
+      when: 'author_orcid has the wrong length or a wrong check digit.',
+      retryable: false,
+      recovery:
+        'Send a 16-character ORCID iD with a valid check digit, such as 0000-0001-2345-6789.',
+    },
+    {
+      reason: 'invalid_cursor',
+      code: JsonRpcErrorCode.ValidationError,
+      when: 'The cursor is damaged or belongs to a search with other filters.',
+      retryable: false,
+      thrownBy: 'service',
+      recovery: 'Repeat euresearch_search_outputs without a cursor.',
+    },
+    {
+      reason: 'ambiguous_organization',
+      code: JsonRpcErrorCode.ValidationError,
+      when: 'A name matches several organizations. candidates lists them, also in the message.',
+      retryable: false,
+      thrownBy: 'service',
+      recovery: 'Repeat the call with the select value of the organization you mean.',
+    },
+    {
+      reason: 'unknown_organization',
+      code: JsonRpcErrorCode.NotFound,
+      when: 'Nothing matches a name or identifier, or OpenAIRE has no record of the organization.',
+      retryable: false,
+      thrownBy: 'service',
+      recovery: 'Search with euresearch_search_organizations and name set to one distinctive word.',
+    },
+    {
+      reason: 'unknown_code',
+      code: JsonRpcErrorCode.ValidationError,
+      when: 'A value of programmes is not a framework programme. suggestions lists them.',
+      retryable: false,
+      thrownBy: 'service',
+      recovery:
+        'Look up accepted values with euresearch_list_reference and the topic named in this message.',
+    },
+    {
+      reason: 'invalid_date',
+      code: JsonRpcErrorCode.ValidationError,
+      when: 'A date does not exist or a range is reversed.',
+      retryable: false,
+      thrownBy: 'service',
+      recovery: 'Send dates as YYYY-MM-DD, with the start on or before the end.',
+    },
+    {
+      reason: 'empty_query',
+      code: JsonRpcErrorCode.ValidationError,
+      when: 'The query has no letters or digits, or only excludes words.',
+      retryable: false,
+      thrownBy: 'service',
+      recovery: 'Send at least one word, or leave query out to use the filters alone.',
+    },
+    {
+      reason: 'query_too_long',
+      code: JsonRpcErrorCode.ValidationError,
+      when: 'The query is over 500 characters or 32 terms.',
+      retryable: false,
+      thrownBy: 'service',
+      recovery: 'Shorten the query to the most distinctive words, 32 at most.',
+    },
+    {
+      reason: 'openaire_unavailable',
+      code: JsonRpcErrorCode.ServiceUnavailable,
+      when: 'OpenAIRE failed, and the call cannot be answered without it.',
+      retryable: true,
+      thrownBy: 'service',
+      recovery:
+        'Try again in a minute. Project and funding facts are still available from euresearch_get_projects.',
+    },
+    {
+      reason: 'rate_limited',
+      code: JsonRpcErrorCode.RateLimited,
+      when: 'The request quota of OpenAIRE is used up. Carries retryAfter in seconds.',
+      retryable: true,
+      thrownBy: 'service',
+      recovery: 'Wait for the time given in retryAfter, then repeat the same call.',
+    },
+    {
+      reason: 'limit_above_cap',
+      code: JsonRpcErrorCode.ValidationError,
+      when: 'Clamping is off and a count is above the cap.',
+      retryable: false,
+      thrownBy: 'service',
+      recovery: 'Lower the value to the cap named in this message.',
+    },
+  ],
+
+  async handler(input, ctx) {
+    const call = startCall(ctx);
+    // Everything that needs no source is checked before one is asked.
+    const values = [...new Set(input.projects?.map((value) => value.trim()))].filter(Boolean);
+    const organization = input.organization?.trim() || null;
+    const orcidText = input.author_orcid?.trim() || null;
+    const text = input.query?.trim().replace(DASH_IN_WORD, '-') || null;
+    if (values.length === 0 && !organization && !orcidText && !text) {
+      throw ctx.fail('missing_scope', 'Nothing says whose outputs, or outputs on what.');
+    }
+    const orcid = orcidText === null ? null : parseOrcid(orcidText);
+    if (orcidText !== null && orcid === null) {
+      throw ctx.fail('invalid_orcid', `${orcidText} is not an ORCID iD.`);
+    }
+    if (text !== null) parseQuery(text);
+    const { from, to } = parseDateRange(
+      { field: 'published_from', value: input.published_from },
+      { field: 'published_to', value: input.published_to },
+    );
+    const { limit, notice: limitNotice } = applyCountLimit(input.limit, MAX_PRODUCTS_PER_PAGE);
+    const {
+      deferred,
+      notice: listNotice,
+      read,
+    } = applyListLimit(values, MAX_PROJECTS_PER_QUERY, 'projects');
+    const named = resolveProgrammes(input.programmes ?? []);
+    const covered = OPENAIRE_PROGRAMMES.filter((code) => named.includes(code));
+
+    const found = await findProjects(read, call);
+    const projects = found.projects.filter(({ programme }) => isCovered(programme));
+    const uncovered = [
+      ...found.projects.filter((project) => !projects.includes(project)).map(describeProject),
+      ...named.filter((programme) => !isCovered(programme)),
+    ];
+    const isSearched =
+      (found.projects.length === 0 || projects.length > 0) &&
+      (named.length === 0 || covered.length > 0);
+    if (!isSearched) {
+      ctx.enrich({
+        notice: joinNotices({
+          limits: [limitNotice, listNotice],
+          filters: uncoveredNotice(uncovered, false),
+        }),
+        source: found.sources.length > 0 ? found.sources : ['static'],
+        applied_filters: {
+          ...(found.projects.length > 0 && { projects: found.projects.map(describeProject) }),
+          ...(named.length > 0 && { programmes: named }),
+        },
+      });
+      return {
+        coverage: 'not_covered' as const,
+        total: null,
+        counts_by_type: null,
+        total_citations: null,
+        deferred,
+        outputs: [],
+      };
+    }
+
+    const affiliation = organization === null ? null : await resolveAffiliation(organization, call);
+    const cursor = input.cursor?.trim() || null;
+    const query: ProductQuery = {
+      author_orcid: orcid,
+      citation_class: input.citation_class ?? null,
+      cursor,
+      limit,
+      open_access: input.open_access ?? null,
+      organization: affiliation && { openaire_ids: affiliation.openaire_ids },
+      peer_reviewed: input.peer_reviewed ?? null,
+      programmes: covered.length > 0 ? covered : [...OPENAIRE_PROGRAMMES],
+      project_ids: projects.map(({ id }) => id),
+      published_from: from,
+      published_to: to,
+      query: text,
+      sdg: input.sdg ?? null,
+      // Without words there is nothing to be relevant to.
+      sort: text === null && input.sort !== 'newest' ? 'citations' : (input.sort ?? 'relevance'),
+      type: input.type ?? null,
+    };
+    const page = await getServices().openaire.searchProducts(query, call);
+    const { counts_by_type, next_cursor, products, total, total_citations } = page;
+
+    ctx.enrich({
+      notice: joinNotices({
+        limits: [limitNotice, listNotice, ...pageNotices(page, limit)],
+        filters: [
+          uncoveredNotice(uncovered, true),
+          unconfirmedNotice(page, projects),
+          otherProgrammesNotice(projects, query.programmes),
+          affiliation && affiliationNotice(affiliation),
+          projectsWithoutNotice(page, projects, cursor),
+          citationOrderNotice(page, query),
+          total > 0 && (projects.length > 0 || affiliation)
+            ? 'An output can belong to several projects, so counts do not add up across projects.'
+            : null,
+        ],
+        zeroHits: total === 0 ? await zeroHitNotice(query, projects, affiliation, call) : null,
+      }),
+      source: [
+        'openaire',
+        ...new Set<Source>([
+          ...found.sources,
+          ...(affiliation?.isFromCopy ? (['cordis_mirror'] as const) : []),
+        ]),
+      ],
+      applied_filters: appliedFilters(query, projects, affiliation),
+    });
+    ctx.log.info('Searched outputs.', {
+      projects: projects.length,
+      returned: products.length,
+      total,
+    });
+    const include = new Set(input.include);
+    return {
+      coverage: 'covered' as const,
+      total,
+      counts_by_type,
+      total_citations,
+      ...(next_cursor !== null && { next_cursor }),
+      deferred,
+      outputs: products.map((product) => toOutput(product, include)),
+    };
+  },
+
+  format: ({
+    counts_by_type,
+    coverage,
+    deferred,
+    next_cursor,
+    outputs,
+    total,
+    total_citations,
+  }) => {
+    const citations =
+      total_citations === null
+        ? 'Citations together: not stated.'
+        : `${countOf(total_citations, 'citation', 'citations')} together.`;
+    const head =
+      total === null || counts_by_type === null
+        ? `**Not searched.** Coverage: ${coverage}. The counts are null, not zero.`
+        : `**${countOf(total, 'output', 'outputs')}** (${coverage}): ${formatCountsByType(counts_by_type)}. ${citations} Shown: ${outputs.length}.`;
+    return [
+      {
+        type: 'text',
+        text: [
+          head,
+          ...(next_cursor === undefined ? [] : [`**Next page:** cursor \`${next_cursor}\``]),
+          ...(deferred.length > 0
+            ? [`**Deferred projects:** ${deferred.map(escapeMarkdownInline).join(', ')}`]
+            : []),
+          ...outputs.map(formatOutput),
+        ].join('\n\n'),
+      },
+    ];
+  },
+});

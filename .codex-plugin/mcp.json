@@ -7,6 +7,7 @@
     ],
     "env": {
       "MCP_TRANSPORT_TYPE": "stdio"
-    }
+    },
+    "env_vars": ["EURESEARCH_MIRROR_DIR", "OPENAIRE_CLIENT_ID", "OPENAIRE_CLIENT_SECRET"]
   }
 }

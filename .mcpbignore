@@ -40,3 +40,5 @@
 /data/
 /.mirror/
 /.storage/
+# SQLite driver builds for musl Linux, which no desktop app runs on.
+/node_modules/better-sqlite3/prebuilds/linuxmusl-*
