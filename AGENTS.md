@@ -108,6 +108,7 @@ const live = await getServices().cordis.getProject(number, call);
 ```ts
 // src/config/server-config.ts, abridged
 const ServerConfigSchema = z.object({
+  canvasesPerTenant: z.coerce.number().int().min(1).default(10),
   canvasProvider: z.enum(['duckdb', 'none']).default('duckdb'),
   clampLimits: z.stringbool().default(true),
   dataframeDropEnabled: z.stringbool().default(false),
@@ -118,6 +119,7 @@ const ServerConfigSchema = z.object({
 
 export function getServerConfig(): ServerConfig {
   config ??= parseEnvConfig(ServerConfigSchema, {
+    canvasesPerTenant: 'CANVAS_MAX_CANVASES_PER_TENANT',
     canvasProvider: 'CANVAS_PROVIDER_TYPE',
     clampLimits: 'EURESEARCH_CLAMP_LIMITS',
     dataframeDropEnabled: 'EURESEARCH_DATAFRAME_DROP_ENABLED',
@@ -131,7 +133,7 @@ export function getServerConfig(): ServerConfig {
 
 `parseEnvConfig` names the variable in its errors. For env booleans use `z.stringbool()`, never `z.coerce.boolean()`, which reads `"false"` as true.
 
-`src/index.ts` reads the settings before `createApp()` and writes the resolved `CANVAS_PROVIDER_TYPE` back to the environment, since the framework's own default is off.
+`src/index.ts` reads the settings before `createApp()` and writes the resolved `CANVAS_*` values back to the environment, since the framework has other defaults and no option for them.
 
 ### Entry point
 

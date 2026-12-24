@@ -8,10 +8,30 @@ import { parseEnvConfig } from '@cyanheads/mcp-ts-core/config';
 
 const ServerConfigSchema = z
   .object({
+    canvasesPerTenant: z.coerce
+      .number()
+      .int()
+      .min(1)
+      .default(10)
+      .describe(
+        'Most staged canvases at a time. A new one takes the place of the one unused longest.',
+      ),
+    canvasMemoryMb: z.coerce
+      .number()
+      .int()
+      .min(64)
+      .default(256)
+      .describe('Memory limit of the SQL engine for each canvas, in MB.'),
     canvasProvider: z
       .enum(['duckdb', 'none'])
       .default('duckdb')
       .describe('Engine for SQL over staged tables. `none` turns staging off.'),
+    canvasTtlMs: z.coerce
+      .number()
+      .int()
+      .min(1_000)
+      .default(3_600_000)
+      .describe('How long staged tables are kept after their last use, in milliseconds.'),
     clampLimits: z
       .stringbool()
       .default(true)
@@ -63,7 +83,10 @@ let config: ServerConfig | undefined;
  */
 export function getServerConfig(): ServerConfig {
   config ??= parseEnvConfig(ServerConfigSchema, {
+    canvasesPerTenant: 'CANVAS_MAX_CANVASES_PER_TENANT',
+    canvasMemoryMb: 'CANVAS_DEFAULT_MEMORY_LIMIT_MB',
     canvasProvider: 'CANVAS_PROVIDER_TYPE',
+    canvasTtlMs: 'CANVAS_TTL_MS',
     clampLimits: 'EURESEARCH_CLAMP_LIMITS',
     dataframeDropEnabled: 'EURESEARCH_DATAFRAME_DROP_ENABLED',
     mirrorDir: 'EURESEARCH_MIRROR_DIR',

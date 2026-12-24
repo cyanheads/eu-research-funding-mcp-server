@@ -23,8 +23,13 @@ function readSettings(): ServerConfig {
 }
 
 const settings = readSettings();
-// The framework reads this one from the environment, where unset means off.
-process.env.CANVAS_PROVIDER_TYPE = settings.canvasProvider;
+// The framework reads these from the environment, and has other defaults.
+Object.assign(process.env, {
+  CANVAS_DEFAULT_MEMORY_LIMIT_MB: String(settings.canvasMemoryMb),
+  CANVAS_MAX_CANVASES_PER_TENANT: String(settings.canvasesPerTenant),
+  CANVAS_PROVIDER_TYPE: settings.canvasProvider,
+  CANVAS_TTL_MS: String(settings.canvasTtlMs),
+});
 
 let stopServices: (() => Promise<void>) | undefined;
 

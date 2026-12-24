@@ -56,6 +56,27 @@
           "default": "duckdb"
         },
         {
+          "name": "CANVAS_MAX_CANVASES_PER_TENANT",
+          "description": "Staged canvases at a time. A new one takes the place of the one unused longest.",
+          "format": "number",
+          "isRequired": false,
+          "default": "10"
+        },
+        {
+          "name": "CANVAS_TTL_MS",
+          "description": "How long staged tables are kept after their last use, in milliseconds.",
+          "format": "number",
+          "isRequired": false,
+          "default": "3600000"
+        },
+        {
+          "name": "CANVAS_DEFAULT_MEMORY_LIMIT_MB",
+          "description": "Memory limit of the SQL engine for each canvas, in MB.",
+          "format": "number",
+          "isRequired": false,
+          "default": "256"
+        },
+        {
           "name": "MCP_LOG_LEVEL",
           "description": "Sets the minimum log level for output (e.g., 'debug', 'info', 'warn').",
           "format": "string",
@@ -153,6 +174,27 @@
           "format": "string",
           "isRequired": false,
           "default": "duckdb"
+        },
+        {
+          "name": "CANVAS_MAX_CANVASES_PER_TENANT",
+          "description": "Staged canvases at a time. A new one takes the place of the one unused longest.",
+          "format": "number",
+          "isRequired": false,
+          "default": "10"
+        },
+        {
+          "name": "CANVAS_TTL_MS",
+          "description": "How long staged tables are kept after their last use, in milliseconds.",
+          "format": "number",
+          "isRequired": false,
+          "default": "3600000"
+        },
+        {
+          "name": "CANVAS_DEFAULT_MEMORY_LIMIT_MB",
+          "description": "Memory limit of the SQL engine for each canvas, in MB.",
+          "format": "number",
+          "isRequired": false,
+          "default": "256"
         },
         {
           "name": "MCP_LOG_LEVEL",

@@ -166,7 +166,7 @@ The project tools (`euresearch_search_projects`, `euresearch_search_organization
 
 ### `euresearch_dataframe_query` <sub>tool</sub>
 
-- One `SELECT` in DuckDB SQL, `WITH` included, of at most 10,000 characters; 100 rows by default, 1,000 at most, stopped after 20 seconds
+- One `SELECT` in DuckDB SQL, `WITH` included, of at most 10,000 characters; 100 rows by default, 1,000 or 2 MB at most, stopped after 20 seconds
 - Read-only; `truncated` says when the query gives more rows than were returned
 
 ---
@@ -281,6 +281,9 @@ No key is needed. Optionally, `OPENAIRE_CLIENT_ID` and `OPENAIRE_CLIENT_SECRET` 
 | `OPENAIRE_CLIENT_ID` | Client ID of an OpenAIRE service account. Set both or neither | none |
 | `OPENAIRE_CLIENT_SECRET` | Client secret of the same account | none |
 | `CANVAS_PROVIDER_TYPE` | SQL engine for staged tables: `duckdb`, or `none` to turn staging off | `duckdb` |
+| `CANVAS_MAX_CANVASES_PER_TENANT` | Staged canvases at a time. A new one takes the place of the one unused longest. Without authentication all callers share them, so a server for many people needs more | `10` |
+| `CANVAS_TTL_MS` | How long staged tables are kept after their last use, in milliseconds | `3600000` |
+| `CANVAS_DEFAULT_MEMORY_LIMIT_MB` | Memory limit of the SQL engine for each canvas, in MB | `256` |
 | `MCP_TRANSPORT_TYPE` | Transport: `stdio` or `http` | `stdio` |
 | `MCP_HTTP_PORT` | HTTP server port | `3010` |
 | `MCP_AUTH_MODE` | Authentication: `none`, `jwt`, or `oauth` | `none` |
