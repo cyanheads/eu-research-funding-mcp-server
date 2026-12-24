@@ -5,6 +5,7 @@
 
 import { JsonRpcErrorCode, McpError, serviceUnavailable } from '@cyanheads/mcp-ts-core/errors';
 import { fetchWithTimeout, withExtra, withRetry } from '@cyanheads/mcp-ts-core/utils';
+import { readAnswer } from '@/services/mirror/live-answer.js';
 import { cordisProjectUrl } from '@/services/mirror/programmes.js';
 import {
   LIVE_REQUEST_BUDGET_MS,
@@ -37,7 +38,7 @@ async function fetchRecord(id: string, request: LiveRequest, signal: AbortSignal
         errorBodyLimit: 0,
       },
     );
-    text = await response.text();
+    text = await readAnswer(response);
   } catch (error) {
     if (error instanceof McpError && error.code === JsonRpcErrorCode.NotFound) return null;
     throw error;

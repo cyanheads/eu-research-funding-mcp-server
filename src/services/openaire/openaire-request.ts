@@ -12,6 +12,7 @@ import {
   validationError,
 } from '@cyanheads/mcp-ts-core/errors';
 import { createPacer, fetchWithTimeout, withExtra, withRetry } from '@cyanheads/mcp-ts-core/utils';
+import { readAnswer } from '@/services/mirror/live-answer.js';
 import { LIVE_REQUEST_RETRIES, type LiveRequest } from '@/services/mirror/types.js';
 import { credentialsRefused } from './openaire-auth.js';
 import type { OpenAireParams } from './openaire-params.js';
@@ -112,7 +113,7 @@ export function createOpenAireRequester(auth: OpenAireAuth | null): OpenAireRequ
         },
       );
       noteQuota((name) => response.headers.get(name));
-      text = await response.text();
+      text = await readAnswer(response);
     } catch (error) {
       const headers = error instanceof McpError ? error.data?.headers : undefined;
       if (headers) noteQuota((name) => (headers as Record<string, string>)[name]);

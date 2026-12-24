@@ -19,7 +19,13 @@ import {
 } from '../../fixtures/openaire.js';
 import { allText, captureLog, linesWith } from '../../helpers/captured-text.js';
 import { callScope, failureOf, settle } from '../../helpers/live-request.js';
-import { answerRequests, htmlPage, installRoutes, noAnswer } from '../../helpers/upstream.js';
+import {
+  answerRequests,
+  htmlPage,
+  installRoutes,
+  noAnswer,
+  oversized,
+} from '../../helpers/upstream.js';
 
 const UNAVAILABLE = {
   code: JsonRpcErrorCode.ServiceUnavailable,
@@ -80,6 +86,13 @@ describe('a request to OpenAIRE', () => {
     const error = await failureOf(search(createOpenAireClient({ auth: null })));
     expect(error).toMatchObject({ ...UNAVAILABLE, message: 'OpenAIRE could not be read.' });
     expect(upstream.calls).toHaveLength(3);
+  });
+
+  it('is an outage after one answer above the largest size', async () => {
+    const upstream = answerRequests(oversized(onePage()));
+    const error = await failureOf(search(createOpenAireClient({ auth: null })));
+    expect(error).toMatchObject(UNAVAILABLE);
+    expect(upstream.calls).toHaveLength(1);
   });
 
   it('is an outage when OpenAIRE does not answer, within 25 seconds', async () => {
@@ -397,6 +410,16 @@ describe('credentials', () => {
     expect(await exchange?.text()).toBe('grant_type=client_credentials');
     expect(requests()[0]?.headers.get('authorization')).toBe('Bearer token-a');
     expect(requests()[0]?.url).not.toMatch(SECRETS);
+  });
+
+  it('are of no use when the answer to them is above the largest size', async () => {
+    const { client, exchanges, requests } = clientWith(
+      Array.from({ length: 3 }, () => () => oversized(token('token-a')())),
+      [],
+    );
+    expect(await failureOf(search(client))).toMatchObject(UNAVAILABLE);
+    expect(exchanges()).toHaveLength(3);
+    expect(requests()).toEqual([]);
   });
 
   it('are exchanged once for four calls at the same time', async () => {

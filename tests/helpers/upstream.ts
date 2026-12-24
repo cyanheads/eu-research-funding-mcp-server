@@ -11,6 +11,7 @@ import {
   type FetchMockRoute,
 } from '@cyanheads/mcp-ts-core/testing';
 import { expect, onTestFinished } from 'vitest';
+import { MAX_ANSWER_BYTES } from '@/services/mirror/live-answer.js';
 
 /**
  * Replaces `fetch` until the test ends.
@@ -46,6 +47,18 @@ export function paramsOf(request: Request | undefined): Record<string, string> {
 export function htmlPage(status = 200, text = 'Service temporarily unavailable'): Response {
   const body = `<!DOCTYPE html>\n<html lang="en"><head><title>${text}</title></head><body>${text}</body></html>`;
   return new Response(body, { status, headers: { 'content-type': 'text/html; charset=UTF-8' } });
+}
+
+/** An answer with so much white space behind it that it is above the limit. No byte of it is wrong. */
+export function oversized(answer: Response): Response {
+  const space = new Uint8Array(10_000_000).fill(0x20);
+  let left = Math.ceil(MAX_ANSWER_BYTES / space.length);
+  const padding = new TransformStream<Uint8Array, Uint8Array>({
+    flush(controller) {
+      while (left-- > 0) controller.enqueue(space);
+    },
+  });
+  return new Response(answer.body?.pipeThrough(padding), answer);
 }
 
 /** A request that gets no answer until its caller gives up. */

@@ -10,7 +10,13 @@ import { createPortalClient } from '@/services/calls/portal-client.js';
 import { topicFile } from '../../fixtures/portal.js';
 import { allText } from '../../helpers/captured-text.js';
 import { callScope, failureOf, settle } from '../../helpers/live-request.js';
-import { answerRequests, htmlPage, installRoutes, noAnswer } from '../../helpers/upstream.js';
+import {
+  answerRequests,
+  htmlPage,
+  installRoutes,
+  noAnswer,
+  oversized,
+} from '../../helpers/upstream.js';
 
 const START = Date.parse('2026-06-15T12:00:00Z');
 const TOPIC = 'HORIZON-INV-2026-01-01';
@@ -115,6 +121,12 @@ describe.each([
 });
 
 describe('getTopic', () => {
+  it('fails once for a file above the largest size', async () => {
+    const upstream = answerRequests(oversized(file()));
+    expect(await failureOf(client.getTopic(TOPIC, callScope()))).toMatchObject(UNAVAILABLE);
+    expect(upstream.calls).toHaveLength(1);
+  });
+
   it('fails once for a file in an unknown form, without its content in the message', async () => {
     const upstream = answerRequests(
       Response.json({ TopicDetails: { title: 'A secret title', identifier: 5 } }),

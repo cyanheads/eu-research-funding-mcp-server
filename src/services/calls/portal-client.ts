@@ -5,6 +5,7 @@
 
 import { JsonRpcErrorCode, McpError, serviceUnavailable } from '@cyanheads/mcp-ts-core/errors';
 import { fetchWithTimeout, withRetry } from '@cyanheads/mcp-ts-core/utils';
+import { readAnswer } from '@/services/mirror/live-answer.js';
 import { topicDetailsUrl } from '@/services/mirror/programmes.js';
 import {
   LIVE_REQUEST_BUDGET_MS,
@@ -87,7 +88,7 @@ async function requestFile<T>(
 }
 
 async function readJson(response: Response): Promise<object> {
-  const text = await response.text();
+  const text = await readAnswer(response);
   let json: unknown;
   try {
     json = JSON.parse(text);

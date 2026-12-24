@@ -10,7 +10,13 @@ import { createCordisClient } from '@/services/cordis/cordis-client.js';
 import { programmePart, projectRecord } from '../../fixtures/cordis.js';
 import { allText, captureLog, linesWith } from '../../helpers/captured-text.js';
 import { callScope, failureOf, settle } from '../../helpers/live-request.js';
-import { answerRequests, htmlPage, installRoutes, noAnswer } from '../../helpers/upstream.js';
+import {
+  answerRequests,
+  htmlPage,
+  installRoutes,
+  noAnswer,
+  oversized,
+} from '../../helpers/upstream.js';
 
 const START = Date.parse('2026-06-15T12:00:00Z');
 
@@ -89,6 +95,13 @@ describe('getProject', () => {
 
   it('fails once for a refusal that another try cannot change', async () => {
     const upstream = answerRequests(htmlPage(403));
+    const error = await failureOf(client.getProject('101000001', callScope()));
+    expect(error).toMatchObject(UNAVAILABLE);
+    expect(upstream.calls).toHaveLength(1);
+  });
+
+  it('fails once for a record above the largest size', async () => {
+    const upstream = answerRequests(oversized(record()));
     const error = await failureOf(client.getProject('101000001', callScope()));
     expect(error).toMatchObject(UNAVAILABLE);
     expect(upstream.calls).toHaveLength(1);

@@ -11,6 +11,7 @@ import {
   serviceUnavailable,
 } from '@cyanheads/mcp-ts-core/errors';
 import { createPacer, fetchWithTimeout, withExtra, withRetry } from '@cyanheads/mcp-ts-core/utils';
+import { readAnswer } from '@/services/mirror/live-answer.js';
 import {
   LIVE_REQUEST_BUDGET_MS,
   LIVE_REQUEST_RETRIES,
@@ -75,7 +76,10 @@ export function createOpenAireAuth({ clientId, clientSecret }: OpenAireCredentia
         errorBodyLimit: 0,
       },
     );
-    const token = TokenSchema.safeParse(await response.json().catch(() => null));
+    const answer = await readAnswer(response)
+      .then((text): unknown => JSON.parse(text))
+      .catch(() => null);
+    const token = TokenSchema.safeParse(answer);
     if (!token.success) throw serviceUnavailable('OpenAIRE sent no token.');
     const { access_token, expires_in } = token.data;
     held = { value: access_token, renewAt: Date.now() + expires_in * 1000 - RENEW_BEFORE_MS };
