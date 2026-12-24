@@ -139,10 +139,49 @@ export function joinedByNameNotice(projects: number): string | null {
   return `${countOf(projects, 'project is', 'projects are')} matched by name and country, since CORDIS lists the organization there without a PIC.`;
 }
 
+/** Cohort date filters, in schema order. */
+const DATE_INPUTS = ['active_on', 'start_from', 'start_to', 'signed_from', 'signed_to'] as const;
+
+/**
+ * Says how many projects meeting the other filters were left out for lacking a required date.
+ * Null when none was left out or no date filter is set.
+ */
+export function undatedProjectsNotice(
+  cohort: Pick<
+    ResolvedCohort,
+    'active_on' | 'signed_from' | 'signed_to' | 'start_from' | 'start_to' | 'unpublished'
+  >,
+  projects: number,
+): string | null {
+  if (projects === 0) return null;
+  const inputs = DATE_INPUTS.filter((field) => cohort[field] !== null);
+  if (inputs.length === 0) return null;
+  const hasUnpublishedSigned = cohort.unpublished.some(({ value }) => value === 'signature_date');
+  const more = hasUnpublishedSigned ? 'more ' : '';
+  const [noun, verb, is] =
+    projects === 1 ? ['project', 'lacks', 'is'] : ['projects', 'lack', 'are'];
+  return `${formatCount(projects)} ${more}${noun} ${verb} a published date required by ${listInWords(inputs)} and ${is} left out.`;
+}
+
 /** Explains an empty page past the last row. Null when the offset is inside the results or there are none. */
 export function offsetPastEndNotice(offset: number, total: number): string | null {
   if (total === 0 || offset < total) return null;
   return `The offset is past the last result. There ${total === 1 ? 'is 1 result' : `are ${formatCount(total)} results`} in total.`;
+}
+
+/**
+ * Says which of the years shown are not complete, since Horizon Europe still signs grants: that of
+ * its data, and any later one. Null when none is shown, or the programme is not counted.
+ */
+export function incompleteYearsNotice(
+  years: readonly string[],
+  loaded: readonly LoadedDataset[],
+): string | null {
+  const date = mirrorAsOf(loaded)['projects:HORIZON'];
+  if (date === undefined) return null;
+  const open = [...new Set(years)].filter((year) => year >= date.slice(0, 4)).sort();
+  if (open.length === 0) return null;
+  return `Grants of HORIZON are still being signed and the data is as of ${date}, so ${listInWords(open)} ${isOrAre(open)} not complete, and a lower figure there is no sign of a decline.`;
 }
 
 /**

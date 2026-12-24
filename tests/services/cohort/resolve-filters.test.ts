@@ -422,7 +422,8 @@ describe('dates', () => {
   it.each([
     ['a day that does not exist', { start_to: '2023-02-29' }, 'start_to'],
     ['another order of day and month', { signed_from: '31/12/2023' }, 'signed_from'],
-    ['a month', { start_from: '2024-05' }, 'start_from'],
+    ['a month that does not exist', { start_from: '2024-13' }, 'start_from'],
+    ['a month where a day is needed', { active_on: '2024-05' }, 'active_on'],
     ['a year where a day is needed', { active_on: '2024' }, 'active_on'],
     ['a day that does not exist, where one is needed', { active_on: '2025-02-29' }, 'active_on'],
     [

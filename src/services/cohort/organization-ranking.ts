@@ -190,8 +190,9 @@ function readHits(
 }
 
 /**
- * Answers `CohortQueries.organizations`. The cohort already has only organizations with the name;
- * here it puts those first of which it is the whole name.
+ * One page of the organizations in the cohort, descending by `sort`, with ties by name. The cohort
+ * already has only organizations with the name, from `compileNamedOrganizations()`; here it puts
+ * those first of which it is the whole name.
  */
 export function rankCohortOrganizations(
   db: SqliteHandle,

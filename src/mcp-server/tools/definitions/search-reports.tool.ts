@@ -223,7 +223,7 @@ export const searchReports = tool('euresearch_search_reports', {
       .string()
       .optional()
       .describe(
-        'Words to find, such as hydrogen refuelling. All are required; "..." is a phrase, OR separates alternatives, NOT excludes. Needed unless projects is given.',
+        'Words to find, such as hydrogen refuelling. All are required, except small words such as "of" or "the"; "..." is a phrase, OR separates alternatives, NOT excludes. Needed unless projects is given.',
       ),
     projects: z
       .array(LinkText)

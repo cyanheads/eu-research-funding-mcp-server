@@ -83,12 +83,22 @@ describe('parseDateInput', () => {
     expect(parseDateInput(' 2024 ', 'end', 'start_to')).toBe('2024-12-31');
   });
 
+  it.each([
+    ['2024-02', '2024-02-01', '2024-02-29'],
+    ['2023-02', '2023-02-01', '2023-02-28'],
+    ['2024-06', '2024-06-01', '2024-06-30'],
+    [' 2024-12 ', '2024-12-01', '2024-12-31'],
+  ])('reads the month %j as its first or its last day', (text, first, last) => {
+    expect(parseDateInput(text, 'start', 'start_from')).toBe(first);
+    expect(parseDateInput(text, 'end', 'start_to')).toBe(last);
+  });
+
   it('reads a day as it is, at either end', () => {
     expect(parseDateInput('2024-02-29', 'start', 'start_from')).toBe('2024-02-29');
     expect(parseDateInput(' 2024-02-29\n', 'end', 'start_to')).toBe('2024-02-29');
   });
 
-  it.each(['2023-02-29', '2024-06', '24', 'yesterday', '1/2/2024', ''])(
+  it.each(['2023-02-29', '2024-13', '2024-6', '24', 'yesterday', '1/2/2024', ''])(
     'refuses %j and names the input',
     (text) => {
       const read = () => parseDateInput(text, 'start', 'signed_from');

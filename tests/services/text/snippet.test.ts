@@ -40,6 +40,11 @@ describe('cutSnippet', () => {
     expect(cutSnippet('Battery recycling', query)).toBeNull();
   });
 
+  it('shows a telling word of the query, not the first small one', () => {
+    const text = `State of the art. ${filler(200, 'a')} hydrogen ${filler(200, 'b')}`;
+    expect(cutSnippet(text, 'storage of hydrogen')).toContain('hydrogen');
+  });
+
   it('shows the match inside a long text, with what leads up to it and what follows', () => {
     const text = `${filler(200, 'a')} fuel cell ${filler(200, 'b')}`;
     const snippet = cutSnippet(text, '"fuel cells"');

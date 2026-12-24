@@ -177,7 +177,10 @@ function withSubParts(codes: ReadonlySet<string>, all: ReadonlySet<string>): str
   );
 }
 
-/** Answers `CohortQueries.groups` from an analysis under the same keys. */
+/**
+ * One page of the groups of an analysis under the same keys: by amount and then project count, both
+ * descending, or by year for a year grouping.
+ */
 export function pageOfGroups(
   { groups }: Analysis,
   keys: readonly GroupKey[],

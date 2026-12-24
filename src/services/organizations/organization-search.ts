@@ -9,11 +9,17 @@
 
 import { McpError, serviceUnavailable } from '@cyanheads/mcp-ts-core/errors';
 import type { CallScope, LiveRequest } from '@/services/mirror/types.js';
-import type { OpenAireClient, OpenAireOrganization } from '@/services/openaire/types.js';
-import { findCountry } from '@/services/reference/countries.js';
+import type { OpenAireOrganization } from '@/services/openaire/types.js';
 import { MAX_QUERY_TERMS, toNameFtsQuery } from '@/services/text/fts-query.js';
-import { organizationKey, organizationKeys, searchForm } from '@/services/text/normalize.js';
+import { organizationKey, organizationKeys } from '@/services/text/normalize.js';
 import { hasOnlyStems, stemsOf, toStemFtsQuery, withLegalForms } from './name-forms.js';
+import {
+  countryOf,
+  isCurated,
+  nameKeysOf,
+  type OpenAireAccess,
+  recordsByName,
+} from './openaire-records.js';
 import {
   canShareCountry,
   choose,
@@ -47,15 +53,11 @@ const NAME_LOOKUP_MS = 8000;
 /** Time kept for reading the local copy after OpenAIRE, in milliseconds. */
 const RESERVED_MS = 5000;
 
-/** Starts the ID of a record that OpenAIRE curates. */
-export const CURATED = 'openorgs____::';
-
 /** What a search works with. */
-export interface SearchTools {
+export interface SearchTools extends OpenAireAccess {
   readonly call: CallScope;
   /** Runs lookups in one read. */
   lookUp(lookups: OrganizationLookup[]): Promise<OrganizationLookupValue['matches']>;
-  readonly openaire: OpenAireClient;
 }
 
 type Resolution = OrganizationResolution;
@@ -67,27 +69,15 @@ function withDeadline({ context, deadlineAt, signal }: CallScope, longestMs: num
   return { context, signal, deadlineAt: latest };
 }
 
-/**
- * Curated records with this name, or null when OpenAIRE cannot be read. OpenAIRE tells accents apart,
- * so a name that it does not have is asked for once more in its plain spelling.
- */
+/** Curated records with this name, or null when OpenAIRE cannot be read in time. */
 export async function askByName(
   name: string,
   { call, openaire }: Pick<SearchTools, 'call' | 'openaire'>,
 ): Promise<OpenAireOrganization[] | null> {
-  const request = withDeadline(call, NAME_LOOKUP_MS);
-  const keys = organizationKeys(name);
+  const access = { call: withDeadline(call, NAME_LOOKUP_MS), openaire };
   try {
-    for (const spelling of new Set([name, searchForm(name)])) {
-      if (request.deadlineAt <= Date.now()) return null;
-      const records = await openaire.findOrganizations({ name: spelling }, request);
-      const named = records.filter(
-        (record) =>
-          record.id.startsWith(CURATED) && namesOf(record).some((key) => keys.includes(key)),
-      );
-      if (named.length > 0) return named;
-    }
-    return [];
+    const { named } = await recordsByName({ country: undefined, name }, access);
+    return named.filter(isCurated);
   } catch (error) {
     call.signal.throwIfAborted();
     if (error instanceof McpError) return null;
@@ -104,7 +94,7 @@ async function askByRor(
       { ror },
       withDeadline(call, Number.POSITIVE_INFINITY),
     );
-    return records.filter(({ id }) => id.startsWith(CURATED));
+    return records.filter(isCurated);
   } catch (cause) {
     call.signal.throwIfAborted();
     if (!(cause instanceof McpError)) throw cause;
@@ -123,16 +113,6 @@ async function askByRor(
   }
 }
 
-/** Keys of every name of a record. */
-export function namesOf({
-  alternative_names,
-  legal_name,
-  short_name,
-}: OpenAireOrganization): string[] {
-  const names = [legal_name, short_name, ...alternative_names];
-  return [...new Set(names.flatMap((name) => (name === null ? [] : organizationKeys(name))))];
-}
-
 /** The local organizations that each record stands for, by its PICs and its names in its country. */
 export async function filedUnder(
   records: readonly OpenAireOrganization[],
@@ -142,12 +122,12 @@ export async function filedUnder(
   const matches = await lookUp(
     records.flatMap((record): OrganizationLookup[] => [
       { by: 'pic', pics: record.pics },
-      { by: 'name', country: null, name_keys: namesOf(record) },
+      { by: 'name', country: null, name_keys: nameKeysOf(record) },
     ]),
   );
   return records
     .map((record, index) => {
-      const country = findCountry(record.country ?? '')?.code ?? null;
+      const country = countryOf(record);
       const byName = foundIn(matches[index * 2 + 1] ?? []);
       return distinct([
         ...foundIn(matches[index * 2] ?? []),

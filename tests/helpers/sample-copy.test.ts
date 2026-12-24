@@ -86,8 +86,8 @@ it('holds the documented projects and shares of each organization', () => {
 it('holds calls in every status with the documented budgets', () => {
   expect(
     calls(
-      `SELECT topic, status, deadlines, stages, budget_eur, budget_shared, expected_grants AS grants,
-         min_grant_eur AS smallest, max_grant_eur AS largest, detail_loaded
+      `SELECT topic, status, deadlines, deadline_model, budget_eur, budget_shared,
+         expected_grants AS grants, min_grant_eur AS smallest, max_grant_eur AS largest, detail_loaded
        FROM call_topic ORDER BY topic`,
     ),
   ).toMatchObject([
@@ -96,13 +96,13 @@ it('holds calls in every status with the documented budgets', () => {
       topic: 'H2020-INV-2019-1',
       status: 'closed',
       deadlines: '["2019-02-01","2020-02-01"]',
-      stages: 'two',
+      deadline_model: 'two-stage',
     },
-    { topic: 'HORIZON-INV-2021-01-01', status: 'closed', stages: null },
+    { topic: 'HORIZON-INV-2021-01-01', status: 'closed', deadline_model: null },
     {
       topic: 'HORIZON-INV-2026-01-01',
       status: 'open',
-      stages: 'single',
+      deadline_model: 'single-stage',
       budget_eur: 10_000_000,
       budget_shared: 0,
       grants: 4,
@@ -113,7 +113,7 @@ it('holds calls in every status with the documented budgets', () => {
       topic: 'HORIZON-INV-2026-01-02',
       status: 'open',
       deadlines: '["2026-03-10","2026-11-10"]',
-      stages: 'two',
+      deadline_model: 'two-stage',
       budget_eur: 20_000_000,
       budget_shared: 1,
       grants: 5,

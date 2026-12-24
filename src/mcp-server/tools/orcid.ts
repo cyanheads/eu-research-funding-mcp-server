@@ -3,7 +3,8 @@
  * @module mcp-server/tools/orcid
  */
 
-const PREFIX = /^(?:(?:https?:\/\/)?(?:www\.)?orcid\.org\/|orcid(?:\s*id)?\s*:?\s*)/i;
+/** The word before an iD, the address, or one after the other, as in `ORCID: https://orcid.org/...`. */
+const PREFIX = /^(?:orcid(?!\.)(?:\s*id)?\s*:?\s*)?(?:(?:https?:\/\/)?(?:www\.)?orcid\.org\/)?/i;
 
 /** The last character of an iD, computed from the 15 digits before it (ISO 7064 MOD 11-2). */
 function checkCharacter(digits: string): string {

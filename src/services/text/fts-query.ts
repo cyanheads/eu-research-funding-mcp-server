@@ -31,6 +31,21 @@ interface Exclusion {
 
 type Token = { kind: 'close' | 'not' | 'open' | 'or' } | { kind: 'term'; text: string };
 
+/** A token as typed. A small word is only a term when the query has no other. */
+type TypedToken = Token | { kind: 'small'; text: string };
+
+/**
+ * English words that say nothing of a subject, so that a text on it often lacks them. With a capital
+ * they count too, as at the start of a sentence, but not `A`, a type, and `As`, `At`, and `In`, which
+ * are elements. `or` and `not` are not among them, since a query with one asks for something else
+ * than its other words.
+ */
+const SMALL_WORDS: ReadonlySet<string> = new Set(
+  'a an and as at by for from in into of on the to with An And By For From Into Of On The To With'.split(
+    ' ',
+  ),
+);
+
 const SEARCHABLE = /[\p{L}\p{N}]/u;
 
 /** What a message calls the text, so that a caller with several inputs knows which one to change. */
@@ -61,10 +76,10 @@ function assertTermCount(count: number, subject: Subject): void {
  * Splits a word from the parentheses around it. Those that belong to it stay, as in `Pb(II)`. The
  * one after an operator opens a group, as in `NOT(a OR b)`.
  */
-function tokensOfWord(word: string): Token[] {
+function tokensOfWord(word: string): TypedToken[] {
   const opening = /^\(*/.exec(word)?.[0].length ?? 0;
   let text = word.slice(opening);
-  const tokens: Token[] = Array.from({ length: opening }, () => ({ kind: 'open' }));
+  const tokens: TypedToken[] = Array.from({ length: opening }, () => ({ kind: 'open' }));
   const operator = /^(?:AND|OR|NOT)(?=\()/.exec(text)?.[0];
   if (operator) {
     return [...tokens, ...tokensOfWord(operator), ...tokensOfWord(text.slice(operator.length))];
@@ -76,18 +91,24 @@ function tokensOfWord(word: string): Token[] {
   }
   if (text === 'OR') tokens.push({ kind: 'or' });
   else if (text === 'NOT') tokens.push({ kind: 'not' });
+  else if (SMALL_WORDS.has(text)) tokens.push({ kind: 'small', text });
   else if (text !== 'AND' && SEARCHABLE.test(text)) tokens.push({ kind: 'term', text });
   for (let index = 0; index < closing; index += 1) tokens.push({ kind: 'close' });
   return tokens;
 }
 
+/** The tokens of a text. Small words outside quotes are left out, unless it has no other word. */
 function tokenize(text: string): Token[] {
-  const tokens: Token[] = [];
+  const typed: TypedToken[] = [];
   for (const [token, phrase] of text.matchAll(/"([^"]*)"|[^\s"]+/gu)) {
-    if (phrase === undefined) tokens.push(...tokensOfWord(token));
-    else if (SEARCHABLE.test(phrase)) tokens.push({ kind: 'term', text: phrase });
+    if (phrase === undefined) typed.push(...tokensOfWord(token));
+    else if (SEARCHABLE.test(phrase)) typed.push({ kind: 'term', text: phrase });
   }
-  return tokens;
+  const hasTerm = typed.some(({ kind }) => kind === 'term');
+  return typed.flatMap((token): Token[] => {
+    if (token.kind !== 'small') return [token];
+    return hasTerm ? [] : [{ kind: 'term', text: token.text }];
+  });
 }
 
 /** Reads alternatives up to the end or to the parenthesis that closes them. Null when nothing is in them. */

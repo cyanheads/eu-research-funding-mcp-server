@@ -294,6 +294,92 @@ describe('dates', () => {
   ])('of %j', async (filters, ids) => {
     expect(await found(filters)).toEqual(ids);
   });
+
+  describe('undated_projects count', () => {
+    it('is 0 when no date filter is active, and counts missing required dates accurately on sample copy', async () => {
+      expect((await sample.answers.list({})).undated_projects).toBe(0);
+      expect((await sample.answers.list({ start_from: '1900' })).undated_projects).toBe(5);
+      expect((await sample.answers.list({ start_to: '2030' })).undated_projects).toBe(5);
+      expect((await sample.answers.list({ start_from: '2099' })).undated_projects).toBe(5);
+      expect(
+        (await sample.answers.list({ programmes: ['HORIZON'], start_from: '2020' }))
+          .undated_projects,
+      ).toBe(0);
+      expect((await sample.answers.list({ active_on: '2020-06-01' })).undated_projects).toBe(8);
+      // 2002 (1989) and ZZK5 (2001) fail start_date <= 1988-06-01 so they are not counted.
+      expect((await sample.answers.list({ active_on: '1988-06-01' })).undated_projects).toBe(6);
+      // FP1-FP7 signature dates are covered by the signature_date notice; all H2020/HORIZON are signed.
+      expect((await sample.answers.list({ signed_from: '2015' })).undated_projects).toBe(0);
+      expect(
+        (await sample.answers.list({ start_from: '1900', signed_from: '2015' })).undated_projects,
+      ).toBe(0);
+      expect(
+        (await sample.answers.list({ country: 'DE', start_from: '1900' })).undated_projects,
+      ).toBe(1);
+    });
+
+    it('handles active_on boundaries: missing start, missing end/termination, termination without end, and known-bound failures', async () => {
+      const { answers } = await answersOf({
+        HORIZON: [
+          // Matches active_on 2024-06-01 via termination_date without end_date (not undated).
+          { id: 'term-ok', startDate: '2023-01-01', terminationDate: '2024-12-31' },
+          // Fails active_on 2024-06-01 via termination_date without end_date (not undated).
+          { id: 'term-past', startDate: '2023-01-01', terminationDate: '2024-01-01' },
+          // Missing end & termination, start <= 2024-06-01 -> counted (1).
+          { id: 'no-end-ok', startDate: '2023-01-01' },
+          // Missing end & termination, start > 2024-06-01 -> fails known start bound -> NOT counted.
+          { id: 'no-end-late', startDate: '2025-01-01' },
+          // Missing start, end >= 2024-06-01 -> counted (2).
+          { id: 'no-start-ok', endDate: '2025-01-01' },
+          // Missing start, end < 2024-06-01 -> fails known end bound -> NOT counted.
+          { id: 'no-start-past', endDate: '2023-12-31' },
+          // Missing start, end >= active_on but earlier termination < active_on -> fails effective end -> NOT counted.
+          { id: 'no-start-term-past', endDate: '2025-12-31', terminationDate: '2024-01-01' },
+          // Missing both start and end/termination -> counted ONCE (3).
+          { id: 'no-dates' },
+        ],
+      });
+      const active = await answers.list({ active_on: '2024-06-01' });
+      expect(idsOf(active)).toEqual(['term-ok']);
+      expect(active.undated_projects).toBe(3);
+
+      // Unsatisfiable start_from > active_on cannot match even if undated fields were filled.
+      const impossible = await answers.list({
+        start_from: '2025-01-01',
+        active_on: '2024-06-01',
+      });
+      expect(impossible.total).toBe(0);
+      expect(impossible.undated_projects).toBe(0);
+    });
+
+    it('handles combined start_from + signed_from and skips FP1-FP7 under signed filters', async () => {
+      const { answers } = await answersOf({
+        FP2: [{ id: 'fp2-undated' }, { id: 'fp2-started', startDate: '1988-01-01' }],
+        HORIZON: [
+          // Satisfies both -> matched, not undated.
+          { id: 'both-ok', startDate: '2022-01-01', ecSignatureDate: '2021-06-01' },
+          // Missing signed_date, start >= 2020 -> counted (1).
+          { id: 'no-signed-ok', startDate: '2022-01-01' },
+          // Missing signed_date, start < 2020 -> fails start_from -> NOT counted.
+          { id: 'no-signed-early', startDate: '2018-01-01' },
+          // Missing start_date, signed >= 2020 -> counted (2).
+          { id: 'no-start-ok', ecSignatureDate: '2021-06-01' },
+          // Missing start_date, signed < 2020 -> fails signed_from -> NOT counted.
+          { id: 'no-start-early', ecSignatureDate: '2019-06-01' },
+          // Missing both -> counted ONCE (3).
+          { id: 'neither' },
+        ],
+      });
+      const combined = await answers.list({ start_from: '2020', signed_from: '2020' });
+      expect(idsOf(combined)).toEqual(['both-ok']);
+      expect(combined.undated_projects).toBe(3);
+
+      // FP2 alone under signed_from -> 0 (already covered by signature_date notice).
+      const fp2Only = await answers.list({ programmes: ['FP2'], signed_from: '2020' });
+      expect(fp2Only.total).toBe(0);
+      expect(fp2Only.undated_projects).toBe(0);
+    });
+  });
 });
 
 describe('advice on an empty list', () => {

@@ -90,6 +90,29 @@ describe('toFtsQuery', () => {
     expect(found(query)).toEqual(rows);
   });
 
+  it.each([
+    ['between words', 'recycling of batteries', [RECYCLING]],
+    ['in front of the first word', 'the recycling plant', [RECYCLING]],
+    ['that starts a sentence', 'The recycling plant', [RECYCLING]],
+    ['written as in a title', 'Recycling Of Batteries', [RECYCLING]],
+    ['in an alternative', 'recycling of batteries OR reuse of the batteries', [RECYCLING, REUSE]],
+    ['alone in a group', 'battery (recycling OR of)', [RECYCLING]],
+    ['after NOT, which goes on to the next word', 'battery NOT in plant', [REUSE]],
+  ])('does not search for a small word %s: %s', (_, query, rows) => {
+    expect(found(query)).toEqual(rows);
+  });
+
+  it('searches for a small word in quotes, in capitals, or without any other', () => {
+    expect(found('"recycling of batteries"')).toEqual([]);
+    expect(found('battery "of"')).toEqual([REUSE]);
+    expect(found('battery OF')).toEqual([REUSE]);
+    expect(found('of')).toEqual(TEXTS.filter((text) => /\bof\b/.test(text)));
+  });
+
+  it.each(['A', 'As', 'At', 'In'])('searches for %s, which can be a type or an element', (word) => {
+    expect(searchedTerms(parseQuery(`${word} battery`))).toEqual([word, 'battery']);
+  });
+
   it('reads a quoted operator as a word', () => {
     expect(found('"OR" hydrogen')).toEqual([WIND]);
     expect(found('"NOT" hydrogen')).toEqual([WIND]);

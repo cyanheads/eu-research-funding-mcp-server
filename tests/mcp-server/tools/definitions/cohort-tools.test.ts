@@ -188,6 +188,34 @@ describe('the same arguments', () => {
       );
     }
   });
+
+  it('normalizes date filter inputs and selects exact cohort totals across all three tools', async () => {
+    const server = await servers.start();
+    const cases: [Filters, Record<string, string>, number][] = [
+      [{ programmes: EVERY, start_from: '1900' }, { start_from: '1900-01-01' }, 10],
+      [{ programmes: EVERY, start_to: '2030-02' }, { start_to: '2030-02-28' }, 10],
+      [
+        { programmes: EVERY, start_from: '2020-01-01', start_to: '2022-09' },
+        { start_from: '2020-01-01', start_to: '2022-09-30' },
+        3,
+      ],
+      [{ programmes: EVERY, active_on: '2020-06-01' }, { active_on: '2020-06-01' }, 1],
+      [
+        { programmes: EVERY, signed_from: '2019-11', signed_to: '2022' },
+        { signed_from: '2019-11-01', signed_to: '2022-12-31' },
+        4,
+      ],
+      [{ programmes: EVERY, start_from: '2099' }, { start_from: '2099-01-01' }, 0],
+    ];
+    for (const [input, applied, expectedProjects] of cases) {
+      const { all, funding, list } = await askAll(server, input);
+      expect(list.data.total).toBe(expectedProjects);
+      expect(funding.data.total.projects).toBe(expectedProjects);
+      for (const { data } of all) {
+        expect(data.applied_filters).toMatchObject(applied);
+      }
+    }
+  });
 });
 
 describe('what an answer leaves out', () => {
@@ -308,6 +336,130 @@ describe('what an answer leaves out', () => {
       amounts_published: 1,
       amounts_in_scope: 5,
     });
+  });
+
+  it('documents that every cohort date filter never matches projects without that date', () => {
+    for (const [, tool] of TOOLS) {
+      const { shape } = tool.input;
+      for (const field of [
+        'active_on',
+        'start_from',
+        'start_to',
+        'signed_from',
+        'signed_to',
+      ] as const) {
+        expect(shape[field].description, `${tool.name}.${field}`).toMatch(/never match/i);
+      }
+    }
+  });
+
+  it.each<[string, Filters, string]>([
+    [
+      'start_from across all programmes',
+      { programmes: EVERY, start_from: '1900' },
+      '5 projects lack a published date required by start_from and are left out.',
+    ],
+    [
+      'start_to across all programmes',
+      { programmes: EVERY, start_to: '2030' },
+      '5 projects lack a published date required by start_to and are left out.',
+    ],
+    [
+      'start_from when total is 0',
+      { programmes: EVERY, start_from: '2099' },
+      '5 projects lack a published date required by start_from and are left out.',
+    ],
+    [
+      'active_on missing start or end/termination date',
+      { programmes: EVERY, active_on: '2020-06-01' },
+      '8 projects lack a published date required by active_on and are left out.',
+    ],
+    [
+      'active_on excludes projects whose known start_date already fails the bound',
+      { programmes: EVERY, active_on: '1988-06-01' },
+      '6 projects lack a published date required by active_on and are left out.',
+    ],
+    [
+      'start_from combined with participant filter counts only matching-participant undated projects',
+      { programmes: EVERY, country: 'DE', start_from: '1900' },
+      '1 project lacks a published date required by start_from and is left out.',
+    ],
+  ])(
+    'names undated projects left out by %s on all three cohort tools',
+    async (_, input, expected) => {
+      const server = await servers.start();
+      const { all } = await askAll(server, input);
+      for (const { data, text } of all) {
+        expect(data.notice).toContain(expected);
+        expect(text).toContain(expected);
+      }
+    },
+  );
+
+  it('omits the undated-projects notice when 0 undated projects match, no date filter is set, or only FP1-FP7 lacks signature dates', async () => {
+    const server = await servers.start();
+    const cleanCases: Filters[] = [
+      { programmes: EVERY },
+      { programmes: ['HORIZON'], start_from: '2020' },
+      { programmes: EVERY, signed_from: '2015' },
+      { programmes: EVERY, start_from: '1900', signed_from: '2015' },
+    ];
+    for (const input of cleanCases) {
+      const { all } = await askAll(server, input);
+      for (const { data, text } of all) {
+        expect(data.notice ?? '').not.toContain('published date required by');
+        expect(text).not.toContain('published date required by');
+      }
+    }
+    const { all: signed } = await askAll(server, { programmes: EVERY, signed_from: '2015' });
+    for (const { data } of signed) {
+      expect(data.notice).toContain(
+        'signed_from is published from H2020 on, so nearly all of FP1, FP2, FP3, FP4, FP5, FP6, and FP7 is left out.',
+      );
+    }
+  });
+
+  it('counts only H2020/HORIZON undated projects when signed_from is combined with start_from across FP2 and HORIZON', async () => {
+    const participants = [{ organisationID: '910000001', name: 'LAB ONE', country: 'BE' }];
+    const server = await servers.start({
+      records: {
+        projects: {
+          FP2: [{ id: '201', participants: [{ name: 'LAB ONE', country: 'BE' }] }],
+          HORIZON: [
+            { id: '101', startDate: '2022-01-01', ecSignatureDate: '2021-12-01', participants },
+            { id: '102', startDate: '2022-01-01', participants },
+            { id: '103', startDate: '2018-01-01', participants },
+          ],
+        },
+      },
+    });
+    const { all, list } = await askAll(server, {
+      programmes: ['FP2', 'HORIZON'],
+      start_from: '2020',
+      signed_from: '2020',
+    });
+    expect(list.data.total).toBe(1);
+    const sigNotice = 'signed_from is published from H2020 on, so nearly all of FP2 is left out.';
+    const undatedNotice =
+      '1 more project lacks a published date required by start_from and signed_from and is left out.';
+    for (const { data, text } of all) {
+      expect(data.notice).toContain(sigNotice);
+      expect(data.notice).toContain(undatedNotice);
+      expect(text).toContain(undatedNotice);
+    }
+  });
+
+  it('preserves the undated-projects notice on cached repeated calls of rankings and funding totals', async () => {
+    const server = await servers.start();
+    const input: Filters = { programmes: EVERY, start_from: '1900' };
+    const expected = '5 projects lack a published date required by start_from and are left out.';
+    for (const tool of [searchOrganizations, analyze] as const) {
+      const first = await server.answer(tool, input);
+      const second = await server.answer(tool, { ...input, start_from: '1900-01-01' });
+      expect(first.data.notice).toContain(expected);
+      expect(second.data.notice).toContain(expected);
+      expect(second.text).toContain(expected);
+    }
   });
 });
 

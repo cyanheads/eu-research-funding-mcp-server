@@ -531,3 +531,15 @@ it('puts one topic code of two programmes in one group when the title is the sam
     ['1.2', 'Tides', 1],
   ]);
 });
+
+it('reports undated_projects on funding analyses with active date filters, including empty results', async () => {
+  expect((await analyze([])).undated_projects).toBe(0);
+  expect((await analyze([], { start_from: '1900' })).undated_projects).toBe(5);
+  expect((await analyze(['programme'], { active_on: '2020-06-01' })).undated_projects).toBe(8);
+  const empty = await analyze([], { start_from: '2099' });
+  expect(empty.total.projects).toBe(0);
+  expect(empty.undated_projects).toBe(5);
+  expect(
+    (await analyze([], { programmes: ['HORIZON'], start_from: '2020' })).undated_projects,
+  ).toBe(0);
+});

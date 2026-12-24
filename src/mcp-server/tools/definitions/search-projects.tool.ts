@@ -272,11 +272,12 @@ export const searchProjects = tool('euresearch_search_projects', {
     const { answer, cohort } = await answerFromCohort(input, call, (resolved) =>
       readCohort('cordis.searchProjects', { cohort: resolved, limit, offset, sort }, call),
     );
-    const { joined_projects, objective_only, total } = answer;
+    const { joined_projects, objective_only, total, undated_projects } = answer;
     ctx.enrich(
       cohortContext(cohort, {
         applied: { sort },
         joined_projects,
+        undated_projects,
         notices: {
           limits: [limitNotice, offsetPastEndNotice(offset, total)],
           filters: total > 0 ? objectiveOnlyNotice(objective_only) : null,

@@ -7,12 +7,14 @@ import { describe, expect, it } from 'vitest';
 import {
   amountCoverageNotice,
   filterNotices,
+  incompleteYearsNotice,
   joinedByNameNotice,
   joinNotices,
   listInWords,
   mirrorAsOf,
   offsetPastEndNotice,
   pendingScopeNotice,
+  undatedProjectsNotice,
 } from '@/mcp-server/tools/notices.js';
 import type { LoadedDataset } from '@/services/mirror/types.js';
 
@@ -155,16 +157,87 @@ describe('joinedByNameNotice', () => {
   });
 });
 
+describe('undatedProjectsNotice', () => {
+  const noDates = {
+    active_on: null,
+    start_from: null,
+    start_to: null,
+    signed_from: null,
+    signed_to: null,
+    unpublished: [],
+  };
+
+  it('is null when no undated project was left out or no date filter is set', () => {
+    expect(undatedProjectsNotice({ ...noDates, start_from: '2020-01-01' }, 0)).toBeNull();
+    expect(undatedProjectsNotice(noDates, 5)).toBeNull();
+  });
+
+  it('counts singular, plural, formatted, and combined date filters in schema order', () => {
+    expect(undatedProjectsNotice({ ...noDates, start_from: '2020-01-01' }, 1)).toBe(
+      '1 project lacks a published date required by start_from and is left out.',
+    );
+    expect(undatedProjectsNotice({ ...noDates, active_on: '2020-06-01' }, 1234)).toBe(
+      '1,234 projects lack a published date required by active_on and are left out.',
+    );
+    expect(
+      undatedProjectsNotice(
+        { ...noDates, start_from: '2020-01-01', active_on: '2021-01-01', signed_to: '2022-12-31' },
+        3,
+      ),
+    ).toBe(
+      '3 projects lack a published date required by active_on, start_from, and signed_to and are left out.',
+    );
+  });
+
+  it('uses "more" when the signature_date unpublished-programme notice also fires', () => {
+    const withUnpublishedSigned = {
+      ...noDates,
+      signed_from: '2020-01-01',
+      unpublished: [
+        { input: 'signed_from', value: 'signature_date' as const, programmes: ['FP7' as const] },
+      ],
+    };
+    expect(undatedProjectsNotice(withUnpublishedSigned, 1)).toBe(
+      '1 more project lacks a published date required by signed_from and is left out.',
+    );
+    expect(undatedProjectsNotice(withUnpublishedSigned, 7)).toBe(
+      '7 more projects lack a published date required by signed_from and are left out.',
+    );
+  });
+});
+
+const loaded = (dataset: LoadedDataset['dataset'], modified: string | null): LoadedDataset => ({
+  dataset,
+  loaded_at: '2026-06-15T23:30:00.000Z',
+  revision: 1,
+  rows: 5,
+  source_etag: null,
+  source_last_modified: modified,
+});
+
+describe('incompleteYearsNotice', () => {
+  const horizon = loaded('projects:HORIZON', 'Mon, 01 Jun 2026 23:59:59 GMT');
+
+  it('names the year of the source file of Horizon Europe and later ones, each once', () => {
+    expect(incompleteYearsNotice(['2024', '2025', '2026'], [horizon])).toBe(
+      'Grants of HORIZON are still being signed and the data is as of 2026-06-01, so 2026 is not complete, and a lower figure there is no sign of a decline.',
+    );
+    expect(incompleteYearsNotice(['2027', '2026', '2026', '2025'], [horizon])).toContain(
+      'so 2026 and 2027 are not complete',
+    );
+  });
+
+  it('is null for years that are over, and without Horizon Europe', () => {
+    expect(incompleteYearsNotice(['2019', '2025'], [horizon])).toBeNull();
+    expect(incompleteYearsNotice([], [horizon])).toBeNull();
+    expect(
+      incompleteYearsNotice(['2026'], [loaded('projects:H2020', 'Mon, 01 Jun 2026 23:59:59 GMT')]),
+    ).toBeNull();
+  });
+});
+
 describe('mirrorAsOf', () => {
   it('gives the day of the source file, else the day of loading', () => {
-    const loaded = (dataset: LoadedDataset['dataset'], modified: string | null): LoadedDataset => ({
-      dataset,
-      loaded_at: '2026-06-15T23:30:00.000Z',
-      revision: 1,
-      rows: 5,
-      source_etag: null,
-      source_last_modified: modified,
-    });
     expect(
       mirrorAsOf([
         loaded('projects:HORIZON', 'Mon, 01 Jun 2026 23:59:59 GMT'),

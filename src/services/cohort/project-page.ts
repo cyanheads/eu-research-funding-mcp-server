@@ -110,8 +110,8 @@ function matchedFields(
 }
 
 /**
- * Answers `CohortQueries.matchedParticipants`. The country is the one published for the project.
- * Name and identifier are those of the organization, also where the project has it under a record
+ * The participations that meet the participant filter, for each of these projects. The country is the
+ * one published for the project. Name and identifier are those of the organization, also where the project has it under a record
  * without an identifier.
  */
 export function readMatchedParticipants(
@@ -154,7 +154,10 @@ function toSummary({
   return summary;
 }
 
-/** Answers `CohortQueries.projects`. */
+/**
+ * One page of the projects in `coh`. `relevance` without a query sorts as `start_date`, newest first.
+ * Ties are by start date, then key.
+ */
 export function listProjects(
   db: SqliteHandle,
   compiled: CompiledCohort,

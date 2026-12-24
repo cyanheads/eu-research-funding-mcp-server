@@ -20,6 +20,8 @@ describe('parseOrcid', () => {
     'https://orcid.org/0000-0002-1825-0097#works',
     'ORCID: 0000-0002-1825-0097',
     'ORCID iD 0000-0002-1825-0097',
+    'ORCID: https://orcid.org/0000-0002-1825-0097',
+    'ORCID iD: orcid.org/0000-0002-1825-0097',
   ])('reads %j', (written) => {
     expect(parseOrcid(written)).toBe('0000-0002-1825-0097');
   });

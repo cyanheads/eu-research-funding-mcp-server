@@ -8,7 +8,7 @@ import { CanvasIdSchema } from '@cyanheads/mcp-ts-core/canvas';
 import { JsonRpcErrorCode } from '@cyanheads/mcp-ts-core/errors';
 import { escapeMarkdownInline } from '@cyanheads/mcp-ts-core/utils';
 import { stageCohort } from '@/services/canvas/stage-cohort.js';
-import { isOverlappingKey, isParticipantKey } from '@/services/cohort/group-keys.js';
+import { isOverlappingKey, isParticipantKey, isYearKey } from '@/services/cohort/group-keys.js';
 import {
   blankAsUnset,
   CohortFiltersSchema,
@@ -51,6 +51,7 @@ import {
 import {
   COVERAGE_THRESHOLD,
   FILTERED_PARTICIPATIONS_NOTICE,
+  incompleteYearsNotice,
   listInWords,
   offsetPastEndNotice,
 } from '../notices.js';
@@ -254,6 +255,13 @@ function thinGroupsNotice(groups: readonly Group[]): string | null {
   );
   if (thin.length === 0) return null;
   return `${countOf(thin.length, 'group shown has', 'groups shown have')} under 90% of the amounts published, so money is missing there. amounts_published has the count of each.`;
+}
+
+/** The years that the groups shown stand for. */
+function yearsOf({ groups }: FundingAnalysisValue): string[] {
+  return groups.flatMap(({ key }) =>
+    key.flatMap(({ code, field }) => (isYearKey(field) && code !== null ? [code] : [])),
+  );
 }
 
 // --- Text ---
@@ -575,6 +583,7 @@ export const analyzeFunding = ({ staging }: { staging: boolean }) =>
         cohortContext(cohort, {
           applied: groupBy.length > 0 ? { group_by: groupBy } : {},
           joined_projects: analysis.joined_projects,
+          undated_projects: analysis.undated_projects,
           notices: {
             limits:
               groupBy.length > 0 ? [limitNotice, offsetPastEndNotice(offset, groups_total)] : null,
@@ -583,6 +592,7 @@ export const analyzeFunding = ({ staging }: { staging: boolean }) =>
               overlapNotice(groupBy, analysis),
               subPartsNotice(analysis),
               ...(cause ? [] : unpublishedKeyNotices(groupBy, cohort)),
+              incompleteYearsNotice(yearsOf(analysis), cohort.loaded),
               stagingNotice(input, cohort, total.projects),
             ],
             zeroHits: cause && noProjectsNotice(cohort, cause),

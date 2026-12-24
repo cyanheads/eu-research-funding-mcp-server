@@ -64,7 +64,7 @@ const NamedOrganizationSchema = z.object({
     ),
   pic: z.string().nullable().describe('PIC. Null for most records before FP7.'),
   name: z.string().describe('Legal name as published.'),
-  country: z.string().nullable().describe('EU country code: EL is Greece, UK is Britain.'),
+  country: z.string().nullable().describe('EU country code: EL is Greece, UK the United Kingdom.'),
 });
 
 const CandidateSchema = NamedOrganizationSchema.extend({

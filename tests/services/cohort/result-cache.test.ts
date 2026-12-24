@@ -27,6 +27,7 @@ const question = (change: Partial<FundingAnalysisArgs> = {}): FundingAnalysisArg
 const answer = (
   groups_total: number,
   revision = REVISION,
+  undated_projects = 0,
 ): ReadResult<'cordis.analyzeFunding'> => ({
   coverage: [],
   groups: [],
@@ -35,6 +36,7 @@ const answer = (
   groups_with_sub_parts: [],
   joined_projects: 0,
   revision,
+  undated_projects,
   total: {
     funding: { kind: 'grant', grant_cents: null, in_scope: 0, published: 0 },
     organizations: 0,
@@ -145,12 +147,18 @@ describe('another question', () => {
       organizations: [],
       revision: REVISION,
       total: 0,
+      undated_projects: 5,
     };
     cache.set('cordis.rankOrganizations', ranking, kept);
     expect(cache.get('cordis.analyzeFunding', question(), REVISION)).toBeUndefined();
     expect(cache.get('cordis.rankOrganizations', ranking, REVISION)).toBe(kept);
+    expect(cache.get('cordis.rankOrganizations', ranking, REVISION)?.undated_projects).toBe(5);
     const byName = { ...ranking, name: { keys: ['a'], match: '"a"' } };
     expect(cache.get('cordis.rankOrganizations', byName, REVISION)).toBeUndefined();
+
+    const fundingWithUndated = answer(2, REVISION, 8);
+    cache.set('cordis.analyzeFunding', question(), fundingWithUndated);
+    expect(cache.get('cordis.analyzeFunding', question(), REVISION)?.undated_projects).toBe(8);
   });
 });
 

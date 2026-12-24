@@ -94,13 +94,13 @@ function callCondition(call: CallFilter, programmes: readonly ProgrammeCode[]): 
   return condition(`p.pk IN (SELECT l.project_pk FROM project_code l WHERE ${sql})`, ...params);
 }
 
+/** Earlier of `end_date` and `termination_date`, or whichever one is published. Null when neither is. */
+export const EFFECTIVE_END_DATE =
+  'COALESCE(MIN(p.end_date, p.termination_date), p.end_date, p.termination_date)';
+
 /** The earlier of the end and the termination counts, and the first and last days are in. */
 function activeOn(date: string): Condition {
-  return condition(
-    `p.start_date <= ? AND COALESCE(MIN(p.end_date, p.termination_date), p.end_date, p.termination_date) >= ?`,
-    date,
-    date,
-  );
+  return condition(`p.start_date <= ? AND ${EFFECTIVE_END_DATE} >= ?`, date, date);
 }
 
 /** Conditions over the project alone, with the alias `p`. */

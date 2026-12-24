@@ -6,6 +6,12 @@
 
 import type { CallScope } from '@/services/mirror/types.js';
 import type { OpenAireOrganization } from '@/services/openaire/types.js';
+import {
+  countryOf,
+  type OpenAireAccess,
+  recordsByPic,
+  recordsByRor,
+} from '@/services/organizations/openaire-records.js';
 import { distinct, toCandidate } from '@/services/organizations/organization-identities.js';
 import { parseOrganizationInput } from '@/services/organizations/organization-input.js';
 import {
@@ -18,7 +24,6 @@ import type {
   OrganizationIdentity,
 } from '@/services/organizations/types.js';
 import { getServices } from '@/services/services.js';
-import { countryOf, findByPic, findByRor } from './openaire-organizations.js';
 import { readOptional } from './optional-read.js';
 
 /** Longest an answer waits for OpenAIRE, in milliseconds. It is complete without, but for these links. */
@@ -59,13 +64,13 @@ async function readRecords(
 ): Promise<OpenAireOrganization[] | null> {
   const { country, name, pic } = identity;
   const typed = parseOrganizationInput(input);
-  const readWith = (find: (request: CallScope) => Promise<OpenAireOrganization[]>) =>
-    readOptional('what OpenAIRE links to an organization', LOOKUP_MS, call, (signal) =>
-      find({ ...call, signal }),
-    );
-  if (typed.kind === 'ror') return await readWith((request) => findByRor(typed.ror, request));
-  if (pic !== null) return await readWith((request) => findByPic(pic, { country, name }, request));
   const { openaire } = getServices();
+  const readWith = (find: (access: OpenAireAccess) => Promise<OpenAireOrganization[]>) =>
+    readOptional('what OpenAIRE links to an organization', LOOKUP_MS, call, (signal) =>
+      find({ call: { ...call, signal }, openaire }),
+    );
+  if (typed.kind === 'ror') return await readWith((access) => recordsByRor(typed.ror, access));
+  if (pic !== null) return await readWith((access) => recordsByPic(pic, { country, name }, access));
   const named = await askByName(name, { call, openaire });
   return named?.filter((record) => countryOf(record) === country) ?? null;
 }

@@ -245,6 +245,21 @@ Terminated projects, included above. Groups that are not listed have none.
     expect(past.text).toContain('**3 groups.** None shown at offset 3.');
   });
 
+  it('by year says which years of Horizon Europe are not complete', async () => {
+    const started = (id: string, startDate: string) => ({ id, startDate, ecMaxContribution: '10' });
+    const server = await servers.start({
+      records: {
+        projects: { HORIZON: [started('101', '2025-03-01'), started('102', '2026-09-01')] },
+      },
+    });
+    const { data } = await server.answer(tool, {
+      programmes: ['HORIZON'],
+      group_by: ['start_year'],
+    });
+    expect(data.groups.map(({ key }) => key[0]?.code)).toEqual(['2025', '2026']);
+    expect(data.notice).toContain('the data is as of 2026-06-15, so 2026 is not complete');
+  });
+
   it('shows titles as text that cannot end a cell, whatever they hold', async () => {
     const title = '*A* | <b>B</b>';
     const server = await servers.start({
@@ -282,6 +297,19 @@ it('adds up nothing when no project meets the filters, and says why', async () =
   expect(text).toMatch(
     /^### Total\n\nNothing to add up: 0 projects, 0 participations, 0 organizations\.\n/,
   );
+});
+
+it('reports excluded undated projects on both surfaces alongside money notices', async () => {
+  const server = await servers.start();
+  const { data, text } = await server.answer(tool, {
+    start_from: '1900',
+    group_by: ['programme'],
+  });
+  expect(data.total.projects).toBe(10);
+  const undated = '5 projects lack a published date required by start_from and are left out.';
+  expect(data.notice).toContain(undated);
+  expect(text).toContain(undated);
+  expect(unsaidFigures(data, text)).toEqual([]);
 });
 
 describe('with staging off', () => {

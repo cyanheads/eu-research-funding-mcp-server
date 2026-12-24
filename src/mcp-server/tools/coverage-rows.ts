@@ -179,7 +179,7 @@ export function coverageNotice({ datasets, unavailable }: MirrorStatus): string[
     ...(loaded < datasets.length ? [`Loaded: ${loaded} of ${datasets.length} datasets.`] : []),
     ...say(
       withState('failed', false),
-      'Failed, with no copy to use, see the cause and the next attempt in the row:',
+      'Failed, with no older copy to use (the row of each gives the cause and the next attempt):',
     ),
     ...say(withState('running', false), 'Loading now:'),
     ...say(withState('queued', false), 'Waiting to load:'),

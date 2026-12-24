@@ -58,12 +58,13 @@ function choice<const Values extends readonly [string, ...string[]]>(values: Val
 
 /**
  * Input fields of the shared filters. A tool adds its own with `.extend()`. Within one filter a
- * list means any of its values, and between filters all must hold.
+ * list means any of its values, but all of them for `with_countries` and `with_organizations`, and
+ * between filters all must hold.
  */
 export const CohortFiltersSchema = z.object({
   // Its own limit has an error that says how to shorten it.
   query: blankAsUnset(z.string().optional()).describe(
-    'Words to find in projects. All words are required, "quotes" make a phrase, and OR and NOT in capitals and parentheses work: battery (recycling OR reuse) NOT lithium. English word endings are ignored.',
+    'Words to find in projects. All words are required, except small ones such as "of" or "the". "quotes" make a phrase, and OR and NOT in capitals and parentheses work: battery (recycling OR reuse) NOT lithium. English word endings are ignored.',
   ),
   match: blankAsUnset(z.enum(['focus', 'any']).default('focus')).describe(
     'Where the query must match: focus reads acronym, title, keywords, topic, and field of science; any also reads the objective, which adds projects that only mention the words.',
@@ -94,12 +95,24 @@ export const CohortFiltersSchema = z.object({
   policy_priority: choice(POLICY_PRIORITIES).describe(
     'Policy priority that the project is marked as contributing to.',
   ),
-  status: choice(['signed', 'closed', 'terminated']).describe('Project status.'),
-  active_on: text('A day on which the project was running, as YYYY-MM-DD.'),
-  start_from: text('Earliest start date, as YYYY-MM-DD or YYYY.'),
-  start_to: text('Latest start date, as YYYY-MM-DD or YYYY.'),
-  signed_from: text('Earliest date the grant was signed, as YYYY-MM-DD or YYYY.'),
-  signed_to: text('Latest date the grant was signed, as YYYY-MM-DD or YYYY.'),
+  status: choice(['signed', 'closed', 'terminated']).describe(
+    'Status of the grant. A project can stay signed after its end, so for projects under way use active_on.',
+  ),
+  active_on: text(
+    'A day on which the project was running, as YYYY-MM-DD. Projects without a start date or without an end or termination date never match.',
+  ),
+  start_from: text(
+    'Earliest start date, as YYYY-MM-DD, YYYY-MM, or YYYY. Projects without a start date never match.',
+  ),
+  start_to: text(
+    'Latest start date, as YYYY-MM-DD, YYYY-MM, or YYYY. Projects without a start date never match.',
+  ),
+  signed_from: text(
+    'Earliest date the grant was signed, as YYYY-MM-DD, YYYY-MM, or YYYY. Projects without a signature date never match.',
+  ),
+  signed_to: text(
+    'Latest date the grant was signed, as YYYY-MM-DD, YYYY-MM, or YYYY. Projects without a signature date never match.',
+  ),
   min_eu_contribution_eur: z
     .number()
     .min(0)
@@ -432,25 +445,6 @@ export interface OrganizationPage {
   total: number;
 }
 
-/** Reads over one compiled cohort. Each is valid only inside the `withCohort()` callback that received it. */
-export interface CohortQueries {
-  /** Published and expected amounts per programme, oldest first, for the basis that `keys` implies. */
-  coverage(keys: readonly GroupKey[]): AmountCoverage[];
-  /** By amount and then project count, both descending, or by year for a year grouping. */
-  groups(keys: readonly GroupKey[], page: Page): GroupPage;
-  /** Participations that meet the participant filter, for each of these projects. */
-  matchedParticipants(projectPks: readonly number[]): Map<number, MatchedParticipant[]>;
-  /**
-   * Descending by `sort`, with ties by name. `name` only puts exact names first: which organizations
-   * count is up to the cohort, from `compileNamedOrganizations()`.
-   */
-  organizations(sort: OrganizationSort, page: Page, name?: NameFilter): OrganizationPage;
-  /** `relevance` without a query sorts as `start_date`, newest first. Ties are by start date, then key. */
-  projects(sort: ProjectSort, page: Page): ProjectPage;
-  /** Money is whole grants without a participant filter and with project-level `keys` only, else shares. */
-  total(keys: readonly GroupKey[]): CohortTotal;
-}
-
 /** Words that an organization's legal or short name must contain. */
 export interface NameFilter {
   /** Keys to compare whole names with, so that exact names come first. */
@@ -483,6 +477,8 @@ export interface ProjectSearchValue extends ProjectPage {
   objective_only: number;
   /** For an empty result, the first filter whose removal alone gives results. Null when none does. */
   relax: (typeof COHORT_FILTERS_TO_RELAX)[number] | null;
+  /** Projects matching non-date filters and known bounds, left out for lacking a required date. */
+  undated_projects: number;
 }
 
 export interface OrganizationRankingArgs extends Page {
@@ -495,6 +491,7 @@ export interface OrganizationRankingValue extends OrganizationPage {
   /** Published and expected shares per programme over the whole ranking, oldest first. */
   coverage: AmountCoverage[];
   joined_projects: number;
+  undated_projects: number;
 }
 
 export interface FundingAnalysisArgs extends Page {
@@ -507,4 +504,5 @@ export interface FundingAnalysisValue extends GroupPage {
   coverage: AmountCoverage[];
   joined_projects: number;
   total: CohortTotal;
+  undated_projects: number;
 }

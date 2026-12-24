@@ -27,6 +27,7 @@ import {
   mirrorAsOf,
   type NoticeParts,
   pendingScopeNotice,
+  undatedProjectsNotice,
 } from './notices.js';
 
 /** Reads that answer a tool's question over a cohort. */
@@ -108,12 +109,14 @@ interface CohortAnswer {
   joined_projects: number;
   /** The tool's own sentences. Those on the scope and the filters come after the shared ones. */
   notices: NoticeParts;
+  /** Projects matching non-date filters and known bounds, left out for lacking a required date. */
+  undated_projects: number;
 }
 
 /** The fields of `enrichment` for an answer over a cohort, ready for `ctx.enrich()`. */
 export function cohortContext(
   cohort: ResolvedCohort,
-  { applied, joined_projects, notices }: CohortAnswer,
+  { applied, joined_projects, notices, undated_projects }: CohortAnswer,
 ) {
   const source: Source[] = cohort.used_openaire ? ['cordis_mirror', 'openaire'] : ['cordis_mirror'];
   return {
@@ -123,6 +126,7 @@ export function cohortContext(
       filters: [
         ...filterNotices(cohort),
         grantSizeNotice(cohort),
+        undatedProjectsNotice(cohort, undated_projects),
         recordsWithoutPicNotice(cohort.records_without_pic),
         joinedByNameNotice(joined_projects),
         cohort.participant?.activity_type === 'HES' ? RELATED_INSTITUTES_NOTICE : null,

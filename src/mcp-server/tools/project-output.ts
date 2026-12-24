@@ -38,7 +38,7 @@ export const ProjectFactsSchema = z.object({
   status: z
     .string()
     .nullable()
-    .describe('SIGNED, CLOSED, or TERMINATED, as published. Blank for most projects before FP7.'),
+    .describe('SIGNED, CLOSED, or TERMINATED, as published. Null for most projects before FP7.'),
   is_running: z
     .boolean()
     .nullable()
@@ -46,7 +46,7 @@ export const ProjectFactsSchema = z.object({
   start_date: z.string().nullable().describe('Start date.'),
   end_date: z.string().nullable().describe('Planned end date.'),
   termination_date: z.string().nullable().describe('Date the grant was terminated.'),
-  signed_date: z.string().nullable().describe('Date the grant was signed. Published from H2020.'),
+  signed_date: z.string().nullable().describe('Date the grant was signed. H2020 and HORIZON only.'),
   never_started: z.boolean().describe('Terminated on or before its start date.'),
   max_eu_contribution_eur: z
     .number()

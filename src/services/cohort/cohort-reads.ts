@@ -6,8 +6,17 @@
 
 import type { SqliteHandle } from '@cyanheads/mcp-ts-core/mirror';
 import type { StagedParticipationRow, StagedProjectRow } from '@/services/canvas/types.js';
-import { countJoinedProjects, countObjectiveOnly, findFilterToRelax } from './cohort-advice.js';
+import { readCoverage, sumKindOf } from './amount-coverage.js';
+import {
+  countJoinedProjects,
+  countObjectiveOnly,
+  countUndatedProjects,
+  findFilterToRelax,
+} from './cohort-advice.js';
 import { compileCohort, compileNamedOrganizations } from './compile-cohort.js';
+import { analyseCohort, pageOfGroups } from './funding-groups.js';
+import { rankCohortOrganizations } from './organization-ranking.js';
+import { listProjects } from './project-page.js';
 import { PARTICIPATION_TABLE, PROJECT_TABLE, readInBatches } from './staged-rows.js';
 import type {
   FundingAnalysisArgs,
@@ -20,23 +29,21 @@ import type {
 } from './types.js';
 import { withCohort } from './with-cohort.js';
 
-/** A grouping under which money is always shares, as it is in a ranking of organizations. */
-const BY_PARTICIPANT = ['country'] as const;
-
 /** One page of the cohort's projects, with what a caller can change when there are none. */
 export function searchProjects(
   db: SqliteHandle,
   { cohort, sort, ...page }: ProjectSearchArgs,
 ): ProjectSearchValue {
   const compiled = compileCohort(cohort);
-  return withCohort(db, compiled, (queries) => {
-    const { projects, total } = queries.projects(sort, page);
+  return withCohort(db, compiled, () => {
+    const { projects, total } = listProjects(db, compiled, sort, page);
     return {
       projects,
       total,
       joined_projects: countJoinedProjects(db, cohort, compiled),
       objective_only: countObjectiveOnly(db, cohort),
       relax: total === 0 ? findFilterToRelax(db, cohort) : null,
+      undated_projects: countUndatedProjects(db, cohort),
     };
   });
 }
@@ -48,16 +55,23 @@ export function rankOrganizations(
 ): OrganizationRankingValue {
   // With a name, only what the ranking lists counts, so that the coverage is that of the ranking.
   const compiled = name ? compileNamedOrganizations(cohort, name) : compileCohort(cohort);
-  return withCohort(db, compiled, (queries) => {
-    const { organizations, total } = queries.organizations(sort, page, name ?? undefined);
+  return withCohort(db, compiled, () => {
+    const { organizations, total } = rankCohortOrganizations(
+      db,
+      compiled,
+      sort,
+      page,
+      name ?? undefined,
+    );
     return {
       organizations: cohort.partner_of_org_ids
         ? // Every project counted is one of the partner's.
           organizations.map((hit) => ({ ...hit, shared_projects: hit.project_count }))
         : organizations,
       total,
-      coverage: queries.coverage(BY_PARTICIPANT),
+      coverage: readCoverage(db, compiled, 'share'),
       joined_projects: countJoinedProjects(db, cohort, compiled),
+      undated_projects: countUndatedProjects(db, cohort, name),
     };
   });
 }
@@ -68,12 +82,16 @@ export function analyzeFunding(
   { cohort, group_by, ...page }: FundingAnalysisArgs,
 ): FundingAnalysisValue {
   const compiled = compileCohort(cohort);
-  return withCohort(db, compiled, (queries) => ({
-    ...queries.groups(group_by, page),
-    total: queries.total(group_by),
-    coverage: queries.coverage(group_by),
-    joined_projects: countJoinedProjects(db, cohort, compiled),
-  }));
+  return withCohort(db, compiled, () => {
+    const analysis = analyseCohort(db, compiled, group_by);
+    return {
+      ...pageOfGroups(analysis, group_by, page),
+      total: analysis.total.total(),
+      coverage: readCoverage(db, compiled, sumKindOf(compiled, group_by)),
+      joined_projects: countJoinedProjects(db, cohort, compiled),
+      undated_projects: countUndatedProjects(db, cohort),
+    };
+  });
 }
 
 /**

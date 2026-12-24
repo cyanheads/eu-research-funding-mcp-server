@@ -11,6 +11,15 @@ import { notFound, validationError } from '@cyanheads/mcp-ts-core/errors';
 import { projectsDataset } from '@/services/mirror/programmes.js';
 import { type CallScope, PROGRAMME_CODES, type ProgrammeCode } from '@/services/mirror/types.js';
 import type { OpenAireOrganization } from '@/services/openaire/types.js';
+import {
+  countryOf,
+  isCurated,
+  type NameInCountry,
+  nameOf,
+  recordsByName,
+  recordsByPic,
+  recordsByRor,
+} from '@/services/organizations/openaire-records.js';
 import { organizationError } from '@/services/organizations/organization-errors.js';
 import {
   type OrganizationInput,
@@ -20,15 +29,6 @@ import { MAX_CANDIDATES } from '@/services/organizations/organization-search.js'
 import { type OrganizationResolution, organizationSelect } from '@/services/organizations/types.js';
 import { getServices } from '@/services/services.js';
 import { organizationKey } from '@/services/text/normalize.js';
-import {
-  countryOf,
-  findByName,
-  findByPic,
-  findByRor,
-  isCurated,
-  type NameInCountry,
-  nameOf,
-} from './openaire-organizations.js';
 import { readOptional } from './optional-read.js';
 
 const PARAMETER = 'organization';
@@ -202,8 +202,9 @@ function typedName(typed: OrganizationInput): NameInCountry | null {
  */
 export async function resolveAffiliation(input: string, call: CallScope): Promise<Affiliation> {
   const typed = parseOrganizationInput(input);
+  const access = { call, openaire: getServices().openaire };
   if (typed.kind === 'ror') {
-    const records = await findByRor(typed.ror, call);
+    const records = await recordsByRor(typed.ror, access);
     if (records.length > 0) return toAffiliation(records, false);
     throw notFound('OpenAIRE has no organization with this ROR ID.', {
       reason: 'unknown_organization',
@@ -211,7 +212,7 @@ export async function resolveAffiliation(input: string, call: CallScope): Promis
       recovery: { hint: 'Check the ROR ID, or send the legal name or PIC of the organization.' },
     });
   }
-  const ofPic = typed.kind === 'pic' ? await findByPic(typed.pic, null, call) : [];
+  const ofPic = typed.kind === 'pic' ? await recordsByPic(typed.pic, null, access) : [];
   if (ofPic.some(isCurated)) return toAffiliation(ofPic, false);
 
   const copy = await resolveInCopy(input, call);
@@ -219,13 +220,15 @@ export async function resolveAffiliation(input: string, call: CallScope): Promis
     const { country, name, pic } = copy.resolution.identity;
     const known = { country: country ?? undefined, name };
     const records =
-      pic === null ? (await findByName(known, call)).named : await findByPic(pic, known, call);
+      pic === null
+        ? (await recordsByName(known, access)).named
+        : await recordsByPic(pic, known, access);
     if (records.length > 0) return toAffiliation(records, true);
   }
   if (ofPic.length > 0) return toAffiliation(ofPic, false);
 
   const name = typedName(typed);
-  const { named, similar } = name ? await findByName(name, call) : { named: [], similar: [] };
+  const { named, similar } = name ? await recordsByName(name, access) : { named: [], similar: [] };
   const meant = oneOf(named) ?? named.filter((record) => isSelectedBy(record, input));
   if (meant.length > 0) return toAffiliation(meant, false);
   if (copy?.resolution.outcome === 'ambiguous') {

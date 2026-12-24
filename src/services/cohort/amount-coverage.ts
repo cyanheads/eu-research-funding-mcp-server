@@ -22,7 +22,10 @@ export function sumKindOf(
   return participantWhere === null && !keys.some(isParticipantKey) ? 'grant' : 'share';
 }
 
-/** Answers `CohortQueries.coverage`. Programmes without an amount in scope are left out. */
+/**
+ * Published and expected amounts per programme, oldest first. Programmes without an amount in scope
+ * are left out.
+ */
 export function readCoverage(
   db: SqliteHandle,
   compiled: CompiledCohort,

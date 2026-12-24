@@ -379,3 +379,31 @@ it('says how many projects are found only through records joined by name', async
   expect(await joined(['900000003'])).toBe(0);
   expect(await joined(['FIELD STATION NORTH [NO]'])).toBe(0);
 });
+
+it('counts undated projects matching participant, partner_of, and name filters without re-querying org_fts', async () => {
+  expect((await sample.answers.rank({})).undated_projects).toBe(0);
+  expect((await sample.answers.rank({ start_from: '1900' })).undated_projects).toBe(5);
+  expect((await sample.answers.rank({ country: 'DE', start_from: '1900' })).undated_projects).toBe(
+    1,
+  );
+  // Under partner_of EXU, only ZZ4*0001 (FP4) lacks start_date and has partners besides EXU.
+  expect(
+    (await sample.answers.rank({ start_from: '1900' }, {}, { partnerOf: '900000001' }))
+      .undated_projects,
+  ).toBe(1);
+  // With name = 'motors' (INV), INV has no undated projects; with 'example' (EXU), 4 projects lack start_date.
+  expect(
+    (await sample.answers.rank({ start_from: '1900' }, { name: 'motors' })).undated_projects,
+  ).toBe(0);
+  const cohort = await sample.answers.resolve({ start_from: '1900' });
+  const ran: string[] = [];
+  const named = rankOrganizations(noting(sample.copy.cordis, ran), {
+    cohort,
+    limit: 20,
+    name: { keys: ['example'], match: toNameFtsQuery('example') },
+    offset: 0,
+    sort: 'projects',
+  });
+  expect(named.undated_projects).toBe(4);
+  expect(ran.filter((sql) => sql.includes('org_fts'))).toHaveLength(1);
+});

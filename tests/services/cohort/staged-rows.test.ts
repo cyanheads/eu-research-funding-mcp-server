@@ -9,6 +9,7 @@ import { describe, expect, it } from 'vitest';
 import { STAGING_BATCH_ROWS } from '@/services/canvas/types.js';
 import { participationRows, projectRows, searchProjects } from '@/services/cohort/cohort-reads.js';
 import { compileCohort } from '@/services/cohort/compile-cohort.js';
+import { analyseCohort } from '@/services/cohort/funding-groups.js';
 import type { ResolvedCohort } from '@/services/cohort/types.js';
 import { withCohort } from '@/services/cohort/with-cohort.js';
 import {
@@ -271,7 +272,8 @@ describe('one connection', () => {
         throw new Error('The read failed.');
       });
     expect(fail).toThrow('The read failed.');
-    expect(withCohort(file.db, compiled, (queries) => queries.total([]).projects)).toBe(2);
+    const count = () => analyseCohort(file.db, compiled, []).total.projects;
+    expect(withCohort(file.db, compiled, count)).toBe(2);
   });
 
   it('is free again once a batch read is given back', async () => {

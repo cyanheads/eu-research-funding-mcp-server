@@ -66,7 +66,10 @@ const OrganizationSchema = z
     pic: z.string().nullable().describe('PIC. Null for most participants before FP7.'),
     name: z.string().describe('Legal name as registered, often in its own language.'),
     short_name: z.string().nullable().describe('Short name.'),
-    country: z.string().nullable().describe('EU country code: EL is Greece, UK is Britain.'),
+    country: z
+      .string()
+      .nullable()
+      .describe('EU country code: EL is Greece, UK the United Kingdom.'),
     activity_type: z.string().nullable().describe('HES, REC, PRC, PUB, or OTH.'),
     project_count: z.number().describe('Projects it takes part in, within the filters.'),
     coordinated_count: z.number().describe('Those of them that it coordinates.'),
@@ -392,7 +395,7 @@ export const searchOrganizations = tool('euresearch_search_organizations', {
       },
       { defaultProgrammes: DEFAULT_PROGRAMMES, ...(partnerOf !== undefined && { partnerOf }) },
     );
-    const { coverage, joined_projects, total } = answer.ranking;
+    const { coverage, joined_projects, total, undated_projects } = answer.ranking;
     const organizations = answer.ranking.organizations.map(toOrganization);
     const isScopeNamed =
       input.projects !== undefined || input.programmes?.some((code) => code.trim() !== '');
@@ -404,6 +407,7 @@ export const searchOrganizations = tool('euresearch_search_organizations', {
           sort,
         },
         joined_projects,
+        undated_projects,
         notices: {
           scope: isScopeNamed
             ? null
