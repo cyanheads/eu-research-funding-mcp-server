@@ -50,7 +50,7 @@ export function loadDeliverables(
         projectId,
         row.text('deliverableType'),
         description ?? NO_DESCRIPTION,
-        row.text('url') ?? cordisResultsUrl(projectId),
+        row.address('url') ?? cordisResultsUrl(projectId),
       );
       if (description) insertSearchText.run(pk, searchForm(description));
     }

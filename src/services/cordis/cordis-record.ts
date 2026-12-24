@@ -11,11 +11,12 @@ import { z } from '@cyanheads/mcp-ts-core';
 import { cordisResultsUrl, DOCUMENT_PROGRAMMES, shareOf } from '@/services/mirror/programmes.js';
 import { PROGRAMME_CODES, type ProgrammeCode } from '@/services/mirror/types.js';
 import { isCalendarDate } from '@/services/text/dates.js';
-import { organizationKey, parseEuroCents } from '@/services/text/normalize.js';
+import { oneLineText, organizationKey, parseEuroCents } from '@/services/text/normalize.js';
 import {
   isNameOfNobody,
   NO_DESCRIPTION,
   NO_NAME,
+  publishedAddress,
   publishedPic,
   publishedProse,
   publishedText,
@@ -84,7 +85,7 @@ const RecordSchema = z.object({
   ecMaxContribution: Text,
   ecSignatureDate: Text,
   endDate: Text,
-  id: z.string().min(1),
+  id: z.string().min(1).transform(oneLineText),
   identifiers: z.object({ grantDoi: Text }).nullish(),
   keywords: Text,
   objective: Text,
@@ -170,7 +171,7 @@ function toParticipant({
     net_cents: cents(attributes?.netEcContribution),
     nuts: published(region('relatedNutsCode')?.nutsCode),
     pic: publishedPic(id),
-    role: attributes?.type ?? 'participant',
+    role: published(attributes?.type) ?? 'participant',
     short_name: published(shortName),
     sme: flag(attributes?.sme),
     website: publishedWebsite(unquoted(address?.url)),
@@ -229,8 +230,9 @@ function deliverablesOf(results: Association[], projectId: string): Deliverable[
       description: published(description) ?? NO_DESCRIPTION,
       type: published(categoriesOf(relations?.categories, 'deliverableType')[0]?.title),
       url:
-        published(relations?.associations?.find(({ physUrl }) => physUrl)?.physUrl) ??
-        cordisResultsUrl(projectId),
+        publishedAddress(
+          unquoted(relations?.associations?.find(({ physUrl }) => physUrl)?.physUrl),
+        ) ?? cordisResultsUrl(projectId),
     }));
 }
 
@@ -314,7 +316,7 @@ export function mapCordisRecord(json: unknown): LiveProject | null {
       start_date: startDate,
       status: published(record.status),
       termination_date: terminationDate,
-      title: unquoted(record.title).trim(),
+      title: oneLineText(unquoted(record.title)),
       topic: topics[0] ?? null,
       topics,
     },

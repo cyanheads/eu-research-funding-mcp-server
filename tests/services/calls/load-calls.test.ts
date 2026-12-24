@@ -51,6 +51,14 @@ const updatesOf = (topic: string) =>
   );
 
 describe('a listed topic', () => {
+  it('has its codes on one line', () => {
+    const frameworkProgramme = coded('HORIZON\r', 'Horizon\n# Europe');
+    file.loadList([listedGrant({ identifier: 'HORIZON-INV\r\r# 1', frameworkProgramme })]);
+    expect(file.rows('SELECT topic, programme, programme_name FROM call_topic')).toEqual([
+      { topic: 'HORIZON-INV # 1', programme: 'HORIZON', programme_name: 'Horizon # Europe' },
+    ]);
+  });
+
   it('has each stated value in its place', () => {
     const loaded = file.loadList([
       listedTender(),

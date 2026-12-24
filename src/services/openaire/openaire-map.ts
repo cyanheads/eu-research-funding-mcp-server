@@ -6,6 +6,7 @@
 import { z } from '@cyanheads/mcp-ts-core';
 import { serializationError } from '@cyanheads/mcp-ts-core/errors';
 import { isCalendarDate } from '@/services/text/dates.js';
+import { oneLineText } from '@/services/text/normalize.js';
 import { CITATION_CLASS_CODES } from './openaire-params.js';
 import {
   CITATION_CLASSES,
@@ -15,14 +16,16 @@ import {
   type ProductOrganization,
 } from './types.js';
 
-const Text = z.string().nullish();
+/** A title, a name, a code, or an address. Abstracts alone keep their lines. */
+const Line = z.string().transform(oneLineText);
+const Text = Line.nullish();
 const list = <T extends z.ZodType>(item: T) => z.array(item).nullish();
 const Pids = list(z.object({ scheme: Text, value: Text }));
 
 const OrganizationSchema = z.object({
-  alternativeNames: list(z.string()),
+  alternativeNames: list(Line),
   country: z.object({ code: Text }).nullish(),
-  id: z.string().min(1),
+  id: Line.pipe(z.string().min(1)),
   legalName: Text,
   legalShortName: Text,
   pids: Pids,
@@ -33,7 +36,7 @@ const ProductSchema = z.object({
   bestAccessRight: z.object({ label: Text }).nullish(),
   container: z.object({ name: Text }).nullish(),
   descriptions: list(z.string()),
-  id: z.string().min(1),
+  id: Line.pipe(z.string().min(1)),
   indicators: z
     .object({
       citationImpact: z
@@ -46,13 +49,13 @@ const ProductSchema = z.object({
       accessRight: z.object({ label: Text }).nullish(),
       alternateIdentifiers: Pids,
       refereed: Text,
-      urls: list(z.string()),
+      urls: list(Line),
     }),
   ),
   mainTitle: Text,
   openAccessColor: Text,
   organizations: list(z.object({ id: Text, legalName: Text, pids: Pids })),
-  otherTitles: list(z.string()),
+  otherTitles: list(Line),
   pids: Pids,
   projects: list(z.object({ acronym: Text, code: Text, funder: Text })),
   publicationDate: Text,
@@ -79,7 +82,7 @@ const ACCESS_RIGHTS: ReadonlyMap<string, string> = new Map([
 ]);
 
 function published(text: string | null | undefined): string | null {
-  return text?.trim() ? text : null;
+  return text || null;
 }
 
 /** Distinct values of one scheme, in the order given. */
@@ -102,10 +105,12 @@ function isPeerReviewed(instances: Instance[]): boolean | null {
   return instances.some(({ refereed }) => refereed === 'nonPeerReviewed') ? false : null;
 }
 
-/** An address of the most open copy, else of any copy. */
+/** An address of the most open copy, else of any copy. One with white space inside is none. */
 function urlOf(instances: Instance[], bestAccess: string | null | undefined): string | null {
   const best = instances.filter(({ accessRight }) => accessRight?.label === bestAccess);
-  const url = [...best, ...instances].flatMap(({ urls }) => urls ?? []).find(Boolean);
+  const url = [...best, ...instances]
+    .flatMap(({ urls }) => urls ?? [])
+    .find((it) => /^\S+$/.test(it));
   // Some are stored escaped for HTML, which breaks their parameters.
   return url?.replaceAll('&amp;', '&') ?? null;
 }

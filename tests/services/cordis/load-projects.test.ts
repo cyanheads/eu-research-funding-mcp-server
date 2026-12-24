@@ -219,6 +219,30 @@ describe('a project', () => {
   });
 });
 
+it('stores every value but the objective on one line', () => {
+  const broken = 'One\r\r# two  three';
+  const line = 'One # two three';
+  file.loadProjects('HORIZON', [
+    {
+      id: '101000001',
+      acronym: broken,
+      title: broken,
+      keywords: broken,
+      objective: broken,
+      topics: [['HORIZON-INV-1', broken]],
+      participants: [{ name: broken, shortName: broken, city: broken, country: 'BE' }],
+    },
+  ]);
+  expect(file.rows('SELECT acronym, title FROM project')).toEqual([{ acronym: line, title: line }]);
+  expect(file.rows('SELECT keywords, objective FROM project_text')).toEqual([
+    { keywords: line, objective: broken },
+  ]);
+  expect(file.rows('SELECT title FROM topic')).toEqual([{ title: line }]);
+  expect(file.rows('SELECT name, short_name, city FROM org')).toEqual([
+    { name: line, short_name: line, city: line },
+  ]);
+});
+
 describe('call topics', () => {
   const topicRows = () => file.rows('SELECT code_key, prog, code, title FROM topic ORDER BY code');
 
@@ -237,7 +261,7 @@ describe('call topics', () => {
       { code_key: '1.1', title: 'Soil science' },
       { code_key: '1.1', title: 'Marine fish stocks' },
       { code_key: '2.1', title: 'Wind maps' },
-      { code_key: '2.1', title: 'WIND  maps.' },
+      { code_key: '2.1', title: 'WIND maps.' },
     ]);
     expect(found('topic : soil')).toEqual(['A1']);
     expect(found('topic : fish')).toEqual(['A2']);

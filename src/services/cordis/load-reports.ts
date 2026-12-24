@@ -7,7 +7,7 @@ import { z } from '@cyanheads/mcp-ts-core';
 import type { SqliteHandle } from '@cyanheads/mcp-ts-core/mirror';
 import { cordisProjectUrl, documentKey } from '@/services/mirror/programmes.js';
 import type { LoadResult, ProgrammeCode } from '@/services/mirror/types.js';
-import { searchForm } from '@/services/text/normalize.js';
+import { oneLineText, searchForm } from '@/services/text/normalize.js';
 import { deleteDocuments } from './delete-documents.js';
 import { unexpectedFormat } from './load-errors.js';
 import { publishedProse } from './source-text.js';
@@ -56,7 +56,7 @@ function parseReport(bytes: Buffer, fileName: string): Report {
   if (!project?.id) throw unexpectedFormat(`${fileName} names no project.`);
   return {
     projectId: project.id,
-    title: report.title,
+    title: oneLineText(report.title),
     summary: publishedProse(report.summary ?? ''),
     workPerformed: publishedProse(report.workPerformed ?? ''),
     finalResults: publishedProse(report.finalResults ?? ''),

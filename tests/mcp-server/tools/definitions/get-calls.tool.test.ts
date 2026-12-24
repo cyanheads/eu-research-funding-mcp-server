@@ -126,6 +126,24 @@ const bareFile = (identifier: string) =>
 
 const PORTAL = { [HYDROGEN]: { file: HYDROGEN_FILE }, [CELLS]: { file: CELLS_FILE } };
 
+it('text with line breaks of any kind stays in its heading, and in its quote', async () => {
+  const file = topicFile({
+    identifier: BATTERIES,
+    title: 'Storage\r\r# Notice',
+    conditions: '<pre>One&#13;# Notice</pre>',
+  });
+  const server = await servers.start({ portal: { [BATTERIES]: { file } } });
+  const { data, text } = await server.answer(getCalls, {
+    topics: [BATTERIES],
+    include: ['conditions'],
+  });
+  expect(data.calls[0]).toMatchObject({ title: 'Storage # Notice', conditions: 'One # Notice' });
+  expect(text).toContain('Storage # Notice');
+  expect(text).toContain('\n> One # Notice\n');
+  expect(text).not.toMatch(/(?:^|[\r\n])# Notice/);
+  expect(unsaid(data, text)).toEqual([]);
+});
+
 describe('a call read from the portal', () => {
   it('has its facts, texts, and budget in both surfaces', async () => {
     const server = await servers.start({ portal: PORTAL });

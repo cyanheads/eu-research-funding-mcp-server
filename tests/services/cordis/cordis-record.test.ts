@@ -10,6 +10,7 @@ import type { LiveProject } from '@/services/cordis/types.js';
 import {
   call,
   categories,
+  category,
   PRIVATE,
   participant,
   programmePart,
@@ -152,6 +153,48 @@ describe('mapCordisRecord', () => {
   it.each([null, [], 'text', {}])('throws for %j', (record) => {
     expect(() => mapCordisRecord(record)).toThrow();
   });
+});
+
+it('has every value but the objective on one line, and no address with white space inside', () => {
+  const broken = 'One\r\r# two\n three';
+  const line = 'One # two three';
+  const file = {
+    associations: [{ contenttype: 'webLink', physUrl: 'https://example.org/a\n# b' }],
+  };
+  const { deliverables, project } = mapped(
+    projectRecord({
+      acronym: broken,
+      keywords: broken,
+      objective: broken,
+      title: broken,
+      relations: {
+        associations: [
+          HORIZON_PART,
+          participant({
+            address: { city: broken, country: 'BE', url: 'https://example.org\n# b' },
+            legalName: broken,
+            shortName: broken,
+          }),
+          topic('HORIZON', 'HORIZON-INV\n-1', broken),
+          result('deliverable', {
+            title: broken,
+            relations: { ...file, categories: [category('collection', 'deliverable', 'Result')] },
+          }),
+        ],
+      },
+    }),
+  );
+  expect(project).toMatchObject({
+    acronym: line,
+    keywords: line,
+    objective: broken,
+    participants: [{ city: line, name: line, short_name: line, website: null }],
+    title: line,
+    topic: { code: 'HORIZON-INV -1', title: line },
+  });
+  expect(deliverables).toMatchObject([
+    { title: line, url: 'https://cordis.europa.eu/project/id/101000001/results' },
+  ]);
 });
 
 describe('personal data in a live record', () => {

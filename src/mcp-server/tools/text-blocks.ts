@@ -6,10 +6,13 @@
 
 import { escapeMarkdownInline, markdown } from '@cyanheads/mcp-ts-core/utils';
 
-/** Text that is already Markdown as a block quote, with its own formatting kept. */
+/**
+ * Text that is already Markdown as a block quote, with its own formatting kept. Every line ending of
+ * Markdown starts a new line of the quote: `\n`, `\r`, and the two together.
+ */
 export function quoteMarkdown(text: string): string {
   return text
-    .split('\n')
+    .split(/\r\n?|\n/)
     .map((line) => (line === '' ? '>' : `> ${line}`))
     .join('\n');
 }

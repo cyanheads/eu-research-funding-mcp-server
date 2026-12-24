@@ -14,9 +14,9 @@ import {
   callStages,
   callStatus,
   distinctTexts,
+  Line,
   leadingStatus,
   Notice,
-  oneLineText,
   portalDate,
   programmeCode,
   readUpdates,
@@ -24,7 +24,8 @@ import {
 } from './portal-fields.js';
 import type { BudgetLine, CallLink, CallStatus, LiveCall } from './types.js';
 
-const Text = z.string().nullish();
+const Text = Line.nullish();
+const Html = z.string().nullish();
 const DateValue = z.union([z.string(), z.number()]);
 const Amount = z.union([z.string(), z.number()]).nullish();
 const Named = z.object({ abbreviation: Text, description: Text });
@@ -38,9 +39,9 @@ const Action = z.object({
 });
 
 const BudgetAction = z.object({
-  action: z.string(),
+  action: Line,
   deadlineModel: Text,
-  budgetYearMap: z.record(z.string(), Amount).nullish(),
+  budgetYearMap: z.record(Line, Amount).nullish(),
   expectedGrants: Amount,
   minContribution: Amount,
   maxContribution: Amount,
@@ -57,7 +58,7 @@ const Link = z.object({
 /** The part of a topic's file that is read. Everything but the topic code can be missing. */
 export const TopicFile = z.object({
   TopicDetails: z.object({
-    identifier: z.string(),
+    identifier: Line,
     title: Text,
     callIdentifier: Text,
     callTitle: Text,
@@ -70,9 +71,9 @@ export const TopicFile = z.object({
     budgetOverviewJSONItem: z
       .object({ budgetTopicActionMap: z.record(z.string(), z.array(BudgetAction)).nullish() })
       .nullish(),
-    description: Text,
-    conditions: Text,
-    supportInfo: Text,
+    description: Html,
+    conditions: Html,
+    supportInfo: Html,
     links: z.array(Link).nullish(),
     callDetailsJSONItem: z.object({ latestInfos: z.array(Notice).nullish() }).nullish(),
   }),
@@ -81,10 +82,6 @@ export const TopicFile = z.object({
 type TopicDetails = z.infer<typeof TopicFile>['TopicDetails'];
 type Action = z.infer<typeof Action>;
 type BudgetAction = z.infer<typeof BudgetAction>;
-
-function optionalLine(text: string | null | undefined): string | null {
-  return oneLineText(text ?? '') || null;
-}
 
 function markdown(html: string | null | undefined): string | null {
   return htmlToMarkdown(html ?? '') || null;
@@ -177,10 +174,10 @@ function grantSize(actions: readonly BudgetAction[]) {
 
 // --- Lists ---
 
-/** A submission page, labelled as the portal labels its button. */
+/** A submission page, labelled as the portal labels its button. None without a usable address. */
 function submissionPage(link: z.infer<typeof Link>): CallLink[] {
-  const url = link.url?.trim();
-  if (!url) return [];
+  const { url } = link;
+  if (!url || url.includes(' ')) return [];
   const named = [
     [link.criterionDescription, link.criterionCode],
     [link.mgaDescription, link.mgaCode],
@@ -217,11 +214,11 @@ export function readTopicDetails(topic: TopicDetails): LiveCall {
   const description = markdown(topic.description);
   return {
     topic: topic.identifier,
-    title: optionalLine(topic.title),
-    call_code: optionalLine(topic.callIdentifier),
-    call_title: optionalLine(topic.callTitle),
+    title: topic.title || null,
+    call_code: topic.callIdentifier || null,
+    call_title: topic.callTitle || null,
     programme: programmeCode(topic.frameworkProgramme?.abbreviation ?? '') || null,
-    programme_name: optionalLine(topic.frameworkProgramme?.description),
+    programme_name: topic.frameworkProgramme?.description || null,
     status,
     opens: openingDay(actions ?? [], status),
     deadlines: days(actions?.flatMap(({ deadlineDates }) => deadlineDates ?? []) ?? []),

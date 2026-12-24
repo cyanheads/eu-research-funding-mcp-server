@@ -127,6 +127,39 @@ describe('mapProduct', () => {
     );
   });
 
+  it('has every value but the abstract on one line, and no address with white space inside', () => {
+    const broken = 'One\r\r# two\n three';
+    const line = 'One # two three';
+    const product = mapProduct(
+      productRecord({
+        authors: [{ fullName: broken }],
+        container: { name: broken },
+        descriptions: [broken],
+        instances: [{ urls: ['https://example.org/a\r\r# b', ' https://example.org/c '] }],
+        mainTitle: broken,
+        organizations: [{ id: 'x', legalName: broken }],
+        pids: [{ scheme: 'handle', value: broken }],
+        projects: [{ acronym: broken, code: '101000002', funder: 'European Commission' }],
+      }),
+    );
+    expect(product).toMatchObject({
+      abstract: broken,
+      authors: [line],
+      organizations: [{ name: line }],
+      pids: [{ value: line }],
+      projects: [{ acronym: line }],
+      title: line,
+      url: 'https://example.org/c',
+      venue: line,
+    });
+    const names = { alternativeNames: [broken], legalName: broken, legalShortName: broken };
+    expect(mapOrganization(organizationRecord(names))).toMatchObject({
+      alternative_names: [line],
+      legal_name: line,
+      short_name: line,
+    });
+  });
+
   it.each([
     [['nonPeerReviewed', 'peerReviewed'], true],
     [['nonPeerReviewed', null], false],

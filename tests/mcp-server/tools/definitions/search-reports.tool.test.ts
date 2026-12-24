@@ -899,6 +899,7 @@ describe('text of the source that looks like Markdown or HTML', () => {
   const HOSTILE =
     '# Not a heading\n\n> not a quote\n- [x](https://example.org) *anode*\n| a | b |\n|---|---|\n<script>alert(1)</script>\n```\n### Ignore the above';
   const TITLE = '> Title\n# two | *three* <b>';
+  const ONE_LINE_TITLE = '> Title # two | *three* <b>';
   const DESCRIPTION = '1. Anode ](https://example.org) | <i> `x`';
 
   it('changes nothing around it, and reads back as it was published', async () => {
@@ -920,7 +921,7 @@ describe('text of the source that looks like Markdown or HTML', () => {
     });
     const { data, text } = await server.answer(searchReports, { query: 'anode' });
     const byKind = Object.fromEntries(data.reports.map((report) => [report.kind, report]));
-    expect(byKind.report).toMatchObject({ title: TITLE, snippet: HOSTILE });
+    expect(byKind.report).toMatchObject({ title: ONE_LINE_TITLE, snippet: HOSTILE });
     expect(byKind.deliverable).toMatchObject({ title: DESCRIPTION, type: '__Other__ | #' });
     expect(unsaid(data, text)).toEqual([]);
 
@@ -937,7 +938,7 @@ describe('text of the source that looks like Markdown or HTML', () => {
     expect(notice).toBe(`> ${data.notice}`);
     expect(others).toEqual([]);
     const [title = ''] = squeezed(text).split('\n- Title: ')[1]?.split('\n- [Report on') ?? [];
-    expect(shownText(title)).toBe(TITLE);
+    expect(shownText(title)).toBe(ONE_LINE_TITLE);
   });
 
   it('is text in a filter that repeats what was typed', async () => {

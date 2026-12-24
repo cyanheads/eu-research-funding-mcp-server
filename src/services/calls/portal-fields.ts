@@ -6,7 +6,11 @@
 
 import { z } from '@cyanheads/mcp-ts-core';
 import { brusselsDate, isCalendarDate } from '@/services/text/dates.js';
+import { oneLineText } from '@/services/text/normalize.js';
 import { CALL_STATUSES, type CallStages, type CallStatus, type CallUpdate } from './types.js';
+
+/** A title, a name, a code, or an address in the portal's files. */
+export const Line = z.string().transform(oneLineText);
 
 const STATUSES: ReadonlyMap<string, CallStatus> = new Map([
   ['open', 'open'],
@@ -88,11 +92,6 @@ export function portalDate(value: number | string): string | null {
   }
   const [, month = '', day = '', year = ''] = /^([a-z]{3,}) (\d{1,2}), (\d{4})\b/i.exec(text) ?? [];
   return calendarDate(year, month, day);
-}
-
-/** A one-line text as published, but for padding, tabs, and doubled spaces. */
-export function oneLineText(text: string): string {
-  return text.replace(/\s+/g, ' ').trim();
 }
 
 /** Texts in the order given, without padding, blank ones, or repeats. */

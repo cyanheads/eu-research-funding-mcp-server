@@ -38,6 +38,11 @@ function respell(text: string, letters: ReadonlyMap<string, string>): string {
 /** Sorts after every text that starts with the one in front of it. */
 export const LAST_CHARACTER = '\u{10FFFF}';
 
+/** A text on one line, with one space where the source has any stretch of white space. */
+export function oneLineText(text: string): string {
+  return text.replace(/\s+/g, ' ').trim();
+}
+
 /** The text without any of these characters at its end. */
 export function withoutTrailing(text: string, characters: string): string {
   let end = text.length;

@@ -12,9 +12,9 @@ import {
   callStatus,
   distinctTexts,
   isMoment,
+  Line,
   leadingStatus,
   Notice,
-  oneLineText,
   programmeCode,
   readUpdates,
   sharedDeadlineModel,
@@ -24,7 +24,7 @@ import type { CallStatus, CallUpdate } from './types.js';
 /** `type` of a grant in the list. The other records are tenders. */
 const GRANT = 1;
 
-const Coded = z.object({ abbreviation: z.string() });
+const Coded = z.object({ abbreviation: Line });
 
 /** Milliseconds since the epoch. */
 const Moment = z.number().refine(isMoment);
@@ -35,11 +35,11 @@ const CallList = z.object({
 
 /** The part of a grant's record that is read. */
 const GrantRecord = z.object({
-  identifier: z.string().trim().min(1),
-  title: z.string(),
-  callIdentifier: z.string(),
-  callTitle: z.string(),
-  frameworkProgramme: z.object({ abbreviation: z.string(), description: z.string() }),
+  identifier: Line.pipe(z.string().min(1)),
+  title: Line,
+  callIdentifier: Line,
+  callTitle: Line,
+  frameworkProgramme: z.object({ abbreviation: Line, description: Line }),
   programmeDivision: z.array(Coded).nullish(),
   status: z.object({ abbreviation: z.string() }).transform(({ abbreviation }, ctx) => {
     const status = callStatus(abbreviation);
@@ -50,7 +50,7 @@ const GrantRecord = z.object({
   plannedOpeningDateLong: Moment.nullish(),
   deadlineDatesLong: z.array(Moment).nullish(),
   deadlineModel: z.object({ abbreviation: z.string().nullish() }).nullish(),
-  topicActions: z.array(Coded.extend({ description: z.string().nullish() })).nullish(),
+  topicActions: z.array(Coded.extend({ description: Line.nullish() })).nullish(),
   topicMGAs: z.array(Coded).nullish(),
   tags: z.array(z.string()).nullish(),
   keywords: z.array(z.string()).nullish(),
@@ -157,11 +157,11 @@ function combine(records: Repeated, { day, toMarkdown }: Conversions): ListedTop
     distinctTexts(records.flatMap((record) => record[field] ?? []).map((of) => of.abbreviation));
   return {
     topic: first.identifier,
-    title: oneLineText(first.title),
-    call_code: oneLineText(first.callIdentifier),
-    call_title: oneLineText(first.callTitle),
+    title: first.title,
+    call_code: first.callIdentifier,
+    call_title: first.callTitle,
     programme: programmeCode(first.frameworkProgramme.abbreviation),
-    programme_name: oneLineText(first.frameworkProgramme.description),
+    programme_name: first.frameworkProgramme.description,
     status,
     opens: openings.length === 0 ? null : day(Math.min(...openings)),
     deadlines: [...new Set(deadlines.map((deadline) => day(deadline)))].sort(),
@@ -206,9 +206,8 @@ function actionTypeLabels(grants: Iterable<Repeated>): Map<string, string> {
   const labels = new Map<string, string>();
   for (const { topicActions } of [...grants].flat()) {
     for (const { abbreviation, description } of topicActions ?? []) {
-      const code = oneLineText(abbreviation);
-      const label = oneLineText(description ?? '');
-      if (code && (label || !labels.has(code))) labels.set(code, label || code);
+      const isBetter = description || !labels.has(abbreviation);
+      if (abbreviation && isBetter) labels.set(abbreviation, description || abbreviation);
     }
   }
   return labels;

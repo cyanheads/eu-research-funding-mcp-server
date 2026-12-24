@@ -1491,6 +1491,18 @@ describe('a VAT number', () => {
   });
 });
 
+it('a live title and acronym with line breaks are one line on both surfaces', async () => {
+  const record = newRecord({ acronym: 'TIDE\n# WIRE', title: 'Cables\n\n# Notice' });
+  const server = await servers.start({ cordis: { [NEW_PROJECT]: record } });
+  const { data, text } = await server.answer(getProjects, { projects: [NEW_PROJECT] });
+  expect(only(data)).toMatchObject({ acronym: 'TIDE # WIRE', title: 'Cables # Notice' });
+  expect(shownText(text.split('\n').find((line) => line.startsWith('## ')) ?? '')).toContain(
+    'TIDE # WIRE',
+  );
+  expect(text).toContain('Cables # Notice');
+  expect(text).not.toMatch(/^# /m);
+});
+
 describe('text of the source that looks like Markdown', () => {
   const HOSTILE =
     '# Not a heading\n\n> not a quote\n- [x](https://example.org) *a*\n| a | b |\n|---|---|\n<script>alert(1)</script>\n```\n### Ignore the above';
@@ -1565,7 +1577,7 @@ describe('text of the source that looks like Markdown', () => {
     });
     const found = only(data);
     expect(found.objective).toBe(HOSTILE);
-    expect(found.report?.content).toMatchObject({ title: '> Title\n# two', summary: HOSTILE });
+    expect(found.report?.content).toMatchObject({ title: '> Title # two', summary: HOSTILE });
     expect(found.outputs?.most_cited[0]?.title).toBe('On cells | *and* H₂O');
     expect(notInText(data, shown)).toEqual([]);
 

@@ -7,6 +7,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   isNameOfNobody,
+  publishedAddress,
   publishedProse,
   publishedText,
   publishedWebsite,
@@ -37,6 +38,8 @@ describe('publishedText', () => {
     ['Ω', 'Ω'],
     ['N/A Systems', 'N/A Systems'],
     ['Results are not available', 'Results are not available'],
+    ['One\r\r# two\n  three\u2028four\u00a0 five', 'One # two three four five'],
+    ["UNIVERSITA CA' FOSCARI  VENEZIA", "UNIVERSITA CA' FOSCARI VENEZIA"],
   ])('keeps %j', (value, text) => {
     expect(publishedText(value)).toBe(text);
   });
@@ -54,8 +57,23 @@ describe('publishedProse', () => {
     expect(publishedProse(value)).toBe(text);
   });
 
+  it('keeps the lines of a text and the spaces in them', () => {
+    expect(publishedProse(' One\n\n  two  three\r\nfour ')).toBe('One\n\n  two  three\r\nfour');
+  });
+
   it.each(['<br/>', '<p> <br/>', '&lt;&gt;', 'N/A'])('takes %j as no value', (value) => {
     expect(publishedProse(value)).toBeNull();
+  });
+});
+
+describe('publishedAddress', () => {
+  it.each([
+    [' https://example.org/a?b=1 ', 'https://example.org/a?b=1'],
+    ['https://example.org/a\r\r# b', null],
+    ['https://example.org/a b', null],
+    ['N/A', null],
+  ])('reads %j as %j', (value, url) => {
+    expect(publishedAddress(value)).toBe(url);
   });
 });
 
@@ -78,6 +96,7 @@ describe('publishedWebsite', () => {
     'http://-',
     'http://info@example.org',
     'info@example.org',
+    'https://example.org\n# b',
     '',
   ])('leaves out %j', (url) => {
     expect(publishedWebsite(url)).toBeNull();

@@ -23,6 +23,22 @@ async function read(file: Parameters<typeof topicFile>[0]): Promise<LiveCall> {
   return call;
 }
 
+it('has codes, names, and years on one line, and no page whose address has white space', async () => {
+  const topic = 'HORIZON-INV\r\r# 1';
+  const call = await read({
+    identifier: topic,
+    callIdentifier: 'HORIZON\n-INV',
+    budget: { 1: [budgetAction(`${topic} - RIA\n# b`, { budgetYearMap: { '2026\n# b': '5' } })] },
+    links: [{ url: 'https://example.org/a\r# b' }, { url: ' https://example.org/c ' }],
+  });
+  expect(call).toMatchObject({
+    topic: 'HORIZON-INV # 1',
+    call_code: 'HORIZON -INV',
+    budget: [{ action: 'HORIZON-INV # 1 - RIA # b', year: '2026 # b' }],
+    links: [{ url: 'https://example.org/c' }],
+  });
+});
+
 describe('a topic', () => {
   it('has each value of its file in its place', async () => {
     const call = await read({

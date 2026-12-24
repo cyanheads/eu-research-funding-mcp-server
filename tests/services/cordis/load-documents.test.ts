@@ -40,6 +40,22 @@ const found = (expression: string) =>
     )
     .map(({ title }) => title);
 
+it('stores titles on one line, and no address with white space inside', () => {
+  file.loadReports('HORIZON', [{ projectId: '1', title: 'One\n# two', summary: 'a\nb' }]);
+  file.loadDeliverables('HORIZON', [
+    { projectID: '1', description: 'One\r# two', url: 'https://example.org/a\r# b' },
+  ]);
+  expect(file.rows('SELECT kind, title, url FROM doc ORDER BY kind')).toEqual([
+    {
+      kind: 'deliverable',
+      title: 'One # two',
+      url: 'https://cordis.europa.eu/project/id/1/results',
+    },
+    { kind: 'report', title: 'One # two', url: 'https://cordis.europa.eu/project/id/1/reporting' },
+  ]);
+  expect(file.rows('SELECT summary FROM doc_text')).toEqual([{ summary: 'a\nb' }]);
+});
+
 describe('a deliverable', () => {
   it('has its type, description, and link', () => {
     const loaded = file.loadDeliverables('H2020', [

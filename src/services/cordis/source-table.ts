@@ -6,10 +6,15 @@
 
 import type { McpError } from '@cyanheads/mcp-ts-core/errors';
 import { isCalendarDate } from '@/services/text/dates.js';
-import { parseEuroCents } from '@/services/text/normalize.js';
+import { oneLineText, parseEuroCents } from '@/services/text/normalize.js';
 import { readCordisRows } from './cordis-rows.js';
 import { unexpectedFormat } from './load-errors.js';
-import { publishedProse, publishedText, publishedWebsite } from './source-text.js';
+import {
+  publishedAddress,
+  publishedProse,
+  publishedText,
+  publishedWebsite,
+} from './source-text.js';
 import type { ZipArchive } from './zip-reader.js';
 
 /** One record of a table. Every value is null when the source publishes none. */
@@ -24,8 +29,14 @@ export class SourceRow<Column extends string> {
     this.#values = values;
   }
 
+  /** A value of one line. */
   text(column: Column): string | null {
     return publishedText(this.#values[column]);
+  }
+
+  /** Address of a document. */
+  address(column: Column): string | null {
+    return publishedAddress(this.#values[column]);
   }
 
   /** Address of an organization's site. */
@@ -38,9 +49,9 @@ export class SourceRow<Column extends string> {
     return publishedProse(this.#values[column]);
   }
 
-  /** Text that the record cannot do without, as published. */
+  /** A value of one line that the record cannot do without. */
   required(column: Column): string {
-    const text = this.#values[column].trim();
+    const text = oneLineText(this.#values[column]);
     if (text === '') throw this.unexpected(column, 'is blank');
     return text;
   }
