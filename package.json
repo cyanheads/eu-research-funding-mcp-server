@@ -1,6 +1,6 @@
 {
   "name": "@cyanheads/eu-research-funding-mcp-server",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "mcpName": "io.github.cyanheads/eu-research-funding-mcp-server",
   "description": "Find EU funding calls, funded research projects, partners, grant totals, and publications (Funding & Tenders Portal, CORDIS, OpenAIRE) via MCP. STDIO or Streamable HTTP.",
   "type": "module",
