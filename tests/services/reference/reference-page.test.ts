@@ -3,6 +3,7 @@
  * @module tests/services/reference/reference-page.test
  */
 
+import { JsonRpcErrorCode } from '@cyanheads/mcp-ts-core/errors';
 import { describe, expect, it } from 'vitest';
 import { pageOfEntries } from '@/services/reference/reference-page.js';
 import type { ReferenceEntry } from '@/services/reference/types.js';
@@ -56,15 +57,25 @@ describe('a filter', () => {
     expect(codes(filter)).toEqual(found);
   });
 
-  it.each([null, '', '  ', '.*', '“”', '( - )'])(
-    'without a letter or digit passes all: %j',
+  it.each([null, '', '  '])('passes all when null or blank: %j', (filter) => {
+    expect(codes(filter)).toEqual(CODES);
+  });
+
+  it.each(['.*', '“”', '( - )', '???', '---', '&'])(
+    'throws empty_query when non-blank without a letter or digit: %j',
     (filter) => {
-      expect(codes(filter)).toEqual(CODES);
+      expect(() => pageOfEntries(ENTRIES, { filter, limit: 50, offset: 0 })).toThrow(
+        expect.objectContaining({
+          code: JsonRpcErrorCode.ValidationError,
+          data: { reason: 'empty_query' },
+        }),
+      );
     },
   );
 
   it('leaves out a word without one beside others', () => {
     expect(codes('culture & society')).toEqual(['HORIZON.2.10']);
+    expect(codes('??? culture')).toEqual(['HORIZON.2.10']);
   });
 });
 

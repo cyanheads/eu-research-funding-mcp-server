@@ -22,6 +22,7 @@ import {
 } from '@/services/reference/types.js';
 import { getServices, startCall } from '@/services/services.js';
 import { ShortText } from '@/services/text/input-limits.js';
+import { nameKey } from '@/services/text/normalize.js';
 import { CONTEXT_FIELDS, CONTEXT_TRAILER, type Source } from '../answer-context.js';
 import { applyCountLimit, applyOffset, nextOffset } from '../count-limit.js';
 import {
@@ -205,6 +206,7 @@ export const listReference = tool('euresearch_list_reference', {
       code: JsonRpcErrorCode.ServiceUnavailable,
       when: 'A needed dataset is still loading after the wait. loaded and loading name the datasets.',
       retryable: true,
+      thrownBy: 'service',
       recovery:
         'Repeat this call in 30 seconds. Progress is in euresearch_list_reference with topic coverage.',
     },
@@ -213,6 +215,7 @@ export const listReference = tool('euresearch_list_reference', {
       code: JsonRpcErrorCode.ServiceUnavailable,
       when: 'The last build of a needed dataset failed and no earlier copy exists.',
       retryable: true,
+      thrownBy: 'service',
       recovery:
         'See euresearch_list_reference with topic coverage for the cause and the next attempt.',
     },
@@ -221,14 +224,23 @@ export const listReference = tool('euresearch_list_reference', {
       code: JsonRpcErrorCode.ConfigurationError,
       when: 'This server cannot keep a local copy.',
       retryable: false,
+      thrownBy: 'service',
       recovery:
         'This server has no local copy, and only its operator can fix that. Use euresearch_get_projects with a grant number, euresearch_get_calls with a topic code, or euresearch_search_outputs.',
+    },
+    {
+      reason: 'empty_query',
+      code: JsonRpcErrorCode.ValidationError,
+      when: 'filter has no letters or digits.',
+      retryable: false,
+      recovery: 'Send at least one word in filter, or leave filter out to list the topic.',
     },
     {
       reason: 'limit_above_cap',
       code: JsonRpcErrorCode.ValidationError,
       when: 'A count is above its cap, on a server set to refuse it rather than lower it.',
       retryable: false,
+      thrownBy: 'service',
       recovery: 'Lower the value to the cap named in this message.',
     },
   ],
@@ -239,6 +251,9 @@ export const listReference = tool('euresearch_list_reference', {
     const { limit, notice: limitNotice } = applyCountLimit(input.limit, MAX_ENTRIES);
     const offset = applyOffset(input.offset);
     const filter = input.filter?.trim() || null;
+    if (filter !== null && nameKey(filter) === '') {
+      throw ctx.fail('empty_query', 'filter has no letters or digits.');
+    }
     const { datasets, entries, notice, source, states, total } = await readTopic(
       topic,
       { filter, limit, offset },

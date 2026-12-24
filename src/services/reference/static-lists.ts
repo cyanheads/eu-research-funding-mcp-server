@@ -176,7 +176,7 @@ export const STATIC_LISTS: Record<StaticReferenceTopic, readonly ReferenceEntry[
     entry(
       'cordis_live',
       'CORDIS, live record',
-      'One project read from the website, on the same terms.',
+      'One project, its report, or its editorial articles read from the website, on the same terms.',
     ),
     entry(
       'openaire',

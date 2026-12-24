@@ -244,11 +244,13 @@ describe('fixed lists', () => {
 describe('filter', () => {
   it.each<[Topic, string, string[]]>([
     ['countries', 'Greece', ['EL']],
+    ['countries', 'Ελλάδα', ['EL']],
     ['countries', 'cote d\u2019ivoire', ['CI']],
     ['countries', "Co\u0302te d'Ivoire", ['CI']],
     ['countries', 'GB', ['UK']],
     ['countries', 'grc', ['EL']],
     ['countries', 'Deutschland', ['DE']],
+    ['countries', '??? Greece', ['EL']],
     ['fields_of_science', 'ELECTRO', ['/23/53/373']],
     ['fields_of_science', '\u201crecycling\u201d', ['/25/67/429']],
     ['funding_schemes', 'horizon\u2013ria', ['HORIZON-RIA']],
@@ -258,6 +260,21 @@ describe('filter', () => {
     const server = await servers.start();
     const { data } = await server.answer(listReference, { topic, filter });
     expect(data.entries.map(({ code }) => code)).toEqual(codes);
+  });
+
+  it('keeps non-Latin letters, digits, codes, and mixed punctuation + words valid', async () => {
+    const server = await servers.start();
+    const accented = await server.answer(listReference, { topic: 'countries', filter: 'é' });
+    expect(accented.data.total).toBe(124);
+    expect(accented.data.applied_filters).toEqual({ topic: 'countries', filter: 'é' });
+
+    for (const filter of ['μ', '2027', '999', 'CL5-2027', 'culture & society', '??? foo']) {
+      const { data } = await server.answer(listReference, { topic: 'countries', filter });
+      expect(data.total).toBe(0);
+      expect(data.entries).toEqual([]);
+      expect(data.applied_filters).toEqual({ topic: 'countries', filter });
+      expect(data.notice).toContain('Nothing passes the filter.');
+    }
   });
 
   it('that nothing passes says what to do', async () => {
@@ -275,10 +292,58 @@ describe('filter', () => {
 
   it.each(['', '  '])('is unset when blank: %j', async (filter) => {
     const server = await servers.start();
-    const blank = await server.answer(listReference, { topic: 'roles', filter });
-    expect(blank).toEqual(await server.answer(listReference, { topic: 'roles' }));
-    expect(blank.data.total).toBe(6);
+    for (const topic of ['roles', 'programmes', 'coverage'] as const) {
+      const blank = await server.answer(listReference, { topic, filter });
+      expect(blank).toEqual(await server.answer(listReference, { topic }));
+      expect(blank.data.applied_filters).toEqual({ topic });
+    }
   });
+
+  it.each(['???', '---', '.*', '()[]', '&', '  ---  ', '\u201c\u2013\u2019'])(
+    'refuses punctuation-only filter %j with empty_query',
+    async (filter) => {
+      const server = await servers.start();
+      const failure = await server.failure(listReference, { topic: 'countries', filter });
+      expect(failure).toMatchObject({
+        code: JsonRpcErrorCode.ValidationError,
+        reason: 'empty_query',
+        data: { retryable: false },
+        hint: 'Send at least one word in filter, or leave filter out to list the topic.',
+        text: expect.stringContaining('filter has no letters or digits.'),
+      });
+      expect(failure.text).toContain(
+        'Send at least one word in filter, or leave filter out to list the topic.',
+      );
+    },
+  );
+
+  it.each([...CORDIS_TOPICS, 'action_types', ...STATIC_TOPICS, 'coverage'] as const)(
+    'refuses punctuation-only filter on %s before touching the mirror',
+    async (topic) => {
+      const server = await servers.start({ loaded: [] });
+      const failure = await server.failure(listReference, { topic, filter: '???' });
+      expect(failure).toMatchObject({
+        code: JsonRpcErrorCode.ValidationError,
+        reason: 'empty_query',
+        data: { retryable: false },
+      });
+      const states = await Promise.all(DATASETS.map(({ id }) => stateOf(server.paths, id)));
+      expect(states.filter(Boolean)).toEqual([]);
+    },
+  );
+
+  it.each(['programmes', 'action_types'] as const)(
+    'refuses punctuation-only filter on %s with empty_query even when the mirror is unusable',
+    async (topic) => {
+      const server = await servers.start({ loaded: [], unusable: true });
+      const failure = await server.failure(listReference, { topic, filter: '---' });
+      expect(failure).toMatchObject({
+        code: JsonRpcErrorCode.ValidationError,
+        reason: 'empty_query',
+        data: { retryable: false },
+      });
+    },
+  );
 });
 
 describe('pages', () => {
@@ -397,7 +462,7 @@ describe('coverage', () => {
       'projects:FP6': 'not_loaded',
     });
     expect(data.notice).toBe(
-      'Loaded: 1 of 17 datasets. Failed, with no copy to use, see the cause and the next attempt in the row: projects:FP7. Loading now: projects:HORIZON. Waiting to load: call_details and projects:H2020.',
+      'Loaded: 1 of 17 datasets. Failed, with no older copy to use (the row of each gives the cause and the next attempt): projects:FP7. Loading now: projects:HORIZON. Waiting to load: call_details and projects:H2020.',
     );
     expect(text).toContain(
       '- **projects:HORIZON**: Projects, participants, and money of Horizon Europe; status building. Loading is at step load.\n',
