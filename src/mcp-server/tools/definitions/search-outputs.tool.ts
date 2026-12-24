@@ -319,7 +319,7 @@ export const searchOutputs = tool('euresearch_search_outputs', {
     }
     const orcid = orcidText === null ? null : parseOrcid(orcidText);
     if (orcidText !== null && orcid === null) {
-      throw ctx.fail('invalid_orcid', `${orcidText} is not an ORCID iD.`);
+      throw ctx.fail('invalid_orcid', 'The value of author_orcid is not an ORCID iD.');
     }
     if (text !== null) parseQuery(text);
     const { from, to } = parseDateRange(

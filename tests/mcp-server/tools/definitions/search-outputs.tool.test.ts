@@ -746,10 +746,11 @@ describe('an author', () => {
 
   it('with a wrong iD fails, and the example of the hint works', async () => {
     const server = await servers.start({ openaire: graph(items(1)) });
-    const { code, hint, reason } = await server.failure(searchOutputs, {
+    const { code, hint, reason, text } = await server.failure(searchOutputs, {
       author_orcid: '0000-0002-1825-0098',
     });
     expect([code, reason]).toEqual([JsonRpcErrorCode.ValidationError, 'invalid_orcid']);
+    expect(`${text} ${server.logged()}`).not.toContain('1825-0098');
     const author_orcid = /\d{4}(?:-\d{4}){3}/.exec(hint ?? '')?.[0];
     const { data } = await server.answer(searchOutputs, { author_orcid });
     expect(data.total).toBe(1);
