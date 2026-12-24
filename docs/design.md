@@ -192,8 +192,10 @@ Tables are `STRICT`, so a value of the wrong type fails the load, and those with
 
 - **`ReaderPool`** (`src/services/mirror/reader-pool.ts`) starts workers from the compiled `read-worker.js`: one on stdio, three on HTTP, each created on first use. A worker owns one long-lived connection per file, with `cache_size=-65536` and `temp_store=MEMORY`.
 - **Calls** are `read(op, args, signal): Promise<Result>`. `op` is a name from a typed map shared by both sides, and arguments and results are plain JSON values. The worker looks up the operation in `CallsStore`, `CordisStore`, or the cohort compiler. A thrown `McpError` crosses as `{ code, message, data }` and is rebuilt on the other side.
-- **One worker runs one read at a time.** Waiting reads are served in order by the first free worker. A read whose signal aborts while waiting leaves the queue. One that is running finishes and its result is dropped.
-- **Deadline:** 30 s per read. A worker past it is terminated and replaced, and the call fails with `Timeout`. Queries are written in short steps, which is where a worker can be ended. A worker that crashes fails its call with `InternalError`. An error that is not an `McpError` crosses with a fixed message and without paths or caller text.
+- **One worker runs one read at a time.** Waiting reads are served in the order they came. The kinds that can take seconds (`LONG_READS` in `reader-pool.ts`: project search, report search, rankings, totals, and the two row reads) use all workers of several but one, so a short lookup waits for other short lookups only. With one worker every read has its turn.
+- **A read that is given up.** While it waits, it leaves the queue. While it runs, its result is dropped, and its worker is ended when another read needs the place, one worker for each read that waits. With no read waiting it finishes, which keeps the worker and its pages. A row read between two batches is stopped, and its worker stays.
+- **At most one, or three, threads.** The worker that follows an ended one starts when the old thread is gone. A thread ends after the step SQLite is at on Bun, and after the statement on Node, up to a few seconds in a search for very common words.
+- **Deadline:** 30 s per read. A worker past it is terminated and replaced, and the call fails with `Timeout` at once. A worker that crashes fails its call with `InternalError`. An error that is not an `McpError` crosses with a fixed message and without paths or caller text.
 - **`readRows(op, args, signal)`** yields batches of 2,000 rows, one message each, for staging (§11).
 - **Consistency:** each operation wraps its statements in one read transaction, so a reload that commits part-way cannot mix two copies in one answer. A tool that needs several operations compares the `revision` each returns and repeats once if they differ (`assertSameCopy()` and `onOneCopy()` in `src/services/mirror/one-copy.ts`). A second change in one call fails with `mirror_building`.
 - **Tests** use an in-process pool with the same interface. One test per runtime runs the real worker from `dist/`.
@@ -346,6 +348,8 @@ The child runs outside `createApp()` and writes each log record as one line of J
 
 **Inside Electron.** A desktop host can run the server in its own Electron runtime, where `process.versions.electron` is set and `process.execPath` is the desktop app. Spawning that path can open the app again, and the switch that would make it act as Node (`ELECTRON_RUN_AS_NODE`) can be disabled by the host. So when `process.versions.electron` is set, nothing is spawned: `build-runner.ts` runs the same entry file in a `node:worker_threads` worker. The dataset arrives in `workerData`, log lines and the exit code return as messages, `teardown` posts `stop` and calls `worker.terminate()` after 5 s, and the worker ends with the process. The entry file keeps its work in `buildDataset(dataset, { signal, log })` and picks its wrapper by `isMainThread`. The lock, steps, and failure rules are the same in both.
 
+**A job that hangs.** A load runs without a pause, so a job gives a sign of life at its start and every 10 s only while it waits for something, such as a download. One that gives none for 30 minutes is ended as at shutdown, by its PID, with the cause `build_overdue`, and the next dataset has its turn. The largest load takes about a minute on a laptop.
+
 **One build at a time per directory.** The child opens `build.lock.sqlite` with `busyTimeoutMs: 0` and runs `BEGIN IMMEDIATE`. A busy error from the open counts as a busy lock too, and a busy lock is tried again for 250 ms at random times, since two processes that open the file together can both find it busy. The operating system releases the lock when the process ends for any reason, so there is no expiry to manage. If the lock is busy, the child exits with code 75, and the server waits on the other process's progress. The lock handle must be held in a module-level variable and closed explicitly: on both runtimes a connection that is no longer referenced is closed by garbage collection, which drops the lock.
 
 **Several servers on one directory.** Requests are rows in `state.sqlite`, so a running build picks up what another session asked for. Each server checks for wanted datasets with no lock holder whenever it waits or finishes a child, and starts one if needed.
@@ -355,14 +359,14 @@ The child runs outside `createApp()` and writes each log record as one line of J
 ### 7.3 Steps of a build
 
 1. **Check** the source (§7.4). Stop if unchanged.
-2. **Download** to `downloads/v1/<file>.part`, with the source's `Last-Modified` and length saved beside it. CORDIS files resume with `Range` and `If-Range`; a 200 instead of a 206 restarts. The finished size must equal `Content-Length`. Then rename. Each request has 30 s to return headers and may then go 60 s without a byte. `fetchWithTimeout` bounds a whole exchange, body included, so it does not fit here: `download.ts` calls `fetch` with its own `AbortController`, reset on every chunk.
-3. **Read** the ZIP by its central directory and check each entry's CRC-32. Limits: 1 GB decompressed per entry, 2 GB per archive, 65,535 entries.
+2. **Download** to `downloads/v1/<file>.part`, with the source's `Last-Modified` and length saved beside it. CORDIS files resume with `Range` and `If-Range`; a 200 instead of a 206 restarts. The finished size must equal `Content-Length`. Then rename. A bundle above 600 MB (the largest has 182) or a call list above 300 MB (it has 132) is not loaded. Redirects are followed within `europa.eu`, five at most. Each request has 30 s to return headers and may then go 60 s without a byte. `fetchWithTimeout` bounds a whole exchange, body included, so it does not fit here: `download.ts` calls `fetch` with its own `AbortController`, reset on every chunk.
+3. **Read** the ZIP by its central directory and check each entry's CRC-32. Limits: 320 MB decompressed per entry, 2 GB per archive, 65,535 entries. The largest real ones are 79 MB, 567 MB, and 33,909.
 4. **Load** in one `BEGIN IMMEDIATE` transaction: delete the dataset's key range, insert the new rows, delete orphaned organizations, update `loaded`. Run `ANALYZE` with `analysis_limit=1000`, then checkpoint the write-ahead log.
 5. **Remove** the download.
 
 **Failures.** The step, error code, message, and next attempt are written to `state.sqlite` and logged. Retries come after 1, 5, 15, and 60 minutes, then every 6 hours. A tool call does not start an attempt early. A download that finished stays on disk when a later step fails, and the next attempt starts at step 3 after confirming the source is unchanged. It is discarded only if its size or a CRC is wrong. A dataset that has a loaded copy keeps serving it. Reading and loading are one step in the code, so `read` is only seen as the step of a failure.
 
-Causes: `source_unreachable`, `corrupt_download`, `unexpected_format`, `calls_not_loaded` (`call_details` without the list), `disk_full`, `storage_error`, `no_driver`, `database_error`, `damaged_copy`, `build_ended` (the job died before it could say why), and `unexpected_error`. A job that crashes after it wrote `done` has not failed. `state.sqlite` is checked each time it is opened, and a damaged one is replaced. A damaged data file is not, since other processes can have it open: the message says to delete the mirror directory.
+Causes: `source_unreachable`, `corrupt_download`, `unexpected_format`, `calls_not_loaded` (`call_details` without the list), `disk_full`, `storage_error`, `no_driver`, `database_error`, `damaged_copy`, `build_ended` (the job died before it could say why), `build_overdue` (it was ended after 30 minutes without a sign of life), and `unexpected_error`. A job that crashes after it wrote `done` has not failed. `state.sqlite` is checked each time it is opened, and a damaged one is replaced. A damaged data file is not, since other processes can have it open: the message says to delete the mirror directory.
 
 ### 7.4 Refresh
 
@@ -386,8 +390,8 @@ Call details run at most six requests at a time, topics without a detail first. 
 
 - Every record is one line, and some text fields are quoted twice, so standard CSV parsers misread the files. Read as bytes, split on `\n` only (text fields contain U+2028), drop a trailing `\r`, strip the outer quotes, and split on `";"`. A second pair of quotes is removed only when it wraps the whole field, not from two quotations side by side (`"A" - "B"`), and any run of quotes becomes one, since some texts were escaped twice. This parsed every row of every table in all nine programmes with the right column count.
 - A row with the wrong column count, a missing column, a side table row whose project is missing, a value that is not in its column's form, or a `project`, `organization`, or `legalBasis` table without records fails the load. None occurs today.
-- Text: white space at the ends goes. A value without a letter or digit, `N/A`, and `Not available` are null. In objectives and reports `<br/>` and `<p>` become line breaks and the five XML escapes are decoded: FP7 reports hold 2,718 `&amp;`, and "R&D" was not found in them.
-- `organizationURL` is null when it holds an e-mail address (100 rows) or a host that cannot exist (94 rows).
+- Text: a value of one line, which is every one but objectives and report texts, gets a single space for each stretch of white space in it, and loses it at its ends. 21,266 stored values had more, almost all of them doubled spaces; 150 titles had a line break. A value without a letter or digit, `N/A`, and `Not available` are null. In objectives and reports `<br/>` and `<p>` become line breaks and the five XML escapes are decoded: FP7 reports hold 2,718 `&amp;`, and "R&D" was not found in them.
+- An address with white space inside is null. No stored one has any. `organizationURL` is also null when it holds an e-mail address (100 rows) or a host that cannot exist (94 rows).
 - Decimals use a comma in some columns and a point in others. Accept both.
 - Dates are `YYYY-MM-DD`; `terminationDate` can carry a time, which is dropped.
 - Bundles differ. FP1 has no `topics.csv`, and only Horizon Europe has `policyPriorities.csv`. A missing optional table (`topics`, `euroSciVoc`, `policyPriorities`) loads as empty; a missing `project`, `organization`, or `legalBasis` fails the load. Every bundle holds a nested `documentation.zip`, which is skipped.
@@ -419,7 +423,16 @@ Call details run at most six requests at a time, topics without a detail first. 
 - `stages` comes from `deadlineModel`: `single-stage` → `single`, `two-stage` → `two`, `multiple cut-off` → `multiple_cutoffs`, anything else → null. Records or actions of one topic that name different models give null.
 - Files of topics from before 2021 keep the call's notices, such as evaluation results, only in `callDetailsJSONItem.latestInfos`, so both lists are merged.
 - `description` can be missing: null.
-- **HTML to Markdown:** `turndown` ^7.2.5 with rules of its own for tables, lists, links, and emphasis. Tables become pipe tables with the first row as the header, since the source tables have no `<th>`. A merged cell is filled once, a one-column table becomes paragraphs, and lists that are nested only by indentation are nested. Images become Markdown images, except `data:` images, which become `[embedded image, see the portal page]`. `style`, `script`, and `xml` elements are dropped. All 6,416 distinct updates converted in 1.8 s with no HTML left.
+- **HTML to Markdown:** `turndown` ^7.2.5 with rules of its own for tables, lists, links, and emphasis. Tables become pipe tables with the first row as the header, since the source tables have no `<th>`. A merged cell is filled once, a one-column table becomes paragraphs, and lists that are nested only by indentation are nested. Images become Markdown images, except `data:` images, which become `[embedded image, see the portal page]`. `style`, `script`, and `xml` elements are dropped. Preformatted text keeps its line breaks, and no text has any today. All 6,416 distinct updates converted in 1.8 s with no HTML left.
+- **Limits of the conversion**, with the largest value among 7,613 texts of the portal beside each. Past them a text keeps every word, line break, and image, and loses formatting and the addresses of links.
+
+| What | Limit | Largest today | Past the limit |
+|:--|--:|--:|:--|
+| Levels of elements nested in each other | 100 | 19 | The elements further in are left out, and what they hold stays |
+| Levels added up over a text's elements | 500,000 | 12,859 | The rest of the text is plain, line by line |
+| Places that a text's merged cells cover | 10,000 | 126 | The cell covers one place |
+| Places up to which a table's rows are filled up | 10,000 | 1,980 | Rows end at their last text, which Markdown reads the same |
+| Level of an item in the editor's flat lists | 20 | 2 | The item stands on level 20 |
 
 ### 7.7 Without a working SQLite driver
 
@@ -603,7 +616,7 @@ A blank optional string means unset on every tool. Nested objects are strict. No
 
 The schemas and Markdown renderers of these fields are in `src/mcp-server/tools/answer-context.ts`, the same for every tool. Required enrichment fields are written before the handler branches.
 
-**Text.** Source strings are returned as published in `structuredContent`; HTML is returned as the Markdown it converts to. In `format()`, one-line values go through `escapeMarkdownInline`, links through `markdownLink` (in a table cell with a bare `|` of the address as `\|`, which reads back as `|`), and long texts (description, conditions, updates, objective, report) are block-quoted, with plain text escaped line by line and converted Markdown left as Markdown. Nothing is escaped twice, and both surfaces carry the same data.
+**Text.** Source strings are returned as published in `structuredContent`, with titles, names, codes, and other values of one line on a single line, which each source's mapping sees to; HTML is returned as the Markdown it converts to. In `format()`, one-line values go through `escapeMarkdownInline`, links through `markdownLink` (in a table cell with a bare `|` of the address as `\|`, which reads back as `|`), and long texts (description, conditions, updates, objective, report) are block-quoted at every line ending of Markdown (`\n`, `\r`, and both together), with plain text escaped line by line and converted Markdown left as Markdown. Nothing is escaped twice, and both surfaces carry the same data.
 
 **Telling absences apart.** Each case has its own signal, on every tool:
 
@@ -835,7 +848,7 @@ A participant filter or participant-level key switches money from whole grants t
 
 Groups sort by amount, then project count; a year grouping sorts by year. `groups_overlap` is true for `field_of_science`, `policy_priority`, and `topic`, where a project can be in several groups. A `null` code is the group with no published value. With a participant-level key, one project counts in every group it has a participant in; the notice says so. `total_cost_eur` sums whole projects and is given only at project level.
 
-**Errors:** the shared set except `rate_limited`, plus, only with staging on: `cohort_too_large_to_stage` (ValidationError: "Narrow the filters, for example to one programme, and call again with stage set to true."), `staging_unavailable` (ConfigurationError, when the DuckDB engine cannot load: "Repeat the call without stage and use group_by instead."), `canvas_not_found` ("Repeat the call with stage set to true and without canvas_id.", since repeating it with the ID would fail again), and `canvas_capacity_exhausted` (RateLimited, `thrownBy: 'service'`: "Pass the canvas_id of an earlier staged result, or repeat the call without stage.").
+**Errors:** the shared set except `rate_limited`, plus, only with staging on: `cohort_too_large_to_stage` (ValidationError: "Narrow the filters, for example to one programme, and call again with stage set to true."), `staging_unavailable` (ConfigurationError, when the DuckDB engine cannot load: "Repeat the call without stage and use group_by instead."), `canvas_not_found` ("Repeat the call with stage set to true and without canvas_id.", since repeating it with the ID would fail again), and `canvas_capacity_exhausted` (RateLimited, `thrownBy: 'service'`, only while every canvas is in use: "Repeat the call in a few seconds, or pass the canvas_id of an earlier staged result.").
 
 **Notices** beyond the shared ones: money published for under 90% of the amounts, by programme, or else how many of the groups shown fall short of that; total cost published for under 90% of projects, which then cannot be set against the EU contribution; why groups do not add up; and a grouping by a value that older programmes do not publish, whose projects are nearly all in the group "Not published".
 
@@ -909,10 +922,10 @@ OpenAIRE has namesakes too. When several reviewed records fit, the call fails wi
 Present only with staging on (§1).
 
 - `euresearch_dataframe_describe`: `canvas_id`. Returns `tables[]` with name, row count, and columns (name, engine type, meaning), plus `money_note`, `applied_filters`, `programmes_covered`, `mirror_as_of`, `expires_at`. The last staging call stored the filters, programmes, and dates in `ctx.state` under `canvas/<canvas_id>` with a TTL of 7 days, the longest a canvas lives.
-- `euresearch_dataframe_query`: `canvas_id`, `sql` (one SELECT, up to 10,000 characters), `limit` (100, cap 1,000, passed as `rowLimit`). Runs with `denySystemCatalogs: true` and `signal: AbortSignal.any([ctx.signal, AbortSignal.timeout(20_000)])`. Returns `rows`, `row_count`, `truncated`, `columns`, which are the keys of the rows: the engine numbers a repeated name, as in `project_id:1`. `truncated` says that more rows exist; the notice says to add `ORDER BY` with `LIMIT` and `OFFSET`, or to aggregate.
+- `euresearch_dataframe_query`: `canvas_id`, `sql` (one SELECT, up to 10,000 characters), `limit` (100, cap 1,000, passed as `rowLimit`). `querySql()` runs it within the limits of §11. Returns `rows`, `row_count`, `truncated`, `columns`, which are the keys of the rows: the engine numbers a repeated name, as in `project_id_1`. `truncated` says that more rows exist; the notice says to add `ORDER BY` with `LIMIT` and `OFFSET`, or to aggregate.
 - `euresearch_dataframe_drop`: `canvas_id`. Returns `dropped`.
 
-**Errors:** `canvas_not_found` (NotFound: "Stage the data again with euresearch_analyze_funding and stage set to true."), `missing_table` (NotFound: "List the staged tables with euresearch_dataframe_describe."), `query_timeout` (Timeout: "Filter or aggregate the staged tables further, then run euresearch_dataframe_query again."; raised when the 20 s signal fired and `ctx.signal` did not), and `invalid_sql`, `sql_parse_error`, `multi_statement`, `non_select_statement`, `sql_read_only`, `denied_function`, `denied_function_in_plan`, `plan_operator_not_allowed`, `sql_execution_error`, `system_catalog_access` (ValidationError, `thrownBy: 'service'`, with the framework's hints). On `drop`, a missing canvas returns `dropped: false`. The framework's canvas errors carry a hint of their own, which knows none of these tools; `leaveHintToTool()` takes it off, so that the recovery declared by the tool is sent.
+**Errors:** `canvas_not_found` (NotFound: "Stage the data again with euresearch_analyze_funding and stage set to true."), `missing_table` (NotFound: "List the staged tables with euresearch_dataframe_describe."), `query_timeout` (Timeout: "Filter or aggregate the staged tables further, then run euresearch_dataframe_query again."; raised when the 20 s signal fired and `ctx.signal` did not, or when the query had no turn, with the hint to send it again), `query_too_large` and `result_too_large` (ValidationError, §11), `denied_function` (ValidationError, with what to write instead), and `invalid_sql`, `sql_parse_error`, `multi_statement`, `non_select_statement`, `sql_read_only`, `denied_function_in_plan`, `plan_operator_not_allowed`, `sql_execution_error`, `system_catalog_access` (ValidationError, `thrownBy: 'service'`, with the framework's hints). On `drop`, a missing canvas returns `dropped: false`. The framework's canvas errors carry a hint of their own, which knows none of these tools; `leaveHintToTool()` takes it off, so that the recovery declared by the tool is sent.
 
 ## 11. Canvas
 
@@ -928,6 +941,24 @@ With a participant filter, `participations` holds the matching rows only; the no
 **Limits:** 65,000 projects and 350,000 participations, which holds H2020 and Horizon Europe together (60,017 and 331,808). Above either, nothing is staged and the call fails with `cohort_too_large_to_stage`. The counts are known before any row is read.
 
 **How.** `stageCohort()` passes `registerTable` an async iterable over `ReaderPool.readRows`. Rows arrive in batches of 2,000, so the serving thread is free between them. Staging the full limit this way was run on Bun and Node. `signal: ctx.signal` goes to both sides. A canvas holds the tables of one whole cohort or none, so that no query joins the tables of two. One that the caller named is emptied before anything is written to it, and when staging fails it stays empty, which `describe` says; a canvas that this call created is dropped. Calls that name the same canvas run one after another, since a failed one would otherwise delete the tables of the other. The engine is checked first, so `staging_unavailable` comes before `canvas_not_found`.
+
+**Room.** Every tool reaches a canvas through `useCanvas()` in `canvas-room.ts`, which keeps them in the order of their last use. When there are as many as there can be, a new one takes the place of the one unused for longest, and whoever comes back to that one gets `canvas_not_found`. A canvas that a call is using stays, and only when all are in use does staging fail, with `canvas_capacity_exhausted`. `expires_at` is therefore the time until which tables are kept if nothing uses them and no newer ones need the room, and its descriptions say so.
+
+**One statement.** `checkSql()` reads the engine's own parse of the SQL (`json_serialize_sql`) before the statement is prepared:
+
+| What | Limit |
+|:--|:--|
+| Functions and types | Those in `sql-functions.ts`, by what each gives back. Any other is `denied_function`, with what to write instead |
+| Other parts of SQL that are `denied_function` | Lambdas, `COLUMNS(...)` and a star inside an expression, structs, a whole table as a value, and lists collected with `OVER` |
+| Written out, with aliases, subqueries, and common table expressions counted wherever they are used | 10,000 expressions, 64 SELECTs and tables. Each way of grouping in `CUBE`, `ROLLUP`, or `GROUPING SETS` counts as a SELECT |
+| Text that one row gives rise to | 100,000 bytes, from the longest text in each staged column |
+| A text or list collected inside a subquery or another function | 15,000 bytes, checked as it is made. The partners of the largest project take 8,227 |
+| Rows returned | 2 MB, added up as text by the engine while it makes them, and then measured as JSON. The 1,000 longest rows of a join of both tables with every column take 1.1 MB |
+| Statements at a time | 2 over all callers, 100 waiting, each within 20 s of its call |
+
+An allowlist was chosen over a list of refused names, because a function that is new in the engine then stays out until somebody has looked at it. Rows are never left out for size: above 2 MB the call fails with `result_too_large`. `string_agg` or `list` as a column of its own in the outermost SELECT has only that limit. For the others, those in a `UNION` included, the statement is written again from its parse with a check around each, so the same SQL gives the same rows and column names.
+
+`COLUMNS(...)` and structs are left out because these two tables have few columns, which can be named, and every row comes back as an object anyway. The SQL is brought into Unicode form NFC, which the tables have except for three values, so an accent pasted as two characters matches. `invalid_sql` on SQL with curly quotes says to use straight ones.
 
 **Response.** `staged.next_step`, on both surfaces: "Call euresearch_dataframe_describe with this canvas_id for the columns, then euresearch_dataframe_query to run SQL." The framework manages IDs, expiry, and the read-only gate. Tables hold no VAT number and no address. `organization_id` is the same in every row of one organization, also where its early rows have no PIC, so `count(DISTINCT organization_id)` is what the totals count. It holds for this canvas only, and its description says to pass `pic` or the name to other tools.
 
@@ -947,7 +978,7 @@ With a participant filter, `participations` holds the matching rows only; the no
 
 ### 12.1 HTTP clients
 
-All use `fetchWithTimeout` inside `withRetry` with `ctx.signal`, two retries on 429, 5xx, timeouts, and network errors, and a total deadline of 25 s or what is left of the call's 50 s (§7.1), whichever is less. The hosts are constants. Responses are parsed with Zod schemas that accept missing fields. An HTML body where JSON is expected is a transient failure when the status is 2xx; both sites answer 404 with an HTML page.
+All use `fetchWithTimeout` inside `withRetry` with `ctx.signal`, two retries on 429, 5xx, timeouts, and network errors, and a total deadline of 25 s or what is left of the call's 50 s (§7.1), whichever is less. The hosts are constants. Responses are parsed with Zod schemas that accept missing fields. An HTML body where JSON is expected is a transient failure when the status is 2xx; both sites answer 404 with an HTML page. A body is read up to 100 MB. The largest one measured, a page of 100 papers by a large physics collaboration, has 25 MB.
 
 **CORDIS live record.** Facts differ in place from the CSV: programme, topic, and parts are in `relations.associations[]` (`contenttype: programme`, told apart by `attributes.type`: `relatedLegalBasis`, `relatedTopic`), calls likewise (`relatedMasterCall`, `relatedSubCall`), the scheme and policy weights in `relations.categories[]`. Participants are `contenttype: organization` with role in `attributes.type`, money in `attributes`, and `attributes.terminated` for an ended participation. The programme code is `frameworkProgramme` on any `programme` association. Money is in `ecContribution`, `netEcContribution`, and `totalCost`. Deliverables are `contenttype: result` entries whose `relations.categories[]` hold `deliverable`, with `title`, `description`, the type in the category classified `deliverableType`, and the file in `relations.associations[].physUrl`. Records before FP7 have no PIC, VAT number, or money. A `result` in the collection `pubsum` is a report, which sets `available.report` (agrees with the bulk files on 28 of 28 projects). Deliverables are returned for H2020 and Horizon Europe only. The mapper keeps only the fields allowed in §13. The rules of §6.2 apply by programme.
 
@@ -960,7 +991,7 @@ All use `fetchWithTimeout` inside `withRetry` with `ctx.signal`, two retries on 
 - **ORCID:** a check digit of `X` matched only in lower case when tried, so an iD ending in X is sent in both forms, joined with `OR` (confirmed on three iDs).
 - **Access rights** return as `OPEN` for records filed as `Open Access` and as `Open Source`, so the filter asks for both. A table maps the codes to the documented labels.
 - **Identifiers:** a merged organization record lists the ROR, ISNI, and Wikidata IDs of all its institutions, so each is a list. `doi` falls back to an instance's alternate identifier, which a fifth of products need.
-- **Odd records:** a product without a title gets a text that says so. One without an ID or of an unknown type is left off the page and logged as a count; `total` stays OpenAIRE's.
+- **Odd records:** a product without a title gets a text that says so. Every value but the abstract is one line, and an address with white space inside is passed over for the next copy's. One without an ID or of an unknown type is left off the page and logged as a count; `total` stays OpenAIRE's.
 - **Affiliation:** an organization with an OpenAIRE record uses `relOrganizationId`; one with only a ROR ID uses `rorId`.
 - **Paging:** by page number. OpenAIRE's own cursor returns every sort in record-ID order, checked for each one. `next_cursor` is this server's: products served plus a digest of the filters, so one used with other filters fails as `invalid_cursor`. It is left out at the end, and OpenAIRE's limit of 10,000 products per search ends it earlier.
 - **Trimming:** a page of 100 products is about 2.6 MB upstream and has no field selection. The client maps records to the output shape and drops the rest before caching.
@@ -977,7 +1008,7 @@ Some participants are individuals, listed under their own name with a street add
 |:--|:--|:--|:--|
 | `projectID`, `role`, `order` | yes | yes | The participation |
 | `organisationID` (PIC) | yes | yes | The identifier other tools take |
-| `name`, `shortName` | yes | yes | Who received public money |
+| `name`, `shortName` | yes, except a `shortName` that gives the VAT number | yes | Who received public money |
 | `country`, `city`, `nutsCode` | yes | yes | Place filters; region level |
 | `activityType`, `SME` | yes | yes | Filters and grouping |
 | `organizationURL` | yes | yes, as `website` | The organization's public site |
@@ -1001,13 +1032,16 @@ The same columns are dropped from the live CORDIS record before it leaves the cl
 | `EURESEARCH_DATAFRAME_DROP_ENABLED` | `false` | Register the drop tool | yes | no | no |
 | `OPENAIRE_CLIENT_ID` | — | OpenAIRE service client ID | yes | `user_config`, default `""` | as above |
 | `OPENAIRE_CLIENT_SECRET` | — | OpenAIRE service client secret | yes, `isSecret` | `user_config`, `sensitive`, default `""` | as above, `sensitive` |
-| `CANVAS_PROVIDER_TYPE` | `duckdb` (this server's default; the framework's is `none`) | `none` turns SQL staging off (§1) | yes, default `duckdb` | `mcp_config.env`, fixed `none` | no |
+| `CANVAS_PROVIDER_TYPE` | `duckdb` (the framework's is `none`) | `none` turns SQL staging off (§1) | yes, default `duckdb` | `mcp_config.env`, fixed `none` | no |
+| `CANVAS_MAX_CANVASES_PER_TENANT` | `10` (500) | Staged canvases at a time; a new one takes the place of the one unused longest (§11) | yes | no | no |
+| `CANVAS_TTL_MS` | `3600000` (24 hours) | How long staged tables are kept after their last use | yes | no | no |
+| `CANVAS_DEFAULT_MEMORY_LIMIT_MB` | `256` (1,024) | Memory limit of the engine for each canvas. The largest cohort, 60,017 projects with 331,808 participations, is staged and queried within it | yes | no | no |
 
 Booleans use `z.stringbool()`. Blank values and unsubstituted `${…}` placeholders read as unset. `plugin.json` and `mcp.json` name no user-supplied variable. Timeouts, caps, and wait times are constants, not settings.
 
 `createApp()` receives `name` and `title` (both `eu-research-funding-mcp-server`), `usageReporting: { endpoint: 'https://telemetry.cyanheads.com/v1/reports' }`, `instructions`, `sessionMode: 'stateless'`, `skills: 'skills'` (§17), `setup`, `teardown`, and `tools: buildTools({ staging, drop })`. `setup` calls `startServices()` in `src/services/start-services.ts`, which creates every service, stores the canvas accessor, and starts `MirrorManager`. `teardown` calls the function it returned, which stops the manager, then the reader workers. The instructions are in `src/mcp-server/instructions.ts`. There is no `websiteUrl`.
 
-**Canvas default.** The framework reads `CANVAS_PROVIDER_TYPE` from the environment inside `createApp()`, and has no option for it. `ServerConfigSchema` declares `canvasProvider: z.enum(['duckdb', 'none']).default('duckdb')` mapped to that variable. `src/index.ts` calls `getServerConfig()` first, which also loads `.env`, writes the result back to `process.env.CANVAS_PROVIDER_TYPE`, and then calls `createApp()`, which parses its config again because `name` is set. Writing the default before `getServerConfig()` would override a value in `.env`. This early read is outside the startup banner, so `index.ts` catches a `ConfigurationError`, prints its message to stderr, and exits with 1.
+**Canvas defaults.** The framework reads the four `CANVAS_*` variables from the environment inside `createApp()`, has defaults of its own (in brackets above), and has no option for them. `ServerConfigSchema` declares them with this server's defaults. `src/index.ts` calls `getServerConfig()` first, which also loads `.env`, writes the results back to `process.env`, and then calls `createApp()`, which parses its config again because `name` is set. Writing the default before `getServerConfig()` would override a value in `.env`. This early read is outside the startup banner, so `index.ts` catches a `ConfigurationError`, prints its message to stderr, and exits with 1.
 
 ## 15. Packaging
 

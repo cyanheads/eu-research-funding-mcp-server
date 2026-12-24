@@ -1,6 +1,6 @@
 # eu-research-funding-mcp-server - Directory Structure
 
-Generated on: 2026-12-24 12:37:51
+Generated on: 2026-12-24 14:38:07
 
 ```text
 eu-research-funding-mcp-server/
@@ -202,10 +202,17 @@ eu-research-funding-mcp-server/
 │   │   │   ├── load-calls.ts
 │   │   │   ├── portal-client.ts
 │   │   │   ├── portal-fields.ts
+│   │   │   ├── source-html.ts
 │   │   │   ├── topic-details.ts
 │   │   │   └── types.ts
 │   │   ├── canvas/
 │   │   │   ├── canvas-accessor.ts
+│   │   │   ├── canvas-room.ts
+│   │   │   ├── sql-functions.ts
+│   │   │   ├── sql-guard.ts
+│   │   │   ├── sql-query.ts
+│   │   │   ├── sql-refusals.ts
+│   │   │   ├── sql-size.ts
 │   │   │   ├── stage-cohort.ts
 │   │   │   ├── staged-context.ts
 │   │   │   └── types.ts
@@ -265,6 +272,7 @@ eu-research-funding-mcp-server/
 │   │   │   ├── dataset-loaders.ts
 │   │   │   ├── download-files.ts
 │   │   │   ├── download.ts
+│   │   │   ├── live-answer.ts
 │   │   │   ├── loaded-datasets.ts
 │   │   │   ├── mirror-directory.ts
 │   │   │   ├── mirror-errors.ts
@@ -314,6 +322,7 @@ eu-research-funding-mcp-server/
 │   │   │   ├── city-names.ts
 │   │   │   ├── dates.ts
 │   │   │   ├── fts-query.ts
+│   │   │   ├── input-limits.ts
 │   │   │   ├── normalize.ts
 │   │   │   ├── porter-stem.ts
 │   │   │   ├── snippet.ts
@@ -333,7 +342,8 @@ eu-research-funding-mcp-server/
 │   │   └── redirected-job.ts
 │   ├── fuzz/
 │   │   ├── openaire-paging.fuzz.test.ts
-│   │   └── text-search.fuzz.test.ts
+│   │   ├── text-search.fuzz.test.ts
+│   │   └── tools.fuzz.test.ts
 │   ├── helpers/
 │   │   ├── calls-file.ts
 │   │   ├── captured-text.ts
@@ -393,7 +403,8 @@ eu-research-funding-mcp-server/
 │   │       ├── notices.test.ts
 │   │       ├── orcid.test.ts
 │   │       ├── plain-text.test.ts
-│   │       └── project-output.test.ts
+│   │       ├── project-output.test.ts
+│   │       └── text-blocks.test.ts
 │   └── services/
 │       ├── calls/
 │       │   ├── call-search.test.ts
@@ -405,6 +416,8 @@ eu-research-funding-mcp-server/
 │       │   ├── load-calls.test.ts
 │       │   ├── portal-client.test.ts
 │       │   └── topic-details.test.ts
+│       ├── canvas/
+│       │   └── sql-query.test.ts
 │       ├── cohort/
 │       │   ├── funding-groups.test.ts
 │       │   ├── money.test.ts
@@ -435,6 +448,7 @@ eu-research-funding-mcp-server/
 │       │   └── zip-reader.test.ts
 │       ├── mirror/
 │       │   ├── build-failure.test.ts
+│       │   ├── build-job.test.ts
 │       │   ├── build-lock.test.ts
 │       │   ├── build-queue.test.ts
 │       │   ├── build-runner.test.ts
@@ -474,7 +488,8 @@ eu-research-funding-mcp-server/
 │       │   ├── fts-query.test.ts
 │       │   ├── normalize.test.ts
 │       │   ├── porter-stem.test.ts
-│       │   └── snippet.test.ts
+│       │   ├── snippet.test.ts
+│       │   └── topic-code.test.ts
 │       └── services.test.ts
 ├── .dockerignore
 ├── .env.example

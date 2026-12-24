@@ -6,8 +6,8 @@
 import { serializationError } from '@cyanheads/mcp-ts-core/errors';
 
 /**
- * Longest body that is read. The largest are pages of 100 papers that name hundreds of authors each,
- * of up to 50 MB.
+ * Longest body that is read. The largest one measured has 25 MB: a page of 100 papers that name
+ * hundreds of authors each.
  */
 export const MAX_ANSWER_BYTES = 100_000_000;
 
