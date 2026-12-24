@@ -86,6 +86,47 @@ describe('an answer', () => {
   });
 });
 
+describe('a redirect', () => {
+  const to = (location: string, status = 302) =>
+    new Response('Over there.', { status, headers: { location } });
+  const DATA = 'https://ec.europa.eu/other/file.zip';
+
+  it('is followed to another address of the EU, with the same method and headers', async () => {
+    const upstream = answerRequests(to(DATA), to('/final.zip', 308), (request) =>
+      sourceAnswer(request, {}, ['content']),
+    );
+    const answer = await ask({ headers: { range: 'bytes=4-' } });
+    expect(await text(answer.body())).toBe('content');
+    expect(upstream.calls.map(({ request }) => request.url)).toEqual([
+      URL_,
+      DATA,
+      'https://ec.europa.eu/final.zip',
+    ]);
+    expect(upstream.calls.at(-1)?.request.headers.get('range')).toBe('bytes=4-');
+  });
+
+  it.each([
+    'https://files.example/data.zip',
+    'https://europa.eu.example/data.zip',
+    'https://noteuropa.eu/data.zip',
+    'http://cordis.europa.eu/data.zip',
+    'http://127.0.0.1:8080/',
+  ])('to %s is not followed', async (location) => {
+    const upstream = answerRequests(to(location));
+    const { host } = new URL(location);
+    expect(await failureOf(ask())).toMatchObject(
+      unreachable(`it redirected to ${host}, which is not an address of the EU`),
+    );
+    expect(upstream.calls).toHaveLength(1);
+  });
+
+  it('is not followed for the sixth time', async () => {
+    const upstream = answerRequests(...Array.from({ length: 6 }, () => () => to(DATA)));
+    expect(await failureOf(ask())).toMatchObject(unreachable('it redirected more than 5 times'));
+    expect(upstream.calls).toHaveLength(6);
+  });
+});
+
 describe('silence', () => {
   it('ends a request 30 seconds after it was sent when no headers arrive', async () => {
     answerRequests(noAnswer);

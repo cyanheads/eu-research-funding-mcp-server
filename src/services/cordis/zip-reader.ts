@@ -8,11 +8,14 @@ import { crc32, inflateRawSync } from 'node:zlib';
 import { notFound } from '@cyanheads/mcp-ts-core/errors';
 import { corruptDownload, unexpectedFormat } from './load-errors.js';
 
-/** Largest archive this reader accepts. Sizes are decompressed bytes. */
+/**
+ * Largest archive this reader accepts. Sizes are decompressed bytes. Of the real ones, the largest
+ * table has 79 MB, the largest archive 567 MB, and the one with most files 33,909.
+ */
 const ZIP_LIMITS = {
   archiveBytes: 2 * 1024 ** 3,
   entries: 65_535,
-  entryBytes: 1024 ** 3,
+  entryBytes: 320 * 1024 ** 2,
 } as const;
 
 export interface ZipEntry {

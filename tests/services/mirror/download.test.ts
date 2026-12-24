@@ -524,3 +524,43 @@ describe('removeDownload', () => {
     expect(filesThere()).toEqual({ 'cordis-h2020projects-csv.zip': 'Another one.' });
   });
 });
+
+describe('a file above the size limit of its dataset', () => {
+  const TOO_LARGE = {
+    code: JsonRpcErrorCode.SerializationError,
+    data: { reason: 'unexpected_format' },
+  };
+  const limited = (id: string, maxBytes: number) => ({ dataset: { ...dataset(id), maxBytes } });
+
+  it('is not fetched when the source says how large it is', async () => {
+    let isRead = false;
+    const read = () => {
+      isRead = true;
+    };
+    answerRequests(odd([read, FILE], { 'content-length': 700_000_000, 'last-modified': MONDAY }));
+    await expect(downloadBundle()).rejects.toMatchObject({
+      ...TOO_LARGE,
+      message: 'The file from cordis.europa.eu is larger than 600 MB, the most that is loaded.',
+    });
+    expect(isRead).toBe(false);
+    expect(filesThere()).toEqual({});
+  });
+
+  it('is fetched no further than that when the source does not say', async () => {
+    let isReadOn = false;
+    const readOn = () => {
+      isReadOn = true;
+    };
+    const parts = [FILE.slice(0, 20), FILE.slice(20), readOn, 'And more.'];
+    answerRequests(odd(parts, { 'last-modified': MONDAY }));
+    await expect(downloadBundle(limited('projects:HORIZON', 29))).rejects.toMatchObject(TOO_LARGE);
+    expect(isReadOn).toBe(false);
+    expect(filesThere()).toEqual({});
+  });
+
+  it('is fetched whole when it has exactly that size', async () => {
+    answerRequests(odd([FILE], { 'last-modified': MONDAY }));
+    await downloadBundle(limited('projects:HORIZON', 30));
+    expect(filesThere()[BUNDLE]).toBe(FILE);
+  });
+});

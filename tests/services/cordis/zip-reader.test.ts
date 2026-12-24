@@ -152,15 +152,16 @@ describe('an archive in a form that the reader does not know', () => {
   });
 
   it('is not fetched again when a file or all of them are above the size limits', () => {
-    const [half, whole] = [600 * 1024 ** 2, 1024 ** 3];
+    const MB = 1024 ** 2;
     const sizes = (...all: number[]) =>
       zipOf(Object.fromEntries(all.map((_, n) => [`${n}.csv`, 'x'])), {
         directory: Object.fromEntries(all.map((size, n) => [`${n}.csv`, { size }])),
       });
-    expect(open(sizes(whole, whole)).entries).toHaveLength(2);
-    expect(failure(sizes(whole + 1))).toMatchObject(UNEXPECTED);
-    expect(open(sizes(half, half, half)).entries).toHaveLength(3);
-    expect(failure(sizes(half, half, half, half))).toMatchObject(UNEXPECTED);
+    expect(open(sizes(320 * MB, 320 * MB)).entries).toHaveLength(2);
+    expect(failure(sizes(320 * MB + 1))).toMatchObject(UNEXPECTED);
+    const eight = Array.from({ length: 8 }, () => 256 * MB);
+    expect(open(sizes(...eight)).entries).toHaveLength(8);
+    expect(failure(sizes(...eight, 1))).toMatchObject(UNEXPECTED);
   });
 });
 

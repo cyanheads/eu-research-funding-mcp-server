@@ -9,7 +9,7 @@
  */
 
 import { mkdir, open } from 'node:fs/promises';
-import { serializationError } from '@cyanheads/mcp-ts-core/errors';
+import { type McpError, serializationError } from '@cyanheads/mcp-ts-core/errors';
 import { type DownloadFiles, filesOfDataset, type KeptFile } from './download-files.js';
 import type { Dataset } from './programmes.js';
 import {
@@ -43,6 +43,7 @@ export interface Download {
 /** A request with everything that its steps need. */
 interface Source extends DownloadRequest {
   readonly files: DownloadFiles;
+  readonly maxBytes: number;
   readonly url: string;
 }
 
@@ -62,23 +63,40 @@ interface Transfer {
   readonly version: SourceVersion;
 }
 
+/** Deletes what there is of a file above the limit, and returns the error to throw. */
+async function refuseTooLarge({ files, maxBytes, url }: Source): Promise<McpError> {
+  await files.discard();
+  return serializationError(
+    `The file from ${new URL(url).host} is larger than ${maxBytes / 1_000_000} MB, the most that is loaded.`,
+    { reason: 'unexpected_format' },
+  );
+}
+
 /**
  * Writes a body to disk. What has arrived stays there when the source stops sending, and a file of
- * the wrong size is deleted.
+ * the wrong size or above the limit is deleted.
  */
 async function store(source: Source, answer: SourceAnswer, transfer: Transfer): Promise<Download> {
-  const { files, onTransfer, url } = source;
+  const { files, maxBytes, onTransfer, url } = source;
   const { behind, length, version } = transfer;
+  if (length !== null && length > maxBytes) {
+    await answer.discard();
+    throw await refuseTooLarge(source);
+  }
   await onTransfer?.();
   if (!behind) await files.startOver({ ...version, length });
   const file = await open(files.partialPath, behind ? 'a' : 'w');
-  let size: number;
+  let size = behind?.size ?? 0;
   try {
-    for await (const chunk of answer.body()) await file.appendFile(chunk);
-    ({ size } = await file.stat());
+    for await (const chunk of answer.body()) {
+      size += chunk.length;
+      if (size > maxBytes) break;
+      await file.appendFile(chunk);
+    }
   } finally {
     await file.close();
   }
+  if (size > maxBytes) throw await refuseTooLarge(source);
   if (length !== null && size !== length) {
     await files.discard();
     throw serializationError(
@@ -203,16 +221,17 @@ async function downloadCallList(source: Source): Promise<Download | null> {
  *
  * Rejects with `ServiceUnavailable`, reason `source_unreachable`, when the source cannot be read or
  * stops sending, with `SerializationError`, reason `corrupt_download`, when the finished size is
- * wrong, and with the signal's reason when it aborts.
+ * wrong, or `unexpected_format`, when it is above the limit of the dataset, and with the signal's
+ * reason when it aborts.
  */
 export async function downloadSource(request: DownloadRequest): Promise<Download | null> {
   const { dataset, directory } = request;
   const files = filesOfDataset(dataset, directory);
-  if (dataset.url === null || files === null) {
+  if (dataset.url === null || dataset.maxBytes === null || files === null) {
     throw new Error(`${dataset.id} is not read from a single file.`);
   }
   await mkdir(directory, { recursive: true });
-  const source: Source = { ...request, files, url: dataset.url };
+  const source: Source = { ...request, files, maxBytes: dataset.maxBytes, url: dataset.url };
   return dataset.kind === 'calls' ? downloadCallList(source) : downloadBundle(source);
 }
 

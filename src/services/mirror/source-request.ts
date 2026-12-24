@@ -4,7 +4,7 @@
  * @module services/mirror/source-request
  */
 
-import { type McpError, serviceUnavailable } from '@cyanheads/mcp-ts-core/errors';
+import { McpError, serviceUnavailable } from '@cyanheads/mcp-ts-core/errors';
 import { errorCode } from './build-failure.js';
 import type { SourceVersion } from './types.js';
 
@@ -13,6 +13,11 @@ const HEADERS_TIMEOUT_MS = 30_000;
 
 /** Longest wait for the next part of a body. */
 const IDLE_TIMEOUT_MS = 60_000;
+
+const REDIRECT_STATUSES = [301, 302, 303, 307, 308];
+
+/** Most redirects that a request follows. */
+const MAX_REDIRECTS = 5;
 
 export interface SourceRequest {
   /** Statuses the caller deals with. Any other one counts as a failure of the source. */
@@ -41,6 +46,31 @@ function sourceUnreachable(url: string, problem: string, cause?: unknown): McpEr
   );
 }
 
+/** Whether an address belongs to the EU, as those of every source do. */
+function isAddressOfEu({ hostname, protocol }: URL): boolean {
+  return protocol === 'https:' && (hostname === 'europa.eu' || hostname.endsWith('.europa.eu'));
+}
+
+/** `fetch` that follows redirects within the addresses of the EU. */
+async function fetchFromEu(url: string, init: RequestInit): Promise<Response> {
+  let address = url;
+  for (let redirects = 0; redirects <= MAX_REDIRECTS; redirects++) {
+    const response = await fetch(address, { ...init, redirect: 'manual' });
+    const location = response.headers.get('location');
+    if (!REDIRECT_STATUSES.includes(response.status) || location === null) return response;
+    await response.body?.cancel();
+    const next = new URL(location, address);
+    if (!isAddressOfEu(next)) {
+      throw sourceUnreachable(
+        url,
+        `it redirected to ${next.host}, which is not an address of the EU`,
+      );
+    }
+    address = next.href;
+  }
+  throw sourceUnreachable(url, `it redirected more than ${MAX_REDIRECTS} times`);
+}
+
 /** Ends a request when nothing arrives for a while. */
 class SilenceTimer {
   readonly #controller = new AbortController();
@@ -59,11 +89,12 @@ class SilenceTimer {
 }
 
 /**
- * Sends a request and resolves with the headers of the answer.
+ * Sends a request and resolves with the headers of the answer. Redirects are followed within the
+ * addresses of the EU.
  *
  * Rejects with `ServiceUnavailable`, reason `source_unreachable`, when the source does not answer,
- * stops sending, or answers with an error or a web page, and with the signal's reason when it
- * aborts.
+ * stops sending, redirects elsewhere, or answers with an error or a web page, and with the signal's
+ * reason when it aborts.
  */
 export async function requestSource(request: SourceRequest): Promise<SourceAnswer> {
   const { expected, headers, method, signal, url } = request;
@@ -72,6 +103,7 @@ export async function requestSource(request: SourceRequest): Promise<SourceAnswe
 
   const failure = (error: unknown, limitMs: number): unknown => {
     if (signal.aborted) return signal.reason;
+    if (error instanceof McpError) return error;
     if (silence.signal.aborted) {
       return sourceUnreachable(url, `it sent nothing for ${limitMs / 1000} seconds`, error);
     }
@@ -83,7 +115,7 @@ export async function requestSource(request: SourceRequest): Promise<SourceAnswe
   silence.restart(HEADERS_TIMEOUT_MS);
   try {
     const either = AbortSignal.any([signal, silence.signal]);
-    response = await fetch(url, { method, headers, signal: either });
+    response = await fetchFromEu(url, { method, headers, signal: either });
   } catch (error) {
     throw failure(error, HEADERS_TIMEOUT_MS);
   } finally {

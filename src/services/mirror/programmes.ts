@@ -201,11 +201,16 @@ export interface Dataset {
   file: MirrorFile;
   id: DatasetId;
   kind: 'calls' | 'call_details' | 'projects' | 'deliverables' | 'reports';
+  /** Largest file that is loaded, in bytes. Null when there is no one file. */
+  maxBytes: number | null;
   /** Null for the two call datasets, which cover every programme. */
   programme: ProgrammeCode | null;
   /** Address of the one file to download. Null for `call_details`, which reads one address per topic. */
   url: string | null;
 }
+
+/** The largest bundle has 182 MB. */
+const MAX_BUNDLE_BYTES = 600_000_000;
 
 const LATEST_FIRST = PROGRAMME_CODES.toReversed();
 
@@ -222,15 +227,25 @@ export const DATASETS: readonly Dataset[] = [
     kind: 'calls',
     file: 'calls',
     programme: null,
+    // The list has 132 MB.
+    maxBytes: 300_000_000,
     url: `${PORTAL_DATA}/referenceData/grantsTenders.json`,
   },
-  { id: 'call_details', kind: 'call_details', file: 'calls', programme: null, url: null },
+  {
+    id: 'call_details',
+    kind: 'call_details',
+    file: 'calls',
+    programme: null,
+    maxBytes: null,
+    url: null,
+  },
   ...LATEST_FIRST.map(
     (programme): Dataset => ({
       id: projectsDataset(programme),
       kind: 'projects',
       file: 'cordis',
       programme,
+      maxBytes: MAX_BUNDLE_BYTES,
       url: `${CORDIS}/data/cordis-${PROGRAMMES[programme].fileName}projects-csv.zip`,
     }),
   ),
@@ -240,6 +255,7 @@ export const DATASETS: readonly Dataset[] = [
       kind: 'deliverables',
       file: 'cordis',
       programme,
+      maxBytes: MAX_BUNDLE_BYTES,
       url: `${CORDIS}/data/cordis-${PROGRAMMES[programme].fileName}projectDeliverables-csv.zip`,
     }),
   ),
@@ -249,6 +265,7 @@ export const DATASETS: readonly Dataset[] = [
       kind: 'reports',
       file: 'cordis',
       programme,
+      maxBytes: MAX_BUNDLE_BYTES,
       url: `${CORDIS}/data/cordis-${PROGRAMMES[programme].fileName}reports-json.zip`,
     }),
   ),
