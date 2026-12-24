@@ -6,6 +6,7 @@
 
 import { describe, expect, it } from 'vitest';
 import { searchProjects } from '@/mcp-server/tools/definitions/search-projects.tool.js';
+import { organizationsOver } from '../../../helpers/fake-openaire.js';
 import { shownText } from '../../../helpers/shown-text.js';
 import { type ToolServer, useToolServers } from '../../../helpers/tool-server.js';
 import { unsaid } from '../../../helpers/unsaid.js';
@@ -198,6 +199,20 @@ describe('a project', () => {
     expect(shownText(heading)).toBe(`101 \`A_B\`: ${title}`);
     expect(shownText(coordinator)).toMatch(/^\*X\* \| Y \(no PIC, BE\)/);
     expect(unsaid(data, text)).toEqual([]);
+  });
+
+  it('shows the country and role of a participant as text too', async () => {
+    const participant = { name: 'EXAMPLE LAB', country: '[B](x)', role: '*lead*' };
+    const server = await servers.start({
+      records: { projects: { HORIZON: [{ id: '101', participants: [participant] }] } },
+      openaire: organizationsOver([]),
+    });
+    const { text } = await server.answer(searchProjects, {
+      programmes: ['HORIZON'],
+      organizations: ['EXAMPLE LAB'],
+    });
+    const [, matched = ''] = /^ {2}- (.+)$/m.exec(text) ?? [];
+    expect(shownText(matched)).toMatch(/^EXAMPLE LAB \(no PIC, \[B\]\(x\), \*lead\*\)/);
   });
 });
 

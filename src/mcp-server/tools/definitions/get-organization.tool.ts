@@ -360,15 +360,17 @@ function guidanceFor(input: string, resolution: OrganizationResolution): string 
 
 // --- Text ---
 
+function formatNameIn(country: string | null, name: string): string {
+  return escapeMarkdownInline(`${name} (${country ?? 'no country'})`);
+}
+
 /** What to pass back, what it stands for, and a count. A `select` without a PIC is name and country. */
 function formatOrganization(
   { country, name, pic, select }: z.infer<typeof NamedOrganizationSchema>,
   count: string,
 ): string {
   const what =
-    pic === null
-      ? 'no PIC'
-      : `${escapeMarkdownInline(name)} (${country ?? 'no country'}), PIC ${escapeMarkdownInline(pic)}`;
+    pic === null ? 'no PIC' : `${formatNameIn(country, name)}, PIC ${escapeMarkdownInline(pic)}`;
   return `- ${inCode(select)}: ${what}, ${count}`;
 }
 
@@ -405,7 +407,7 @@ function formatProfile(profile: Profile): string {
   const website =
     profile.website === null ? 'website: not published' : markdownLink('website', profile.website);
   return [
-    `## ${escapeMarkdownInline(profile.name)} (${profile.country ?? 'no country'})`,
+    `## ${formatNameIn(profile.country, profile.name)}`,
     [
       `- **${countOf(profile.project_count, 'project', 'projects')}**, ${formatCount(profile.coordinated_count)} as coordinator`,
       `- EU contribution: ${formatFunding(profile.funding)}`,

@@ -1487,6 +1487,30 @@ describe('names and titles that look like Markdown', () => {
     );
   });
 
+  it('are text in countries too', async () => {
+    const lab = { name: 'EXAMPLE LAB', activityType: '*PRC*' };
+    const server = await servers.start({
+      records: {
+        projects: {
+          HORIZON: [
+            {
+              id: '101',
+              participants: [{ ...lab, country: '[B](x)', organisationID: '940000001' }],
+            },
+            { id: '102', participants: [{ ...lab, country: '`C`' }] },
+          ],
+        },
+      },
+      openaire: NOBODY,
+    });
+    const candidates = await server.answer(getOrganization, { organization: 'EXAMPLE LAB' });
+    const [, first = ''] = /^- `940000001`: (.+)$/m.exec(candidates.text) ?? [];
+    expect(shownText(first)).toBe('EXAMPLE LAB ([B](x)), PIC 940000001, 1 project');
+    const profile = await server.answer(getOrganization, { organization: '940000001' });
+    const [, heading = ''] = /^## (.+)$/m.exec(profile.text) ?? [];
+    expect(shownText(heading)).toBe('EXAMPLE LAB ([B](x))');
+  });
+
   it('are text in the candidates, whose select values still work', async () => {
     const server = await servers.start({ records, openaire: NOBODY });
     const { data, text } = await server.answer(getOrganization, { organization: NAME });

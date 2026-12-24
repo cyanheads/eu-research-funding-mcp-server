@@ -111,8 +111,10 @@ function toRow(hit: ProjectHit, cohort: ResolvedCohort, today: string): ProjectR
 // --- Text ---
 
 function formatParticipant({ country, eu_contribution_eur, name, pic }: Participant, role = '') {
-  const identity = [pic === null ? 'no PIC' : `PIC ${pic}`, country ?? 'no country', role];
-  return `${escapeMarkdownInline(name)} (${identity.filter(Boolean).join(', ')}): ${formatEuros(eu_contribution_eur)}`;
+  const identity = [pic === null ? 'no PIC' : `PIC ${pic}`, country ?? 'no country', role]
+    .filter(Boolean)
+    .join(', ');
+  return `${escapeMarkdownInline(name)} (${escapeMarkdownInline(identity)}): ${formatEuros(eu_contribution_eur)}`;
 }
 
 function formatProject(project: ProjectRow): string {

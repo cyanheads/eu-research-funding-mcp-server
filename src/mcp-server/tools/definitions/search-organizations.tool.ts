@@ -217,9 +217,12 @@ function formatSelect({ pic, select }: Organization): string {
 function formatOrganization(organization: Organization, rank: number): string {
   const { activity_type, coordinated_count, country, name, short_name } = organization;
   const short = short_name === null ? '' : ` (${escapeMarkdownInline(short_name)})`;
+  const traits = [country ?? 'No country published', activity_type ?? 'activity type not published']
+    .map(escapeMarkdownInline)
+    .join('; ');
   return [
     `### ${rank}. ${escapeMarkdownInline(name)}${short}`,
-    `- ${country ?? 'No country published'}; ${activity_type ?? 'activity type not published'}; ${formatSelect(organization)}`,
+    `- ${traits}; ${formatSelect(organization)}`,
     formatProjects(organization),
     `- EU contribution: ${formatFunding(organization.funding)}`,
     ...(coordinated_count > 0

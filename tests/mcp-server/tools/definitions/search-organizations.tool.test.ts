@@ -387,6 +387,16 @@ it('shows names as text, whatever they hold', async () => {
   );
 });
 
+it('shows countries and types as text, whatever they hold', async () => {
+  const participant = { name: 'EXAMPLE LAB', country: '[B](x)', activityType: '*PRC*' };
+  const server = await servers.start({
+    records: { projects: { HORIZON: [{ id: '101', participants: [participant] }] } },
+  });
+  const { text } = await server.answer(searchOrganizations, { programmes: ['HORIZON'] });
+  const [, traits = ''] = /^- (.+); select: /m.exec(text) ?? [];
+  expect(shownText(traits)).toBe('[B](x); *PRC*');
+});
+
 it('numbers the rows of a later page from its offset', async () => {
   const server = await servers.start();
   const { data, text } = await server.answer(searchOrganizations, { limit: 1, offset: 2 });
