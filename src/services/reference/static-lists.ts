@@ -166,12 +166,12 @@ export const STATIC_LISTS: Record<StaticReferenceTopic, readonly ReferenceEntry[
     entry(
       'portal',
       'EU Funding & Tenders Portal',
-      'Calls. https://ec.europa.eu/info/funding-tenders/opportunities/portal. CC BY 4.0 unless marked otherwise.',
+      'Calls. https://ec.europa.eu/info/funding-tenders/opportunities/portal. © European Union, CC BY 4.0 unless marked otherwise.',
     ),
     entry(
       'cordis_mirror',
       'CORDIS, local copy',
-      'Projects, participants, money, deliverables, and reports. https://cordis.europa.eu. Reuse with credit under Commission Decision 2011/833/EU.',
+      'Projects, participants, money, deliverables, and reports. https://cordis.europa.eu. © European Union, reuse with credit under Commission Decision 2011/833/EU.',
     ),
     entry(
       'cordis_live',
