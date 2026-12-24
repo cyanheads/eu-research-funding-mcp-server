@@ -2,7 +2,7 @@
   "manifest_version": "0.3",
   "name": "eu-research-funding-mcp-server",
   "version": "0.1.1",
-  "description": "Find EU funding calls and research projects, total grants by recipient, and trace project outputs via MCP. STDIO or Streamable HTTP.",
+  "description": "Find EU funding calls, funded research projects, partners, grant totals, and publications (Funding & Tenders Portal, CORDIS, OpenAIRE) via MCP. STDIO or Streamable HTTP.",
   "author": {
     "name": "cyanheads"
   },

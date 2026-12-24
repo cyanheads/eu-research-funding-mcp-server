@@ -4,12 +4,12 @@ description: Gates and workflows for the euresearch_* tools over EU calls, CORDI
 license: Apache-2.0
 metadata:
   author: cyanheads
-  version: "1.0"
+  version: "1.1"
 ---
 
 ## Scope
 
-Calls for proposals of every EU grant programme, the research projects funded from FP1 (1984) to Horizon Europe with their participants and money, and the publications, datasets, deliverables, and reports that came of them. Keyless and read-only.
+Calls for proposals of every EU grant programme, the research projects funded from FP1 (1984) to Horizon Europe with their participants and money, and the publications, datasets, deliverables, reports, and CORDIS editorial articles that came of them. Keyless and read-only.
 
 Not here: procurement tenders, national funders, proposals that were rejected, success rates, money actually paid out, and calls that EU projects run for third parties. Only calls cover Erasmus+, LIFE, Digital Europe, and the like: funded projects are those of the research framework programmes.
 
@@ -51,9 +51,11 @@ Not here: procurement tenders, national funders, proposals that were rejected, s
 ### Before saying what a project achieved
 
 - **A deliverable's description can be a plan.** Many are copied from the proposal and written in the future tense. The file is the evidence; the description says what was promised.
+- **OpenAIRE `publication` counts include project deliverables.** Filter with `project_deliverables: false` for non-deliverable outputs, or check `resource_types` and `outputs.project_deliverables` before calling the total "papers".
 - **A linked publication can be about something else.** Authors acknowledge every grant they hold. Read titles or abstracts before you count papers "on" the subject.
 - **Missing is not undone.** Files can be confidential, late, or on the project's own site. Say "not published on CORDIS".
 - **Reports are the project's own words.** Attribute claims of success to the project.
+- **CORDIS editorial `articles` are distinct from project-written reports and deliverables.** They include Results in Brief, news, introductory descriptions, and Results Packs that cover several projects — check `kind` before treating an article as only about one project.
 
 ## Workflows
 
@@ -63,7 +65,7 @@ Not here: procurement tenders, national funders, proposals that were rejected, s
 | Who won this before, and whom could we join? | The steps below |
 | How much did X get, and is this claim right? | euresearch_get_organization for its records, then euresearch_analyze_funding on the `select` values that belong together, grouped by programme |
 | Who leads this field in a country? | euresearch_search_organizations with the subject and `country`, by coordinated projects and again by EU contribution, since the two orders differ |
-| What came of this project? | euresearch_get_projects with `deliverables` and `report`, then euresearch_search_outputs with its number |
+| What came of this project? | euresearch_get_projects with `deliverables`, `report` (reads a single report live when the local copy lacks it), `articles`, and `outputs`, then euresearch_search_outputs with its number |
 | A history over several programmes | euresearch_search_projects with the PIC and the early records together; write "not published" where a project has no amount, and leave those out of the total |
 
 **From an open call to its likely field.** A topic that is still open has no projects, and its code won't lead to the last round, since codes change with every work programme.

@@ -1,12 +1,18 @@
 {
   "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
   "name": "io.github.cyanheads/eu-research-funding-mcp-server",
-  "description": "Find EU funding calls and research projects, total grants by recipient, and trace project outputs.",
+  "description": "Find EU funding calls, funded research projects, partners, grant totals, and publications.",
   "repository": {
     "url": "https://github.com/cyanheads/eu-research-funding-mcp-server",
     "source": "github"
   },
   "version": "0.1.1",
+  "remotes": [
+    {
+      "type": "streamable-http",
+      "url": "https://eu-research-funding.caseyjhand.com/mcp"
+    }
+  ],
   "packages": [
     {
       "registryType": "npm",

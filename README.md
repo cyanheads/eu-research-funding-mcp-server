@@ -1,7 +1,7 @@
 <div align="center">
   <h1>@cyanheads/eu-research-funding-mcp-server</h1>
-  <p><b>Find EU funding calls and research projects, total grants by recipient, and trace project outputs via MCP. STDIO or Streamable HTTP.</b>
-  <div>13 Tools (12 on by default, 10 without SQL staging) • 1 Skill</div>
+  <p><b>Find EU funding calls, funded research projects, partners, grant totals, and publications (Funding & Tenders Portal, CORDIS, OpenAIRE) via MCP. STDIO or Streamable HTTP.</b>
+  <div>12 Tools (+1 opt-in)</div>
   </p>
 </div>
 
@@ -19,213 +19,159 @@
 
 </div>
 
+<div align="center">
+
+**Public Hosted Server:** [https://eu-research-funding.caseyjhand.com/mcp](https://eu-research-funding.caseyjhand.com/mcp)
+
+</div>
+
 ---
 
 ## Overview
 
-EU research funding: which calls fit, who won before, how much an organization or a country was awarded, and what a project left behind. It reads the EU Funding & Tenders Portal, CORDIS, and the OpenAIRE Graph, needs no API key, and runs as a stdio process or a local Streamable HTTP server. Calls cover every EU grant programme on the portal; funded projects are those of the research framework programmes, FP1 (1984) to Horizon Europe. It ships the `eu-research-funding-guide` agent skill (`skill://eu-research-funding-guide/SKILL.md`) on choosing a money figure, joining an institution's records, and reading an empty answer.
-
-| Question | Call |
-|:---|:---|
-| Which calls about batteries can we still apply to? | `euresearch_search_calls` with `{ "query": "battery" }` |
-| What did this topic ask for, and what did it fund? | `euresearch_get_calls` with `{ "topics": ["HORIZON-CL5-2021-D2-01-03"] }` |
-| How much was PIC 999993080 awarded, by programme? | `euresearch_analyze_funding` with `{ "organizations": ["999993080"], "group_by": ["programme"] }` |
-| Which organizations do these four projects have in common? | `euresearch_search_organizations` with `{ "projects": ["815012", "955768", "101096923", "101136257"] }` |
-| What did project 101084323 deliver? | `euresearch_get_projects` with `{ "projects": ["101084323"], "include": ["deliverables"] }` |
-
-The first question downloads data; see [The local copy](#the-local-copy).
+Find EU grants to apply for, see who won earlier ones, and add up what a country, field, or institution was awarded. Calls come from the EU Funding & Tenders Portal, research projects since 1984 from CORDIS, and publications from OpenAIRE. No API key needed.
 
 ### Tools
-
-13 tools are registered. 12 are on by default, since `euresearch_dataframe_drop` needs `EURESEARCH_DATAFRAME_DROP_ENABLED=true`. With `CANVAS_PROVIDER_TYPE=none`, as in the `.mcpb` bundle, the SQL tools are left out and 10 remain.
-
-#### Calls
 
 | Tool | Description |
 |:---|:---|
 | `euresearch_search_calls` | Find calls for proposals by subject, programme, deadline, type of action, or grant size |
-| `euresearch_get_calls` | Read calls in full: text, deadlines, budget, grant size, conditions, updates, and the projects funded under the topic |
+| `euresearch_get_calls` | Read calls in full: text, deadlines, budget, conditions, updates, and the projects they funded |
+| `euresearch_search_projects` | Find funded projects by subject, programme, call, country, organization, date, or grant size |
+| `euresearch_get_projects` | Read a project's objective, consortium, money, deliverables, report, articles, and outputs |
+| `euresearch_search_organizations` | Rank the organizations in a field, list an organization's partners, or find an organization's ID |
+| `euresearch_get_organization` | Read one organization's record: money, roles, latest projects, and most frequent partners |
+| `euresearch_analyze_funding` | Add up what the EU committed, by country, programme, field, year, or type of participant |
+| `euresearch_search_outputs` | List the publications, datasets, and software linked to EU projects, with citations |
+| `euresearch_search_reports` | Search what projects reported: deliverable descriptions and report summaries |
+| `euresearch_list_reference` | Look up codes, and see which data is loaded and how recent it is |
+| `euresearch_dataframe_describe` | List the tables that `euresearch_analyze_funding` staged for SQL |
+| `euresearch_dataframe_query` | Run a SQL `SELECT` over the staged tables |
+| `euresearch_dataframe_drop` | Delete staged tables early (off by default) |
 
-#### Projects and organizations
+The Claude Desktop bundle has the first ten. The three SQL tools come with the npm, Docker, and source installs.
 
-| Tool | Description |
-|:---|:---|
-| `euresearch_search_projects` | Find funded projects by subject, programme, call, scheme, country, organization, date, or grant size |
-| `euresearch_get_projects` | Read projects: objective, consortium, money, and on request deliverables, report, outputs, and links |
-| `euresearch_search_organizations` | Rank the organizations in a set of projects, an organization's partners, or find a PIC by name |
-| `euresearch_get_organization` | One organization's profile across programmes: money, roles, latest projects, partners, identifiers |
+Ships with an agent skill, [`eu-research-funding-guide`](./skills/eu-research-funding-guide/SKILL.md).
 
-#### Money
+### What you can ask
 
-| Tool | Description |
-|:---|:---|
-| `euresearch_analyze_funding` | Total what the EU committed to a set of projects, grouped by up to two keys such as country, programme, field, or year |
-
-#### Outputs and reports
-
-| Tool | Description |
-|:---|:---|
-| `euresearch_search_outputs` | List the publications, datasets, and software that OpenAIRE links to FP7, Horizon 2020, and Horizon Europe projects |
-| `euresearch_search_reports` | Search deliverable descriptions and report summaries published on CORDIS |
-
-#### Reference
-
-| Tool | Description |
-|:---|:---|
-| `euresearch_list_reference` | Decode codes and money fields, and see which datasets are loaded and how recent they are |
-
-#### SQL
-
-| Tool | Description |
-|:---|:---|
-| `euresearch_dataframe_describe` | List the tables and columns that `euresearch_analyze_funding` staged |
-| `euresearch_dataframe_query` | Run one SQL `SELECT` over the staged tables |
-| `euresearch_dataframe_drop` | Delete staged tables before they expire. Off by default |
+- "Which open Horizon Europe calls on battery recycling close in the next six months, and how large are the grants?"
+- "What are the eligibility conditions and page limits of HORIZON-CL5-2027-02-D2-06?"
+- "How much was Portugal awarded from Horizon Europe, year by year?"
+- "Which universities has TU Delft worked with most on hydrogen?"
+- "List the open-access papers from project 955768, most cited first."
 
 ## Capability reference
 
-The project tools (`euresearch_search_projects`, `euresearch_search_organizations`, `euresearch_analyze_funding`) share their filters, so keep the arguments and a list, a ranking, and a total agree: `query` with `match`, `projects`, `programmes`, `programme_part`, `call`, `funding_scheme`, `field_of_science`, `policy_priority`, `status`, `active_on`, `start_from`/`start_to`, `signed_from`/`signed_to`, `min_eu_contribution_eur`/`max_eu_contribution_eur` (the whole grant), `organizations`, `country`, `place`, `activity_type`, `role`, `sme`, `with_countries`, and `with_organizations`. A list means any of its values; separate filters must all hold.
-
 ### `euresearch_search_calls` <sub>tool</sub>
 
-- `query`, `status` (`open` and `upcoming` by default, `closed` on request), `programmes`, `action_type`, `deadline_from`/`deadline_to`, `min_grant_eur`/`max_grant_eur`, and `call` (start of a code or a portal link); up to 200 calls per page
-- Returns deadlines, budget, grant size, and the start of each text, with `counts_by_programme` over all matches; `details_loaded` says how many open and upcoming calls have their text and budget loaded so far
+- Search by `query`, `programmes`, `action_type`, `deadline_from`/`deadline_to`, `min_grant_eur`/`max_grant_eur`, or `call` (a code, the start of one, or a portal link); up to 200 calls per page
+- `status` is `open` and `upcoming` by default. Add `closed` for earlier calls, which are searched by title, tags, and keywords only
+- Returns deadlines, budget, grant size, and the start of each text, with `counts_by_programme` over all matches
 
 ---
 
 ### `euresearch_get_calls` <sub>tool</sub>
 
-- `topics` takes topic codes or portal links; 5 are read per call and the rest return in `deferred`. `include` adds `conditions`, `support`, or `updates`
-- Each entry has an `outcome` of `found`, `not_found`, or `unavailable`, with `nearest` codes unless found. Conditions are quoted, without a judgment on who is eligible
+- `topics` takes topic codes or portal links, 5 per call; the rest return in `deferred`. `include` adds `conditions`, `support`, or `updates`
+- Each entry has an `outcome` of `found`, `not_found`, or `unavailable`. Conditions are quoted, without a judgment on who is eligible
+- `funded` lists the projects under a Horizon Europe, Euratom, or Horizon 2020 topic, once that programme is in the [local copy](#the-local-copy)
 
 ---
 
 ### `euresearch_search_projects` <sub>tool</sub>
 
-- The shared filters, `sort` (`relevance`, `start_date`, `eu_contribution`), and up to 200 projects per page. `match: "focus"` (default) reads acronym, title, keywords, topic, and field; `"any"` also reads the objective
-- Returns dates, status, whole grant, coordinator, and countries; with a participant filter, who matched and the EU contribution to each. An unclear organization name fails as `ambiguous_organization` with candidates
+- Subject: `query`, `field_of_science`, `policy_priority`. `match: "focus"` (default) reads titles, acronyms, keywords, topics, and fields; `"any"` adds the objective
+- Programme: `programmes`, `programme_part`, `call`, `funding_scheme`, or a list of grant numbers in `projects`
+- Time and size: `status`, `active_on`, `start_from`/`start_to`, `signed_from`/`signed_to` (undated projects never match and are counted in `notice`), `min_eu_contribution_eur`/`max_eu_contribution_eur` (the whole grant)
+- Participant: `organizations`, `country`, `place`, `activity_type`, `role`, `sme`. `with_countries` and `with_organizations` name partners that must all take part
+- Returns dates, status, whole grant, coordinator, and countries, and with a participant filter the EU contribution to each match; up to 200 projects per page
 
 ---
 
 ### `euresearch_get_projects` <sub>tool</sub>
 
-- Grant numbers, grant DOIs, `cordis.europa.eu/project/id` links, or whole acronyms such as `HYFLEET:CUTE`; 10 per call. `include`: `deliverables` (Horizon 2020, Horizon Europe), `report` (FP6 onwards), `outputs` (FP7 onwards), `links`
-- Each entry has an `outcome` of `found`, `ambiguous`, `not_found`, `loading`, or `unavailable`. A grant number that the local copy lacks is read live from CORDIS
+- `projects` takes grant numbers, grant DOIs, CORDIS links, or whole acronyms such as `HYFLEET:CUTE`, 10 per call; the rest return in `deferred`
+- `include` adds `deliverables`, `report` (read live from CORDIS when the local copy lacks it), `articles` (CORDIS editorial summaries, news, and Results Packs, read live), `outputs` (with `project_deliverables` and `resource_types`), or `links`
+- Each entry has an `outcome` of `found`, `ambiguous`, `not_found`, `loading`, or `unavailable`
 
 ---
 
 ### `euresearch_search_organizations` <sub>tool</sub>
 
-- The shared filters plus `name`, `partner_of`, and `sort` (`projects`, `coordinated`, `eu_contribution`, `shared_projects`); up to 200 per page. Without `programmes` or `projects` it covers FP7, Horizon 2020, and Horizon Europe
-- Returns for each its projects, how many it coordinates, and the EU contribution to it alone within the filters
+- The filters of `euresearch_search_projects`, plus `partner_of` to rank one organization's partners and `name` to find a PIC, the EU's 9-digit ID; up to 200 per page
+- `sort` by `projects`, `coordinated`, `eu_contribution`, or `shared_projects`. Covers FP7 onwards unless `programmes` or `projects` is set
+- Returns each organization's projects, how many it coordinates, and the EU contribution to it alone, all within the filters
 
 ---
 
 ### `euresearch_get_organization` <sub>tool</sub>
 
-- `organization` takes a PIC, legal or short name, VAT number, or ROR ID, and returns `found`, `ambiguous` (up to 10 candidates), or `not_found`
-- The profile has contribution by programme and role, latest projects, the 10 most frequent partners, ROR, ISNI, and Wikidata IDs where known, and related records that its figures do not count
+- `organization` takes a PIC, legal or short name, VAT number, or ROR ID, and returns `found`, `not_found`, or `ambiguous` with up to 10 candidates
+- The profile has money by programme and role, the 10 latest projects, the 10 most frequent partners, and ROR, ISNI, and Wikidata IDs
+- `related_pics` and `left_out` list other records that may be the same institution. The figures leave them out
 
 ---
 
 ### `euresearch_analyze_funding` <sub>tool</sub>
 
-- The shared filters plus `group_by`, one or two of `programme`, `programme_part`, `call`, `topic`, `funding_scheme`, `field_of_science`, `policy_priority`, `status`, `start_year`, `signature_year`, `country`, `activity_type`, `role`, `sme`; up to 500 groups per page
-- Every figure carries `money_basis`, `amounts_published`, and `amounts_in_scope`, with `terminated` shown beside the total; `groups_overlap` says when groups add up to more than the total
-- `stage: true` copies the projects and participations counted into SQL tables, up to 65,000 projects or 350,000 participations (not offered without SQL staging)
+- The filters of `euresearch_search_projects`, plus `group_by` with one or two of `programme`, `programme_part`, `call`, `topic`, `funding_scheme`, `field_of_science`, `policy_priority`, `status`, `start_year`, `signature_year`, `country`, `activity_type`, `role`, `sme`
+- Up to 500 groups per page. `groups_overlap` says when groups add up to more than the total
+- `stage: true` copies the projects and participations behind a total into SQL tables, up to 65,000 projects and 350,000 participations
+
+`money_basis` says what a sum counts:
+
+| `money_basis` | What is added up |
+|:---|:---|
+| `grant` | Whole grants, when no filter or grouping is about participants |
+| `net` | Each participant's own share (Horizon 2020, Horizon Europe) |
+| `gross` | What the grant books to each participant, including money for linked third parties (FP6, FP7) |
+| `mixed` | Net and gross shares, with each part also returned on its own |
+| `not_published` | Nothing: no amount is published, and the sum is null |
 
 ---
 
 ### `euresearch_search_outputs` <sub>tool</sub>
 
-- At least one of `projects` (5 per call), `organization` (where an author works), `author_orcid`, or `query`; filters for type, dates, open access, peer review, citation class, and Sustainable Development Goal; up to 100 per page with `cursor`
-- Returns `counts_by_type` and `total_citations` over the whole search. `coverage: "not_covered"` means everything asked for predates FP7
+- Needs `projects` (5 per call), `organization` (where an author works), `author_orcid`, or `query`; up to 100 outputs per page, continued with `cursor`
+- Filters: `type`, `project_deliverables`, `programmes`, `published_from`/`published_to` (undated outputs never match), `open_access`, `peer_reviewed`, `citation_class`, `sdg`
+- Returns `counts_by_type` (`publication` includes project deliverables), `resource_types` per item, and `total_citations` over the whole search. Only outputs that OpenAIRE links to an EU project are found
 
 ---
 
 ### `euresearch_search_reports` <sub>tool</sub>
 
-- `query`, or `projects` alone to list what they published (50 per call); `kind`, `programmes` (FP6, FP7, H2020, HORIZON), `deliverable_type`; up to 200 per page
-- Deliverables (Horizon 2020, Horizon Europe) are searched by their description, not the text of the file; reports are searched in full and return a passage around the match
+- `query`, or `projects` alone (50 per call) to list what they published. Narrow with `kind`, `programmes`, or `deliverable_type`; up to 200 per page
+- Reports are searched in full and return a passage around the match. Deliverables are searched by description, not the text of the file
 
 ---
 
 ### `euresearch_list_reference` <sub>tool</sub>
 
-- `topic`: `coverage`, `programmes`, `programme_parts`, `calls_and_topics`, `funding_schemes`, `fields_of_science`, `action_types`, `roles`, `activity_types`, `countries`, `money_fields`, `identifiers`, or `sources`; `filter` by words; up to 500 entries per page
-- `coverage` gives each dataset's state (`loaded`, `building`, `queued`, `failed`, `not_loaded`, `unavailable`), age, and failure cause
+- `topic`: `coverage`, `programmes`, `programme_parts`, `calls_and_topics`, `funding_schemes`, `fields_of_science`, `action_types`, `roles`, `activity_types`, `countries`, `money_fields`, `identifiers`, or `sources`
+- `filter` narrows by words; up to 500 entries per page
+- `coverage` gives the state and age of each dataset, and why one failed to load
 
 ---
 
 ### `euresearch_dataframe_describe` <sub>tool</sub>
 
-- Takes the `canvas_id` from a staged result and lists the `projects` and `participations` tables with their columns
+- Takes the `canvas_id` of a staged result and lists the `projects` and `participations` tables with their columns
 - `money_note` says which euro columns must not be added up after a join
 
 ---
 
 ### `euresearch_dataframe_query` <sub>tool</sub>
 
-- One `SELECT` in DuckDB SQL, `WITH` included, of at most 10,000 characters; 100 rows by default, 1,000 or 2 MB at most, stopped after 20 seconds
-- Read-only; `truncated` says when the query gives more rows than were returned
+- One DuckDB `SELECT`, `WITH` included, of at most 10,000 characters; 100 rows by default, up to 1,000
+- Read-only. Fails as `result_too_large` above 2 MB and as `query_timeout` after 20 seconds
 
 ---
 
 ### `euresearch_dataframe_drop` <sub>tool</sub>
 
-- Deletes one staged `canvas_id`. Registered only with `EURESEARCH_DATAFRAME_DROP_ENABLED=true`; staged tables expire on their own otherwise
-
-## Reading the amounts
-
-CORDIS publishes commitments, not payments. Every sum says what it counts in `money_basis`.
-
-| `money_basis` | What the figure is | Where it comes from |
-|:---|:---|:---|
-| `grant` | The whole grant: the most the EU committed to the project | Every programme, when no participant filter or participant grouping applies |
-| `net` | An organization's own share | Horizon 2020, Horizon Europe |
-| `gross` | What the grant booked to the participant, including money for linked third parties | FP6, FP7 |
-| `mixed` | Gross and net shares added, returned also as `gross_part_eur` and `net_part_eur` | A total that spans both |
-| `not_published` | No amount in scope is published; the figure is null | |
-
-| Programmes | Amount per participant |
-|:---|:---|
-| FP1 to FP5 | None |
-| FP6 | For about 2% of projects (gross) |
-| FP7 | Gross |
-| Horizon 2020, Horizon Europe | Net |
-
-Null means not published, never zero. `amounts_published` beside `amounts_in_scope` shows how much of a sum is missing. Share totals also return both CORDIS contribution columns in `published_columns`, to check a figure quoted on either one.
-
-## The local copy
-
-Calls and CORDIS data are downloaded from the official open-data files into SQLite on first use. Over stdio nothing is downloaded until a tool needs it, and only what it needs:
-
-| First question | Download |
-|:---|:---|
-| Open calls | 17.5 MB, about half a minute |
-| Horizon Europe projects | 38.6 MB |
-| All framework programmes | 179 MB |
-| Reports and deliverables | More, when first searched or read |
-
-A complete copy takes about 2.1 GB on disk. Over HTTP everything is loaded at startup, one dataset after the other, while finished ones already answer. New versions are checked for once a day.
-
-A call that needs a dataset still loading waits up to 40 seconds, then fails with `mirror_building`: repeat it. A question that names no programme is answered from those loaded and says which are still to come. Outputs come live from OpenAIRE, a topic can be read live from the portal, and a project can be read live from CORDIS by grant number before its dataset is loaded.
-
-For HTTP or Docker, a host needs:
-
-- A volume at `/usr/src/app/.mirror` (or the directory in `EURESEARCH_MIRROR_DIR`). Without it every new container downloads everything again
-- 4 GB of free disk, since a new copy is written beside the old one
-- 2 GB of memory while a dataset is loaded, far less afterwards
-
-## Known limits
-
-- CORDIS files are updated monthly at best. A newer grant can be read by its number but is missing from searches and totals
-- Before Horizon 2020 there are no signature dates, and before FP7 almost no organization identifiers. FP1 to FP6 participations are matched to an organization by name and country, so a renamed or differently spelled institution stays separate; naming it returns its records as candidates, and several can be passed
-- Outputs cover FP7, Horizon 2020, and Horizon Europe only
-- 18% of Horizon Europe projects have no field of science, so a grouping by field has a group without one
-- Some portal topic codes differ from the CORDIS ones (EIC Accelerator sub-codes), so a call's funded projects can come back empty
-- Text search applies English stemming to every language
-- Not covered: procurement tenders, national funders, rejected proposals, success rates, and calls that EU projects run for third parties
+- Offered only with `EURESEARCH_DATAFRAME_DROP_ENABLED=true`; staged tables expire on their own otherwise
+- Deletes one `canvas_id` for everyone who uses it. `dropped` is `false` when nothing was staged under it
 
 ## Features
 
@@ -233,22 +179,45 @@ Built on [`@cyanheads/mcp-ts-core`](https://github.com/cyanheads/mcp-ts-core): s
 
 EU funding-specific:
 
-- A local SQLite copy of the portal's call list and of CORDIS, refreshed from the official files; works under Bun and Node.js
-- One set of filters for listing, ranking, and totalling projects
-- Organizations resolved from a PIC, name, VAT number, or ROR ID, with OpenAIRE as a source of further names and identifiers
-- Optional OpenAIRE service account for a higher hourly limit
-- SQL over staged results with DuckDB
+- The same filters list projects, rank organizations, and add up money, so a list, a ranking, and a total agree
+- Organizations are found by PIC, name, VAT number, or ROR ID, with further names and identifiers from OpenAIRE
+- Searches and totals run on a [local copy](#the-local-copy) of the calls and CORDIS that the server downloads and updates itself
+- SQL over the projects and participations behind a total, for cross-tabs, medians, and partner networks
 
 Agent-friendly output:
 
-- Money with its basis: `money_basis`, `amounts_published`, and `amounts_in_scope` beside sums
+- Money with its coverage: `amounts_published` and `amounts_in_scope` beside every sum of grants. A missing amount is null, never 0
 - Provenance: `source`, `mirror_as_of`, `applied_filters`, and `programmes_covered` show what was read, how old it is, and what was counted
-- Unclear names are never guessed: the answer or the error lists candidates with a `select` value for the next call, and lookups report an `outcome` per entry
-- Typed error reasons with a next step, such as `mirror_building` and `ambiguous_organization`
+- Unclear names: `ambiguous_organization` lists the candidates, each with a `select` value to send next
+- Typed error reasons with a next step, such as `mirror_building` and `unknown_code`
+
+### Coverage
+
+| Data | Published for |
+|:---|:---|
+| Calls for proposals | Every grant programme on the portal, such as Horizon Europe, Erasmus+, LIFE, and Digital Europe |
+| Projects and participants | The research framework programmes, FP1 (1984) to Horizon Europe |
+| Whole grant of a project | FP5 onwards, and a minority of FP2 to FP4 projects |
+| EU contribution per participant | FP7 onwards, and about 2% of FP6 projects |
+| Publications, datasets, software | FP7 onwards |
+| Reports | FP6 onwards |
+| Deliverables | Horizon 2020 and Horizon Europe |
+| CORDIS editorial articles | FP1 to Horizon Europe (read live) |
+
+- Amounts are commitments, not payments
+- CORDIS updates its files about once a month. A newer project can be read by its grant number but is missing from searches and totals
+- Few organizations before FP7 have a PIC. They are matched by name and country, so one institution can have several records
+- Procurement tenders, national funders, rejected proposals, and success rates are not covered
 
 ## Getting started
 
-Add it to Claude Code:
+Connect to the hosted instance, no install:
+
+```sh
+claude mcp add --transport http eu-research-funding-mcp-server https://eu-research-funding.caseyjhand.com/mcp
+```
+
+Or run it locally. Add it to Claude Code:
 
 ```sh
 claude mcp add eu-research-funding-mcp-server -- npx -y @cyanheads/eu-research-funding-mcp-server
@@ -267,25 +236,48 @@ For other clients, add this to the MCP config file:
 }
 ```
 
-With Bun, use `bunx @cyanheads/eu-research-funding-mcp-server`. It needs Node.js 24 or Bun 1.4.4, or newer.
+It needs Node.js 24 or newer. The first question waits while its data downloads: 18 MB for open calls, 39 MB for Horizon Europe projects. See [The local copy](#the-local-copy).
 
-No key is needed. Optionally, `OPENAIRE_CLIENT_ID` and `OPENAIRE_CLIENT_SECRET` from a free [OpenAIRE](https://graph.openaire.eu) service account raise its limit from 60 to 7,200 requests an hour, as OpenAIRE documents. For Docker or a source build, see [Running the server](#running-the-server).
+If OpenAIRE turns requests away for going over its hourly limit, set `OPENAIRE_CLIENT_ID` and `OPENAIRE_CLIENT_SECRET` from a free [OpenAIRE service account](https://graph.openaire.eu/docs/apis/authentication/).
+
+For Docker or a source build, see [Running the server](#running-the-server).
+
+## The local copy
+
+The server downloads the official open-data files and keeps them in SQLite. Over stdio it fetches only what a question needs:
+
+| Data | Download |
+|:---|:---|
+| Calls | 18 MB, then about 5 MB of budgets and texts |
+| Horizon Europe projects | 39 MB |
+| Projects of all programmes | 179 MB |
+| All reports and deliverables | 410 MB |
+| Everything | 610 MB, and 2 GB on disk |
+
+Over HTTP it loads everything at startup and answers from each part once it is loaded. See [Docker](#docker) for the disk and memory this needs.
+
+- **While data loads:** a question waits up to 40 seconds, then fails with `mirror_building`. The download goes on, so ask again. If the question names no programme, the answer covers those already loaded and says which are missing
+- **Read live, without waiting:** a call by topic code, a project by grant number (with deliverables, report, and articles), and the publications of a project
+- **Updates:** checked for once a day
+- **Location:** `EURESEARCH_MIRROR_DIR`, or by default `~/Library/Caches/eu-research-funding-mcp-server` on macOS, `~/.cache/eu-research-funding-mcp-server` on Linux, and `%LOCALAPPDATA%\eu-research-funding-mcp-server\Cache` on Windows
+- **Removal:** stop the server and delete the `v1` and `downloads` folders in that directory
 
 ## Configuration
 
 | Variable | Description | Default |
 |:---|:---|:---|
-| `EURESEARCH_MIRROR_DIR` | Directory of the local copy | The user cache directory: `~/Library/Caches/eu-research-funding-mcp-server` (macOS), `~/.cache/eu-research-funding-mcp-server` (Linux, or under `XDG_CACHE_HOME`), `%LOCALAPPDATA%\eu-research-funding-mcp-server\Cache` (Windows) |
+| `EURESEARCH_MIRROR_DIR` | Directory of the [local copy](#the-local-copy), on a local disk | user cache directory |
 | `EURESEARCH_CLAMP_LIMITS` | Serve a count above its cap at the cap and say so. `false` makes it an error | `true` |
 | `EURESEARCH_DATAFRAME_DROP_ENABLED` | Offer `euresearch_dataframe_drop` | `false` |
 | `OPENAIRE_CLIENT_ID` | Client ID of an OpenAIRE service account. Set both or neither | none |
 | `OPENAIRE_CLIENT_SECRET` | Client secret of the same account | none |
 | `CANVAS_PROVIDER_TYPE` | SQL engine for staged tables: `duckdb`, or `none` to turn staging off | `duckdb` |
-| `CANVAS_MAX_CANVASES_PER_TENANT` | Staged canvases at a time. A new one takes the place of the one unused longest. Without authentication all callers share them, so a server for many people needs more | `10` |
+| `CANVAS_MAX_CANVASES_PER_TENANT` | Staged results kept at a time; a new one replaces the one unused longest. Callers share them when there is no authentication | `10` |
 | `CANVAS_TTL_MS` | How long staged tables are kept after their last use, in milliseconds | `3600000` |
 | `CANVAS_DEFAULT_MEMORY_LIMIT_MB` | Memory limit of the SQL engine for each canvas, in MB | `256` |
 | `MCP_TRANSPORT_TYPE` | Transport: `stdio` or `http` | `stdio` |
 | `MCP_HTTP_PORT` | HTTP server port | `3010` |
+| `MCP_SESSION_MODE` | HTTP session mode: `stateless`, `stateful`, or `auto` | `stateless` |
 | `MCP_AUTH_MODE` | Authentication: `none`, `jwt`, or `oauth` | `none` |
 | `MCP_LOG_LEVEL` | Log level (`debug`, `info`, `warning`, `error`, etc.) | `info` |
 | `LOGS_DIR` | Directory for log files (Node.js only). A relative path resolves against the application root, which for an installed server is the server package's own directory | `<app-root>/logs` |
@@ -340,7 +332,15 @@ Requires [Bun v1.4.4](https://bun.sh/) or higher (or Node.js v24+).
 docker run --rm -p 3010:3010 -v euresearch-mirror:/usr/src/app/.mirror ghcr.io/cyanheads/eu-research-funding-mcp-server:latest
 ```
 
-The image defaults to HTTP transport, stateless session mode, and logs to `/var/log/eu-research-funding-mcp-server`. See [The local copy](#the-local-copy) for disk and memory. To run it over stdio from an MCP client, use `"command": "docker"` with `"args": ["run", "-i", "--rm", "-e", "MCP_TRANSPORT_TYPE=stdio", "-v", "euresearch-mirror:/usr/src/app/.mirror", "ghcr.io/cyanheads/eu-research-funding-mcp-server:latest"]`. To build locally, `docker build -t eu-research-funding-mcp-server .`; OpenTelemetry peer dependencies are installed by default, and `--build-arg OTEL_ENABLED=false` omits them.
+The image defaults to HTTP transport, stateless session mode, and logs to `/var/log/eu-research-funding-mcp-server`. An HTTP server keeps the whole [local copy](#the-local-copy), so the host needs:
+
+- A volume on a local disk, as above. Without it every new container downloads everything again
+- 4 GB of free disk, since a new copy is written beside the old one
+- 2 GB of memory while data loads, and far less afterwards
+
+To run it over stdio from an MCP client, use `"command": "docker"` with `"args": ["run", "-i", "--rm", "-e", "MCP_TRANSPORT_TYPE=stdio", "-v", "euresearch-mirror:/usr/src/app/.mirror", "ghcr.io/cyanheads/eu-research-funding-mcp-server:latest"]`.
+
+To build locally, `docker build -t eu-research-funding-mcp-server .`; OpenTelemetry peer dependencies are installed by default, and `--build-arg OTEL_ENABLED=false` omits them.
 
 ## Project structure
 
@@ -349,7 +349,7 @@ The image defaults to HTTP transport, stateless session mode, and logs to `/var/
 | `src/index.ts` | `createApp()` entry point |
 | `src/config` | Server settings, parsed with Zod |
 | `src/mcp-server` | Tool definitions (`tools/definitions/*.tool.ts`), shared output code, server instructions |
-| `src/services` | The local copy (`mirror`), portal calls, CORDIS, OpenAIRE, project filters and totals (`cohort`), organizations, reference lists, SQL staging (`canvas`), text handling |
+| `src/services` | The local copy (`mirror`), calls, CORDIS, OpenAIRE, shared filters and totals (`cohort`), and SQL staging (`canvas`) |
 | `src/jobs` | The build job that loads one dataset in a process or thread of its own |
 | `skills/` | The published `eu-research-funding-guide` skill |
 | `tests/` | Unit, integration, and fuzz tests |
@@ -378,7 +378,7 @@ bun run test
 | Source | What it gives | Credit and terms |
 |:---|:---|:---|
 | [EU Funding & Tenders Portal](https://ec.europa.eu/info/funding-tenders/opportunities/portal) | Calls | © European Union. CC BY 4.0 unless marked otherwise; reuse under Commission Decision 2011/833/EU |
-| [CORDIS](https://cordis.europa.eu) | Projects, participants, money, deliverables, reports | © European Union. Reuse with credit under Commission Decision 2011/833/EU |
+| [CORDIS](https://cordis.europa.eu) | Projects, participants, money, deliverables, reports, editorial articles | © European Union. Reuse with credit under Commission Decision 2011/833/EU |
 | [OpenAIRE Graph](https://graph.openaire.eu) | Publications, datasets, software, citations, organization identifiers | OpenAIRE, CC BY |
 
 Objectives and reports are written by the projects themselves, and the terms of their grant can limit reuse. This server reformats what the sources publish. It is not affiliated with or endorsed by the European Commission or OpenAIRE.

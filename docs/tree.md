@@ -1,6 +1,6 @@
 # eu-research-funding-mcp-server - Directory Structure
 
-Generated on: 2026-12-24 14:48:20
+Generated on: 2026-12-24 19:18:58
 
 ```text
 eu-research-funding-mcp-server/
@@ -172,7 +172,6 @@ eu-research-funding-mcp-server/
 │   │   │   ├── markdown-table.ts
 │   │   │   ├── money.ts
 │   │   │   ├── notices.ts
-│   │   │   ├── openaire-organizations.ts
 │   │   │   ├── optional-read.ts
 │   │   │   ├── orcid.ts
 │   │   │   ├── organization-links.ts
@@ -221,7 +220,6 @@ eu-research-funding-mcp-server/
 │   │   │   ├── amount-coverage.ts
 │   │   │   ├── applied-filters.ts
 │   │   │   ├── cohort-advice.ts
-│   │   │   ├── cohort-queries.ts
 │   │   │   ├── cohort-reads.ts
 │   │   │   ├── cohort-rows.ts
 │   │   │   ├── cohort-table.ts
@@ -302,6 +300,7 @@ eu-research-funding-mcp-server/
 │   │   │   └── types.ts
 │   │   ├── organizations/
 │   │   │   ├── name-forms.ts
+│   │   │   ├── openaire-records.ts
 │   │   │   ├── organization-errors.ts
 │   │   │   ├── organization-identities.ts
 │   │   │   ├── organization-input.ts
@@ -326,6 +325,7 @@ eu-research-funding-mcp-server/
 │   │   │   ├── input-limits.ts
 │   │   │   ├── normalize.ts
 │   │   │   ├── porter-stem.ts
+│   │   │   ├── script-digits.ts
 │   │   │   ├── snippet.ts
 │   │   │   └── topic-code.ts
 │   │   ├── services.ts
