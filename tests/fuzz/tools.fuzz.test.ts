@@ -7,7 +7,7 @@
 import type { AnyToolDefinition, z } from '@cyanheads/mcp-ts-core';
 import { JsonRpcErrorCode } from '@cyanheads/mcp-ts-core/errors';
 import { loadFc, zodToArbitrary } from '@cyanheads/mcp-ts-core/testing/fuzz';
-import type fc from 'fast-check';
+import type * as fc from 'fast-check';
 import { expect, it } from 'vitest';
 import { analyzeFunding } from '@/mcp-server/tools/definitions/analyze-funding.tool.js';
 import { dataframeDescribe } from '@/mcp-server/tools/definitions/dataframe-describe.tool.js';
@@ -134,7 +134,7 @@ it.each(tools.map((tool) => [tool.name, tool] as const))(
     }
     const seen = { answers: 0, errors: 0 };
     await random.assert(
-      random.asyncProperty(argumentsOf(random, tool, texts), async (input) => {
+      random.property(argumentsOf(random, tool, texts), async (input) => {
         const { code, text } = await server.outcome(tool, input);
         seen[code === null ? 'answers' : 'errors'] += 1;
         expect(text).not.toBe('');

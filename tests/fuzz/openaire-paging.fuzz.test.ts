@@ -4,7 +4,7 @@
  * @module tests/fuzz/openaire-paging.fuzz.test
  */
 
-import fc from 'fast-check';
+import * as fc from 'fast-check';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { createOpenAireClient } from '@/services/openaire/openaire-client.js';
 import { productQuery } from '../fixtures/openaire.js';
@@ -34,7 +34,7 @@ it('serves every product once, newest first, for any dates and any limits', asyn
   };
   installRoutes({ match: /^/, respond: (request) => respond(request) });
   await fc.assert(
-    fc.asyncProperty(dates, limits, async (published, sizes) => {
+    fc.property(dates, limits, async (published, sizes) => {
       const products = published.map((date, index) => ({ date, id: `p${index}` }));
       respond = searchOver(products);
       const client = createOpenAireClient({ auth: null });

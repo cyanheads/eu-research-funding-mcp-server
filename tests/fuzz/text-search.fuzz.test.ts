@@ -4,7 +4,7 @@
  * @module tests/fuzz/text-search.fuzz.test
  */
 
-import fc from 'fast-check';
+import * as fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
 import { productParams } from '@/services/openaire/openaire-params.js';
 import { toFtsQuery, toNameFtsQuery } from '@/services/text/fts-query.js';
@@ -103,8 +103,8 @@ function openAireMatches(search: string, text: string): boolean {
 }
 
 describe('a query', () => {
-  it('finds the rows that its words, OR, NOT, and groups mean', () => {
-    fc.assert(
+  it('finds the rows that its words, OR, NOT, and groups mean', async () => {
+    await fc.assert(
       fc.property(queries.filter(isInLimits), ({ matches, query }) => {
         expect(index.find(toFtsQuery(query))).toEqual(TEXTS.filter(matches));
       }),
@@ -112,8 +112,8 @@ describe('a query', () => {
     );
   });
 
-  it('means the same in the syntax of OpenAIRE', () => {
-    fc.assert(
+  it('means the same in the syntax of OpenAIRE', async () => {
+    await fc.assert(
       fc.property(queries.filter(isInLimits), ({ matches, query }) => {
         const { search = '' } = productParams(productQuery({ query }));
         expect(TEXTS.filter((text) => openAireMatches(search, text))).toEqual(
@@ -124,7 +124,7 @@ describe('a query', () => {
     );
   });
 
-  it('runs whatever is typed, or is refused with a reason', () => {
+  it('runs whatever is typed, or is refused with a reason', async () => {
     const typed = fc.oneof(
       fc.string({ unit: 'binary', maxLength: 60 }),
       fc
@@ -137,7 +137,7 @@ describe('a query', () => {
         )
         .map((parts) => parts.join('')),
     );
-    fc.assert(
+    await fc.assert(
       fc.property(typed, (text) => {
         for (const build of [toFtsQuery, toNameFtsQuery]) {
           let expression: string;
@@ -168,8 +168,8 @@ const ending = fc.constantFrom('', 's', 'es', 'ed', 'ing', 'ies', 'ation', 'ness
 const token = fc.tuple(word, ending).map((parts) => parts.join(''));
 
 describe('the stemmer', () => {
-  it('gives every word the form that the index holds', () => {
-    fc.assert(
+  it('gives every word the form that the index holds', async () => {
+    await fc.assert(
       fc.property(token, (text) => {
         const folded = searchForm(text).toLowerCase();
         expect(porterStem(folded)).toBe(index.indexed(text)[0]);
@@ -180,12 +180,12 @@ describe('the stemmer', () => {
 });
 
 describe('a snippet', () => {
-  it('is a piece of the text, not too long, for every text that the search finds', () => {
+  it('is a piece of the text, not too long, for every text that the search finds', async () => {
     const separator = fc.constantFrom(' ', ' ', ', ', '-', '\n', ' (', ' 🔋 ');
     const long = fc
       .array(fc.tuple(token, separator), { minLength: 1, maxLength: 90 })
       .map((parts) => parts.flat().join(''));
-    fc.assert(
+    await fc.assert(
       fc.property(long, fc.nat(), fc.constantFrom('NFC', 'NFD'), (text, position, form) => {
         const words = text.match(/\p{L}+/gu) ?? [];
         const query = (words[position % words.length] ?? '').toUpperCase().normalize(form);
@@ -205,8 +205,8 @@ describe('a snippet', () => {
 });
 
 describe('a name', () => {
-  it('has one key in either Unicode form and letter case, and that key is stable', () => {
-    fc.assert(
+  it('has one key in either Unicode form and letter case, and that key is stable', async () => {
+    await fc.assert(
       fc.property(fc.array(word, { minLength: 1, maxLength: 5 }), (words) => {
         const name = words.join(' ').replaceAll('ß', 'ss');
         for (const keyOf of [nameKey, organizationKey]) {

@@ -144,7 +144,9 @@ describe('a query', () => {
       },
     ]);
     // The row stays one row of the table.
-    expect(text).toContain('a\\|b&#10;\\*c\\* |\n');
+    expect(text.split('\n').at(-1)).toBe(
+      '| 2 | 2 | 2020-02-01 | true | 2020-01-15 | null | \\["800001","800002"\\] | a\\|b&#10;\\*c\\* |',
+    );
   });
 
   it('numbers repeated column names, as the keys of the rows are', async () => {
@@ -349,7 +351,22 @@ describe('a canvas_id', () => {
     expect(getCanvas().countForTenant(owner)).toBe(1);
   });
 
-  it.each(['', ' ', 'projects', 'AAAAAAAAAA '])('cannot be %j', async (canvas_id) => {
+  it('trims surrounding whitespace on the dataframe tools but not on the optional staging ID', async () => {
+    const { canvas_id, server } = await stagedWith({ programmes: ['H2020'] });
+    const padded = { canvas_id: ` ${canvas_id} ` };
+    const { data } = await server.answer(dataframeDescribe, padded);
+    expect(data.programmes_covered).toEqual(['H2020']);
+    const query = await server.answer(dataframeQuery, { ...padded, sql: 'SELECT 1 AS n' });
+    expect(query.data.rows).toEqual([{ n: 1 }]);
+    const stage = await server.failure(analyze, { stage: true, ...padded });
+    expect(stage.code).toBe(JsonRpcErrorCode.InvalidParams);
+    expect(stage.text).toContain('canvas_id: Expected a canvas ID exactly as an earlier response');
+    const dropped = await server.answer(dataframeDrop, padded);
+    expect(dropped.data).toEqual({ dropped: true });
+    expect(dropped.text).toContain('**Dropped:** yes.');
+  });
+
+  it.each(['', ' ', 'projects', 'AAAAA AAAA'])('cannot be %j', async (canvas_id) => {
     const server = await servers.start({ staging: true });
     for (const [tool, input] of [...USES.slice(0, 2), [dataframeDrop, {}] as const]) {
       const { code, text } = await server.failure(tool, { ...input, canvas_id });
