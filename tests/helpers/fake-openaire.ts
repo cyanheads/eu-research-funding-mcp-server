@@ -37,28 +37,20 @@ const KNOWN_PARAMETERS = new Set([
   'type',
 ]);
 
-/** Whether a product record has any instance typed "Project deliverable". */
-function hasDeliverableInstance(record: Record<string, unknown> | undefined): boolean {
-  const instances = record?.instances;
-  if (!Array.isArray(instances)) return false;
-  return instances.some(
-    (instance) =>
-      typeof instance === 'object' &&
-      instance !== null &&
-      typeof (instance as { type?: unknown }).type === 'string' &&
-      (instance as { type: string }).type.trim() === 'Project deliverable',
-  );
-}
-
 /** Matches OpenAIRE's `instanceType` filter, where quotes around multi-word values are required. */
 export function matchesInstanceType(
   record: Record<string, unknown> | undefined,
   filter: string | undefined,
 ): boolean {
   if (filter === undefined) return true;
-  if (filter === '"Project deliverable"') return hasDeliverableInstance(record);
-  if (filter === 'NOT "Project deliverable"') return !hasDeliverableInstance(record);
-  return false;
+  const instances = record?.instances;
+  const labels = Array.isArray(instances)
+    ? instances.map((instance) => instance?.type?.trim())
+    : [];
+  return filter.split(' AND ').every((term) => {
+    const match = /^(NOT )?"([^"]+)"$/.exec(term);
+    return match !== null && labels.includes(match[2]) === !match[1];
+  });
 }
 
 /** Latest first. Products without a date come last, and equal dates keep the order of the list. */

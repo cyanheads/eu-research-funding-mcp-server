@@ -1,9 +1,9 @@
 /**
- * @fileoverview A small in-memory cache whose entries expire.
- * @module services/openaire/openaire-cache
+ * @fileoverview Bounded, per-client cache for CORDIS and OpenAIRE records.
+ * @module services/expiring-cache
  */
 
-/** Holds the most recently used entries, each for its own time. */
+/** Keep snapshots of mapped records so no caller can mutate another caller's answer. */
 export class ExpiringCache<T> {
   readonly #entries = new Map<string, { expiresAt: number; value: T }>();
   readonly #maxEntries: number;
@@ -19,12 +19,12 @@ export class ExpiringCache<T> {
     this.#entries.delete(key);
     if (entry.expiresAt <= Date.now()) return;
     this.#entries.set(key, entry);
-    return entry.value;
+    return structuredClone(entry.value);
   }
 
   set(key: string, value: T, ttlMs: number): void {
     this.#entries.delete(key);
-    this.#entries.set(key, { value, expiresAt: Date.now() + ttlMs });
+    this.#entries.set(key, { value: structuredClone(value), expiresAt: Date.now() + ttlMs });
     const [oldest] = this.#entries.keys();
     if (this.#entries.size > this.#maxEntries && oldest !== undefined) this.#entries.delete(oldest);
   }

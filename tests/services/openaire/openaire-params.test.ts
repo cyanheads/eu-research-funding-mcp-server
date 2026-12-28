@@ -133,6 +133,19 @@ describe('productParams', () => {
     );
     expect(paramsFor({ project_deliverables: null })).not.toHaveProperty('instanceType');
   });
+
+  it.each([
+    [null, '"Data Management Plan"'],
+    [true, '"Data Management Plan" AND "Project deliverable"'],
+    [false, '"Data Management Plan" AND NOT "Project deliverable"'],
+  ] as const)(
+    'combines a quoted label with project_deliverables=%s',
+    (project_deliverables, expected) => {
+      expect(
+        paramsFor({ resource_type: 'Data Management Plan', project_deliverables }).instanceType,
+      ).toBe(expected);
+    },
+  );
 });
 
 describe('the search text sent to OpenAIRE', () => {

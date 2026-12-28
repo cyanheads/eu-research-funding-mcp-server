@@ -43,6 +43,8 @@ interface AnswerContext {
 
 /** A project that was found. */
 export interface FoundProject extends AnswerContext {
+  /** Dates behind the availability flags, for reporting a conflict with the live record. */
+  documentDatasets: LoadedDataset[];
   /** Its programme is loaded and does not have it, so searches and totals leave it out. */
   isMissingFromCopy: boolean;
   /** The live record it comes from. Null when it comes from the local copy. */
@@ -119,21 +121,24 @@ async function attempt<T>(
 interface CopyLookups {
   /** The loaded datasets with projects. */
   datasets: LoadedDataset[];
+  documentDatasets: LoadedDataset[];
   lookups: ReadonlyMap<string, ProjectLookup>;
   /** Programmes that are not loaded. */
   pending: ProgrammeCode[];
 }
 
-async function lookUpInCopy(
-  values: readonly string[],
-  datasets: LoadedDataset[],
-  signal: AbortSignal,
-): Promise<CopyLookups> {
+async function lookUpInCopy(values: readonly string[], signal: AbortSignal): Promise<CopyLookups> {
   const { reader } = getServices();
-  const { lookups } = await reader.read('cordis.getProjects', { projects: [...values] }, signal);
+  const { lookups, datasets: snapshot } = await reader.read(
+    'cordis.getProjects',
+    { projects: [...values] },
+    signal,
+  );
+  const datasets = snapshot.filter(({ dataset }) => PROJECT_DATASETS.includes(dataset));
   const loaded = projectProgrammes(datasets.map(({ dataset }) => dataset));
   return {
     datasets,
+    documentDatasets: snapshot.filter(({ dataset }) => !PROJECT_DATASETS.includes(dataset)),
     lookups: new Map(lookups.map((lookup) => [lookup.requested, lookup])),
     pending: PROGRAMME_CODES.filter((programme) => !loaded.includes(programme)),
   };
@@ -143,16 +148,17 @@ async function lookUpInCopy(
 async function readLoaded(values: readonly string[], call: CallScope): Promise<CopyLookups | null> {
   return await readOptional('the local copy of projects', COPY_LIMIT_MS, call, async (signal) => {
     const loaded = await getServices().mirror.loaded(signal);
-    const datasets = loaded.filter(({ dataset }) => PROJECT_DATASETS.includes(dataset));
-    return datasets.length > 0 ? await lookUpInCopy(values, datasets, signal) : null;
+    return loaded.some(({ dataset }) => PROJECT_DATASETS.includes(dataset))
+      ? await lookUpInCopy(values, signal)
+      : null;
   });
 }
 
 /** An acronym in the first programmes that load, and then in all of them while it is unknown. */
 async function waitForAcronym(acronym: string, call: CallScope): Promise<CopyLookups> {
   const lookUpIn = async (need: DatasetNeed) => {
-    const { loaded } = await getServices().mirror.ensure(need, call);
-    return await lookUpInCopy([acronym], loaded, call.signal);
+    await getServices().mirror.ensure(need, call);
+    return await lookUpInCopy([acronym], call.signal);
   };
   const first = await lookUpIn({ any: PROJECT_DATASETS });
   const isUnknown = first.lookups.get(acronym)?.outcome === 'not_found';
@@ -196,6 +202,7 @@ function answerFromCopy(requested: string, copy: CopyLookups | null): ProjectAns
     outcome: 'found',
     project,
     live: null,
+    documentDatasets: copy.documentDatasets,
     isLive: false,
     isMissingFromCopy: false,
     datasets: datasets.filter(({ dataset }) => dataset === own),
@@ -253,6 +260,7 @@ async function answerOne(
       outcome: 'found',
       project,
       live: live.value,
+      documentDatasets: [],
       isLive: true,
       isMissingFromCopy: copy?.datasets.some(({ dataset }) => dataset === own) ?? false,
     };

@@ -228,6 +228,28 @@ export interface ProjectDocuments {
   report: ProjectReport | null;
 }
 
+/** An association recorded by CORDIS. Its presence says nothing about ownership. */
+export type CordisResult = {
+  id: string | null;
+  title: string | null;
+  type: string | null;
+} & (
+  | {
+      collection: 'publication';
+      authors: string | null;
+      doi: string | null;
+      venue: string | null;
+      year: string | null;
+    }
+  | {
+      collection: 'ipr';
+      ipr_awarded: string | null;
+      ipr_date: string | null;
+      ipr_number: string | null;
+      ipr_prefix: string | null;
+    }
+);
+
 /** A project as its live CORDIS record gives it. The personal data that the local copy leaves out is left out here too. */
 export interface LiveProject {
   /** Editorial articles listed on the project page. */
@@ -241,6 +263,8 @@ export interface LiveProject {
   project: ProjectRecord;
   /** Identifier of the latest published report summary for `/result/id/<id>?format=json`, or null. */
   reportId: string | null;
+  /** Null when the results could not be decoded. Other parts remain usable. */
+  results: CordisResult[] | null;
 }
 
 /** Live project and report records from CORDIS. */
@@ -377,7 +401,10 @@ export interface CordisStore {
    * Deliverables and the report of projects, by grant number as stored. One entry per number, in
    * the order asked. Kinds not asked for come back empty.
    */
-  documents(args: { kinds: DocKind[]; project_ids: string[] }): { documents: ProjectDocuments[] };
+  documents(args: { kinds: DocKind[]; project_ids: string[] }): {
+    documents: ProjectDocuments[];
+    datasets: LoadedDataset[];
+  };
   /**
    * Projects filed under call topics, in any letter case. One entry per topic, in the order asked.
    * `largest` is how many projects to list for each, 0 for the counts alone.
@@ -388,7 +415,10 @@ export interface CordisStore {
    * order asked. A value is tried as a grant number first, in the order of `grantNumberForms()`,
    * then as an acronym, ignoring case, and last as one of the few grant numbers without a digit.
    */
-  getProjects(args: { projects: string[] }): { lookups: ProjectLookup[] };
+  getProjects(args: { projects: string[] }): {
+    lookups: ProjectLookup[];
+    datasets: LoadedDataset[];
+  };
   /** Whether grant numbers exist, without their records. Null for one that does not. Acronyms are not tried. */
   identifyProjects(args: { projects: string[] }): {
     projects: { project: ProjectIdentity | null; requested: string }[];

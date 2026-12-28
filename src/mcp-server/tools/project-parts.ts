@@ -1,6 +1,6 @@
 /**
  * @fileoverview Reads what `euresearch_get_projects` adds to a project on request: its deliverables,
- * its report, its CORDIS articles, and its outputs. Each part has its own status, so one that is
+ * its report, CORDIS articles and results, and OpenAIRE outputs. Each part has its own status, so one that is
  * missing says why and costs no other.
  * @module mcp-server/tools/project-parts
  */
@@ -21,6 +21,7 @@ import {
   type ProductQuery,
 } from '@/services/openaire/types.js';
 import { getServices } from '@/services/services.js';
+import { mirrorAsOf } from './notices.js';
 import { readOptional } from './optional-read.js';
 import type { FoundProject } from './project-lookup.js';
 
@@ -36,15 +37,19 @@ const TITLES_LIMIT_MS = 10_000;
 /** Longest to wait for an optional deliverable count from OpenAIRE. */
 const DELIVERABLE_COUNT_LIMIT_MS = 10_000;
 
-/** Outputs listed for a project, most cited first. */
-const MOST_CITED = 5;
-
 /**
  * Outputs to pick them from, since OpenAIRE sorts by counts that can be far from the ones it returns.
  */
 const CITED_POOL = 10;
 
-export const PROJECT_PARTS = ['deliverables', 'report', 'articles', 'outputs', 'links'] as const;
+export const PROJECT_PARTS = [
+  'deliverables',
+  'report',
+  'articles',
+  'cordis_results',
+  'outputs',
+  'links',
+] as const;
 export type ProjectPart = (typeof PROJECT_PARTS)[number];
 
 /** What can be said of a part. Only `ok` comes with content. */
@@ -70,13 +75,17 @@ export interface ProjectOutputsPart {
 /** The parts of one project. Those not asked for are left out. */
 export interface ProjectParts {
   articles?: { isLive: boolean; items: ProjectArticle[]; status: PartStatus };
+  /** Availability from the same snapshots as the documents and notices. */
+  available: FoundProject['project']['available'];
+  conflicts: string[];
   /** Datasets of the local copy whose content, or lack of it, is in the parts. */
   datasets: LoadedDataset[];
   deliverables?: { isLive: boolean; items: Deliverable[]; status: PartStatus };
-  /** Availability from a live project record fetched for parts, when fresher than the local copy. */
-  liveAvailable?: FoundProject['project']['available'];
+  hasLiveRecord: boolean;
   outputs?: ProjectOutputsPart;
   report?: { content: ProjectReport | null; isLive: boolean; status: PartStatus };
+  /** Only when requested and covered. Null when CORDIS could not supply a readable record. */
+  results?: LiveProject['results'];
 }
 
 // --- Documents & CORDIS articles ---
@@ -101,11 +110,15 @@ async function readHeldDocuments(
   const none = { deliverables: [], report: null };
   if (wanted.length === 0) return { content: none, loaded: [] };
   return await readOptional('documents of a project', COPY_LIMIT_MS, call, async (signal) => {
-    const loaded = (await mirror.loaded(signal)).filter(({ dataset }) => wanted.includes(dataset));
-    if (loaded.length === 0) return { content: none, loaded };
+    const loaded = await mirror.loaded(signal);
+    if (!loaded.some(({ dataset }) => wanted.includes(dataset)))
+      return { content: none, loaded: [] };
     const args = { kinds: [...kinds], project_ids: [project.id] };
-    const { documents } = await reader.read('cordis.documents', args, signal);
-    return { content: documents[0] ?? none, loaded };
+    const { documents, datasets } = await reader.read('cordis.documents', args, signal);
+    return {
+      content: documents[0] ?? none,
+      loaded: datasets.filter(({ dataset }) => wanted.includes(dataset)),
+    };
   });
 }
 
@@ -184,9 +197,10 @@ function deliverablesOf(
   statusOf: StatusOf,
 ): NonNullable<ProjectParts['deliverables']> {
   if (!dataset) return { status: 'not_covered', items: [], isLive: false };
-  const items = record?.deliverables ?? content.deliverables;
+  const live = record && (record.deliverables.length > 0 || content.deliverables.length === 0);
+  const items = live ? record.deliverables : content.deliverables;
   const missing = record ? null : statusOf(dataset);
-  return { status: missing ?? statusOfItems(items), items, isLive: record !== null };
+  return { status: missing ?? statusOfItems(items), items, isLive: Boolean(live) };
 }
 
 function articlesOf(record: LiveProject | null): NonNullable<ProjectParts['articles']> {
@@ -195,7 +209,7 @@ function articlesOf(record: LiveProject | null): NonNullable<ProjectParts['artic
 }
 
 /**
- * Reads the CORDIS-backed parts of a project (deliverables, report, articles), sharing at most one
+ * Reads the CORDIS-backed parts of a project, sharing at most one
  * live `getProject` fetch across them. When the local copy lacks a report (unloaded or stale beside
  * a live record), reads that single report live so no bulk report bundle is queued unless the live
  * read fails.
@@ -203,10 +217,13 @@ function articlesOf(record: LiveProject | null): NonNullable<ProjectParts['artic
 async function readDocuments(
   found: FoundProject,
   kinds: readonly DocKind[],
-  wantArticles: boolean,
+  include: ReadonlySet<ProjectPart>,
   call: CallScope,
 ): Promise<ProjectParts> {
   const { programme } = found.project;
+  const wantResults =
+    include.has('cordis_results') &&
+    (programme === 'FP7' || programme === 'H2020' || programme === 'HORIZON');
   const datasetOf = (kind: DocKind) =>
     kinds.includes(kind) ? documentsDataset(kind, programme) : null;
   const deliverables = datasetOf('deliverable');
@@ -218,11 +235,12 @@ async function readDocuments(
   const isLoaded = (id: DatasetId) => held.loaded.some(({ dataset }) => dataset === id);
   let record = found.live;
   const needsLiveRecord =
-    wantArticles ||
+    include.has('articles') ||
+    wantResults ||
     (deliverables !== null && !isLoaded(deliverables)) ||
     (report !== null && !isLoaded(report));
   if (needsLiveRecord) {
-    record ??= await readRecord(found, LIVE_LIMIT_MS, call);
+    record ??= await readRecord(found, Math.max(0, call.deadlineAt - Date.now()), call);
   } else if (held.content.deliverables.length > 0) {
     record ??= await readRecord(found, TITLES_LIMIT_MS, call);
   }
@@ -238,8 +256,10 @@ async function readDocuments(
   const statusOf: StatusOf = read ? await requestDatasets(needed, held, call) : () => 'unavailable';
 
   const parts: ProjectParts = {
+    available: { ...found.project.available },
+    conflicts: [],
     datasets: [],
-    ...(record && { liveAvailable: record.project.available }),
+    hasLiveRecord: record !== null,
   };
   if (kinds.includes('deliverable')) {
     parts.deliverables = deliverablesOf(deliverables, held, record, statusOf);
@@ -247,13 +267,40 @@ async function readDocuments(
   if (kinds.includes('report')) {
     parts.report = reportOf(report, held, record, liveReport, statusOf);
   }
-  if (wantArticles) {
+  if (wantResults) parts.results = record?.results ?? null;
+  if (include.has('articles')) {
     parts.articles = articlesOf(record);
   }
   const isFromCopy = (id: DatasetId) =>
     record === null ||
-    (id === report && Boolean(parts.report?.content) && parts.report?.isLive === false);
+    (id === report && Boolean(parts.report?.content) && parts.report?.isLive === false) ||
+    (id === deliverables && parts.deliverables?.isLive === false);
   parts.datasets = held.loaded.filter(({ dataset }) => isFromCopy(dataset));
+  // A refresh between the project lookup and the document read can change both presence and date.
+  if (report && isLoaded(report)) parts.available.report = held.content.report !== null;
+  if (deliverables && isLoaded(deliverables))
+    parts.available.deliverables = held.content.deliverables.length > 0;
+  if (record) {
+    for (const kind of ['report', 'deliverable'] as const) {
+      const field = kind === 'report' ? 'report' : 'deliverables';
+      const copied = parts.available[field];
+      const listed = record.project.available[field];
+      if (!copied && listed !== null) parts.available[field] = listed;
+      // A grant missing from the project copy cannot establish a local absence.
+      if (found.live && !copied) continue;
+      if (copied === null || listed === null || copied === listed) continue;
+      const id = documentsDataset(kind, programme);
+      const copy =
+        held.loaded.find(({ dataset }) => dataset === id) ??
+        found.documentDatasets.find(({ dataset }) => dataset === id);
+      if (!copy) continue;
+      if (!parts.datasets.some(({ dataset }) => dataset === id)) parts.datasets.push(copy);
+      const source = copied ? 'only the local copy' : 'only the live CORDIS record';
+      parts.conflicts.push(
+        `For ${found.project.id}, ${source} lists the ${field} (local copy dated ${mirrorAsOf([copy])[copy.dataset]}).`,
+      );
+    }
+  }
   return parts;
 }
 
@@ -276,6 +323,7 @@ function projectOutputsQuery(
     published_from: null,
     published_to: null,
     query: null,
+    resource_type: null,
     sdg: null,
     sort: 'citations',
     type: null,
@@ -328,7 +376,7 @@ async function readOutputs(
   return {
     // Records of a kind that this server does not list still count.
     status: page.total > 0 ? 'ok' : 'none_published',
-    page: { ...page, products: byCitations.slice(0, MOST_CITED) },
+    page: { ...page, products: byCitations },
     project_deliverables,
     needsDeliverableCount,
   };
@@ -377,9 +425,8 @@ export async function readProjectParts(
     ...(include.has('deliverables') ? (['deliverable'] as const) : []),
     ...(include.has('report') ? (['report'] as const) : []),
   ];
-  const wantArticles = include.has('articles');
   const [documents, outputs] = await Promise.all([
-    readDocuments(found, kinds, wantArticles, call),
+    readDocuments(found, kinds, include, call),
     include.has('outputs') ? readOutputs(found, call) : undefined,
   ]);
   return { ...documents, ...(outputs && { outputs }) };

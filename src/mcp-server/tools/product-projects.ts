@@ -5,7 +5,7 @@
  */
 
 import { notFound } from '@cyanheads/mcp-ts-core/errors';
-import type { CallScope, ProgrammeCode } from '@/services/mirror/types.js';
+import type { CallScope, LoadedDataset, ProgrammeCode } from '@/services/mirror/types.js';
 import { OPENAIRE_PROGRAMMES } from '@/services/openaire/types.js';
 import { grantNumberForms } from '@/services/text/normalize.js';
 import type { Source } from './answer-context.js';
@@ -22,15 +22,16 @@ export interface AskedProject {
 export async function findProjects(
   values: readonly string[],
   call: CallScope,
-): Promise<{ projects: AskedProject[]; sources: Source[] }> {
+): Promise<{ projects: AskedProject[]; sources: Source[]; datasets: LoadedDataset[] }> {
   const answers = await Promise.all(lookUpProjects(values, call, { mayWait: false }));
   const projects = new Map(answers.map(toProject).map((project) => [project.id, project]));
   const isLive = (answer: ProjectAnswer) => answer.outcome === 'found' && answer.isLive;
-  const isStored = (answer: ProjectAnswer) => answer.outcome === 'found' && !answer.isLive;
+  const datasets = answers.flatMap((answer) => answer.datasets);
   return {
+    datasets,
     projects: [...projects.values()],
     sources: [
-      ...(answers.some(isStored) ? (['cordis_mirror'] as const) : []),
+      ...(datasets.length > 0 ? (['cordis_mirror'] as const) : []),
       ...(answers.some(isLive) ? (['cordis_live'] as const) : []),
     ],
   };

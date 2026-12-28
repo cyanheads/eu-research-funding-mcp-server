@@ -8,6 +8,7 @@ import { tool, z } from '@cyanheads/mcp-ts-core';
 import { JsonRpcErrorCode } from '@cyanheads/mcp-ts-core/errors';
 import { escapeMarkdownInline } from '@cyanheads/mcp-ts-core/utils';
 import { type AppliedFilters, blankAsUnset } from '@/services/cohort/types.js';
+import { resolveResourceType } from '@/services/openaire/resource-type.js';
 import {
   CITATION_CLASSES,
   MAX_PRODUCTS_PER_PAGE,
@@ -17,6 +18,7 @@ import {
   PRODUCT_TYPES,
   type ProductQuery,
 } from '@/services/openaire/types.js';
+import { assertOrganizationInput } from '@/services/organizations/organization-input.js';
 import { resolveProgrammes } from '@/services/reference/aliases.js';
 import { getServices, startCall } from '@/services/services.js';
 import { parseDateRange } from '@/services/text/dates.js';
@@ -30,11 +32,12 @@ import {
 import { CONTEXT_FIELDS, CONTEXT_TRAILER, type Source } from '../answer-context.js';
 import { applyCountLimit, applyListLimit } from '../count-limit.js';
 import { countOf } from '../money.js';
-import { joinNotices, SHARED_OUTPUT_NOTICE } from '../notices.js';
+import { joinNotices, mirrorAsOf, SHARED_OUTPUT_NOTICE } from '../notices.js';
 import { parseOrcid } from '../orcid.js';
 import { type Affiliation, resolveAffiliation } from '../product-affiliation.js';
 import {
   affiliationNotice,
+  citationClassNotice,
   citationOrderNotice,
   otherProgrammesNotice,
   pageNotices,
@@ -83,6 +86,7 @@ function appliedFilters(
     ...(query.author_orcid !== null && { author_orcid: query.author_orcid }),
     ...(query.query !== null && { query: query.query }),
     ...(query.type !== null && { type: query.type }),
+    ...(query.resource_type !== null && { resource_type: query.resource_type }),
     ...(project_deliverables !== null && {
       project_deliverables: String(project_deliverables),
     }),
@@ -111,7 +115,7 @@ export const searchOutputs = tool('euresearch_search_outputs', {
         'Grant numbers, such as 955768. An output of any of them counts once. The first 5 are used and the rest come back in deferred.',
       ),
     organization: ShortText.optional().describe(
-      "Institution that an author works at, by legal name, PIC, or ROR ID. It need not have taken part in the project: for the outputs of an organization's projects, find those with euresearch_search_projects and send their numbers in projects.",
+      "Institution that an author works at, by legal name, PIC, or ROR ID. A name needs a letter or digit. It need not have taken part in the project: for the outputs of an organization's projects, find those with euresearch_search_projects and send their numbers in projects.",
     ),
     author_orcid: LinkText.optional().describe(
       'ORCID iD of an author, such as 0000-0002-1825-0097, or its URL.',
@@ -123,7 +127,10 @@ export const searchOutputs = tool('euresearch_search_outputs', {
         'Words to find in the record of an output, such as its title, abstract, or authors. All are required, except small words such as "of" or "the"; "..." is a phrase, OR separates alternatives, NOT excludes.',
       ),
     type: blankAsUnset(z.enum(PRODUCT_TYPES).optional()).describe(
-      'Type of output. All when left out.',
+      'Type of output. All when left out unless resource_type selects publications.',
+    ),
+    resource_type: ShortText.optional().describe(
+      'One OpenAIRE copy label, such as Article, Conference object or Data Management Plan. Selects publications with any matching copy. Combine with project_deliverables to require or exclude a deliverable copy.',
     ),
     project_deliverables: z
       .boolean()
@@ -155,7 +162,7 @@ export const searchOutputs = tool('euresearch_search_outputs', {
       .optional()
       .describe('true: peer reviewed. false: not peer reviewed, or no source says.'),
     citation_class: blankAsUnset(z.enum(CITATION_CLASSES).optional()).describe(
-      'Only outputs of this citation class in OpenAIRE: top_0_01 is the top 0.01%, top_10 the top 10%, average the rest. Exactly this class, so top_1 leaves out top_0_1 and top_0_01.',
+      'Exact class in the OpenAIRE index: top_0_01 is the top 0.01%, top_10 the top 10%, average the rest. Totals count index matches. Individual records can report a different class or none.',
     ),
     sdg: z
       .number()
@@ -208,11 +215,13 @@ export const searchOutputs = tool('euresearch_search_outputs', {
   enrichment: {
     notice: CONTEXT_FIELDS.notice,
     source: CONTEXT_FIELDS.source,
+    mirror_as_of: CONTEXT_FIELDS.mirror_as_of,
     applied_filters: CONTEXT_FIELDS.applied_filters,
   },
   enrichmentTrailer: {
     notice: CONTEXT_TRAILER.notice,
     source: CONTEXT_TRAILER.source,
+    mirror_as_of: CONTEXT_TRAILER.mirror_as_of,
     applied_filters: CONTEXT_TRAILER.applied_filters,
   },
   errors: [
@@ -230,6 +239,21 @@ export const searchOutputs = tool('euresearch_search_outputs', {
       retryable: false,
       thrownBy: 'service',
       recovery: 'Check the grant number with euresearch_search_projects.',
+    },
+    {
+      reason: 'unknown_resource_type',
+      code: JsonRpcErrorCode.ValidationError,
+      when: 'The value of resource_type is not an OpenAIRE instance label.',
+      retryable: false,
+      thrownBy: 'service',
+      recovery: 'Choose a suggested resource_type label or leave it out.',
+    },
+    {
+      reason: 'conflicting_output_type',
+      code: JsonRpcErrorCode.ValidationError,
+      when: 'A resource_type was given with a type other than publication.',
+      retryable: false,
+      recovery: 'Leave out resource_type or set type to publication.',
     },
     {
       reason: 'invalid_orcid',
@@ -283,7 +307,7 @@ export const searchOutputs = tool('euresearch_search_outputs', {
     {
       reason: 'empty_query',
       code: JsonRpcErrorCode.ValidationError,
-      when: 'The query has no letters or digits, or only excludes words.',
+      when: 'The query or organization name has no letters or digits, or the query only excludes words.',
       retryable: false,
       thrownBy: 'service',
       recovery: 'Send at least one word, or leave query out to use the filters alone.',
@@ -329,6 +353,7 @@ export const searchOutputs = tool('euresearch_search_outputs', {
     // Everything that needs no source is checked before one is asked.
     const values = [...new Set(input.projects?.map((value) => value.trim()))].filter(Boolean);
     const organization = input.organization?.trim() || null;
+    if (organization !== null) assertOrganizationInput(organization, 'organization');
     const orcidText = input.author_orcid?.trim() || null;
     const text = input.query?.trim().replace(DASH_IN_WORD, '-') || null;
     if (values.length === 0 && !organization && !orcidText && !text) {
@@ -339,6 +364,13 @@ export const searchOutputs = tool('euresearch_search_outputs', {
       throw ctx.fail('invalid_orcid', 'The value of author_orcid is not an ORCID iD.');
     }
     if (text !== null) parseQuery(text);
+    const resourceType = resolveResourceType(input.resource_type);
+    if (resourceType && input.type && input.type !== 'publication') {
+      throw ctx.fail(
+        'conflicting_output_type',
+        'Only publications can be filtered by resource_type.',
+      );
+    }
     const { from, to } = parseDateRange(
       { field: 'published_from', value: input.published_from },
       { field: 'published_to', value: input.published_to },
@@ -368,6 +400,7 @@ export const searchOutputs = tool('euresearch_search_outputs', {
           filters: uncoveredNotice(uncovered, false),
         }),
         source: found.sources.length > 0 ? found.sources : ['static'],
+        mirror_as_of: mirrorAsOf(found.datasets),
         applied_filters: {
           ...(found.projects.length > 0 && { projects: found.projects.map(describeProject) }),
           ...(named.length > 0 && { programmes: named }),
@@ -399,10 +432,11 @@ export const searchOutputs = tool('euresearch_search_outputs', {
       published_from: from,
       published_to: to,
       query: text,
+      resource_type: resourceType,
       sdg: input.sdg ?? null,
       // Without words there is nothing to be relevant to.
       sort: text === null && input.sort !== 'newest' ? 'citations' : (input.sort ?? 'relevance'),
-      type: input.type ?? null,
+      type: resourceType ? 'publication' : (input.type ?? null),
     };
     const page = await getServices().openaire.searchProducts(query, call);
     const { counts_by_type, next_cursor, products, total, total_citations } = page;
@@ -418,6 +452,7 @@ export const searchOutputs = tool('euresearch_search_outputs', {
           affiliation && affiliationNotice(affiliation),
           projectsWithoutNotice(page, projects, cursor),
           citationOrderNotice(page, query),
+          citationClassNotice(page, query),
           total > 0 && (projects.length > 0 || affiliation) ? SHARED_OUTPUT_NOTICE : null,
         ],
         zeroHits: total === 0 ? await zeroHitNotice(query, projects, affiliation, call) : null,
@@ -426,9 +461,10 @@ export const searchOutputs = tool('euresearch_search_outputs', {
         'openaire',
         ...new Set<Source>([
           ...found.sources,
-          ...(affiliation?.isFromCopy ? (['cordis_mirror'] as const) : []),
+          ...(affiliation?.datasets.length ? (['cordis_mirror'] as const) : []),
         ]),
       ],
+      mirror_as_of: mirrorAsOf([...found.datasets, ...(affiliation?.datasets ?? [])]),
       applied_filters: appliedFilters(query, projects, affiliation),
     });
     ctx.log.info('Searched outputs.', {

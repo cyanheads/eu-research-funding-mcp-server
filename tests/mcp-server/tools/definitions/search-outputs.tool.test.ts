@@ -149,6 +149,8 @@ describe('an output', () => {
     projects: ['101000001', '800001'],
     record: {
       mainTitle: 'Cells at 10&lt;sup&gt;5&lt;/sup&gt; Pa: a <i>new</i> [test]',
+      version: 'Version 1.0 *test*',
+      embargoEndDate: '2027-03-29',
       descriptions: ['<jats:p>We heat cells.</jats:p><jats:p>They *last*.</jats:p>'],
       pids: [
         { scheme: 'doi', value: '10.5555/invented.1' },
@@ -186,6 +188,8 @@ describe('an output', () => {
       outputs: [
         {
           openaire_id: 'full',
+          version: 'Version 1.0 *test*',
+          embargo_end_date: '2027-03-29',
           type: 'publication',
           resource_types: ['Article'],
           title: 'Cells at 10⁵ Pa: a new [test]',
@@ -213,6 +217,8 @@ describe('an output', () => {
         },
         {
           openaire_id: 'bare',
+          version: null,
+          embargo_end_date: null,
           type: 'dataset',
           resource_types: [],
           title: 'No title published',
@@ -235,6 +241,7 @@ describe('an output', () => {
       ],
       notice: SEVERAL,
       source: ['openaire', 'cordis_mirror'],
+      mirror_as_of: { 'projects:HORIZON': '2026-06-04' },
       applied_filters: {
         projects: ['101000001 (SEACELL, HORIZON)'],
         programmes: ALL_PROGRAMMES,
@@ -249,6 +256,7 @@ describe('an output', () => {
 - publication, published 2025-03-01; venue: Journal of Invented Results; resource types: Article
 - Citations: 12; class: top_10; peer reviewed: yes
 - Access: Open Access; colour at the publisher: gold
+- Version: Version 1.0 \\*test\\*; recorded embargo end: 2027-03-29
 - Authors (2): A. Example; B. Sample
 - EU projects: 101000001 (SEACELL), 800001 (RECELL)
 - DOI: 10.5555/invented.1; pmid: 90000001; OpenAIRE: full
@@ -262,6 +270,7 @@ describe('an output', () => {
 - dataset, published on an unknown date; venue: not published; resource types: none published
 - Citations: not stated; class: not stated; peer reviewed: unknown
 - Access: not published; colour at the publisher: none
+- Version: not published; recorded embargo end: not published
 - Authors (0): none published
 - EU projects: none published
 - DOI: not published; OpenAIRE: bare
@@ -272,6 +281,7 @@ describe('an output', () => {
 > ${SEVERAL}
 
 **Source:** openaire, cordis_mirror
+**Data as of:** projects:HORIZON 2026-06-04
 **Filters applied:**
 - projects:
   - 101000001 (SEACELL, HORIZON)
@@ -391,6 +401,9 @@ describe('projects', () => {
       notice: `Nothing was searched for ${names}. ${COVERED}, so this says nothing about what was published. CORDIS has report summaries from FP6 on: use euresearch_search_reports.`,
       source,
       applied_filters: filters,
+      mirror_as_of: source.includes('cordis_mirror')
+        ? { 'projects:FP6': '2026-06-04', 'projects:FP5': '2026-06-04' }
+        : {},
     });
     expect(text).toMatch(
       /^\*\*Not searched\.\*\* Coverage: not_covered\. The counts are null, not zero\./,
@@ -434,6 +447,7 @@ describe('projects', () => {
     });
     const { data } = await server.answer(searchOutputs, { projects: ['101000009'] });
     expect(data).toMatchObject({ total: 1, source: ['openaire', 'cordis_live'], notice: SEVERAL });
+    expect(data.mirror_as_of).toEqual({});
   });
 });
 
@@ -543,6 +557,14 @@ describe('an organization', () => {
       const { data, text } = await server.answer(searchOutputs, { organization });
       expect(idsOf(data)).toEqual(['of-exu']);
       expect(data.source).toEqual(source);
+      if (source.includes('cordis_mirror')) {
+        expect(Object.keys(data.mirror_as_of)).toHaveLength(9);
+        expect(data.mirror_as_of['projects:HORIZON']).toBe('2026-06-04');
+        expect(text).toContain('projects:FP6 2026-06-04');
+      } else {
+        expect(data.mirror_as_of).toEqual({});
+        expect(text).toContain('no local copy used');
+      }
       expect(data.applied_filters.organization).toEqual([`Example University [BE], ${ROR}`]);
       expect(unsaid(data, text)).toEqual([]);
       expect(server.logged()).not.toMatch(/example university|0999|00examp01|900000001/i);
@@ -562,6 +584,53 @@ describe('an organization', () => {
     expect(data).toMatchObject({ total: 2, notice: SEVERAL });
     expect(idsOf(data)).toEqual(['both', 'second']);
     expect(data.applied_filters.organization).toEqual(['Twin Institute [BE]']);
+  });
+
+  it.each([1, 2])(
+    'checks the affiliation dates after %i copy replacements',
+    async (replacements) => {
+      let replace = false;
+      let left = replacements;
+      const server: ToolServer = await servers.start({
+        openaire: graph(WORK, [EXU]),
+        beforeRead: async (op) => {
+          if (op === 'cordis.loaded') replace = true;
+          if (op !== 'cordis.lookupOrganizations' || !replace || left === 0) return;
+          replace = false;
+          left--;
+          await server.replaceCopy('cordis');
+        },
+      });
+      const { data, text } = await server.answer(searchOutputs, {
+        organization: 'Example University',
+      });
+      expect(idsOf(data)).toEqual(['of-exu']);
+      if (replacements === 1) {
+        expect(data.source).toEqual(['openaire', 'cordis_mirror']);
+        expect(data.mirror_as_of['projects:HORIZON']).toBe('2026-06-04');
+        return;
+      }
+      expect(data.source).toEqual(['openaire']);
+      expect(data.mirror_as_of).toEqual({});
+      expect(text).toContain('no local copy used');
+    },
+  );
+
+  it('dates only loaded project datasets that contributed to a local affiliation', async () => {
+    const server = await servers.start({
+      loaded: ['projects:HORIZON', 'projects:H2020', 'reports:HORIZON', 'calls'],
+      openaire: graph(WORK, [EXU, institution('new', 'New Institute')]),
+    });
+    const local = await server.answer(searchOutputs, { organization: 'Example University' });
+    expect(local.data.mirror_as_of).toEqual({
+      'projects:HORIZON': '2026-06-04',
+      'projects:H2020': '2026-06-04',
+    });
+    expect(unsaid(local.data, local.text)).toEqual([]);
+    const direct = await server.answer(searchOutputs, { organization: 'New Institute' });
+    expect(direct.data.source).toEqual(['openaire']);
+    expect(direct.data.mirror_as_of).toEqual({});
+    expect(direct.text).toContain('no local copy used');
   });
 
   const unreviewed = (count: number) =>
@@ -763,6 +832,19 @@ describe('an author', () => {
   });
 });
 
+it('rejects punctuation in organization before looking up projects or ruling out coverage', async () => {
+  const server = await servers.start();
+  const failure = await server.failure(searchOutputs, {
+    organization: '???',
+    programmes: ['FP6'],
+    projects: ['6001'],
+  });
+  expect(failure.reason).toBe('empty_query');
+  expect(failure.hint).toContain('organization');
+  expect(failure.text).toContain(failure.hint);
+  expect(server.requests()).toEqual([]);
+});
+
 describe('words', () => {
   it.each([
     ['solid-state “fuel cells”', 'solid-state "fuel cells"'],
@@ -805,6 +887,50 @@ describe('words', () => {
 // --- Filters ---
 
 describe('filters', () => {
+  it('keeps the provider page even when its record classes disagree with the filter', async () => {
+    const server = await servers.start({
+      openaire: graph([
+        { id: 'different' },
+        { id: 'missing', record: { indicators: null } },
+        { id: 'unreadable', record: { id: null } },
+        {
+          id: 'matching',
+          record: { indicators: { citationImpact: { citationClass: 'C3', citationCount: 42 } } },
+        },
+      ]),
+    });
+    const { data, text } = await server.answer(searchOutputs, {
+      query: 'battery',
+      citation_class: 'top_1',
+      published_from: '2020',
+      sort: 'citations',
+    });
+    expect(lastSearch(server).citationCountClass).toBe('C3');
+    expect(server.requests()).toHaveLength(1);
+    expect(data.total).toBe(4);
+    expect(data.outputs.map((row) => row.citation_class)).toEqual(['top_10', null, 'top_1']);
+    expect(data.notice).toContain('could not be read');
+    expect(data.notice).toContain('published_from leaves out');
+    expect(data.notice).toContain('OpenAIRE sorts by counts');
+    expect(data.notice).toContain('1 output with a different citation class');
+    expect(data.notice).toContain('1 output without a known citation class');
+    expect(text).toContain('1 output without a known citation class');
+    expect(unsaid(data, text)).toEqual([]);
+  });
+
+  it('keeps live and stored grant sources when some grants are excluded', async () => {
+    const server = await servers.start({
+      cordis: { 101000009: projectRecord({ id: '101000009' }) },
+      openaire: graph([{ id: 'new', projects: ['101000009'] }]),
+    });
+    const { data, text } = await server.answer(searchOutputs, { projects: ['6001', '101000009'] });
+    expect(data.source).toEqual(['openaire', 'cordis_mirror', 'cordis_live']);
+    expect(data.notice).toContain('HYBUS');
+    expect(data.mirror_as_of).toEqual({ 'projects:FP6': '2026-06-04' });
+    expect(text).toContain('**Data as of:** projects:FP6 2026-06-04');
+    expect(unsaid(data, text)).toEqual([]);
+  });
+
   it('say what each became, and all reach OpenAIRE', async () => {
     const server = await servers.start({ openaire: graph([{ id: 'p', type: 'dataset' }]) });
     const { data, text } = await server.answer(searchOutputs, {
@@ -832,7 +958,7 @@ describe('filters', () => {
       sort: 'newest',
     });
     expect(data.notice).toBe(
-      `Left out: FP6. ${COVERED}. published_from and published_to leave out outputs without a publication date. Repeat the call without them to see undated outputs.`,
+      `Left out: FP6. ${COVERED}. published_from and published_to leave out outputs without a publication date. Repeat the call without them to see undated outputs. OpenAIRE totals count index matches. This page includes 1 output with a different citation class.`,
     );
     expect(lastSearch(server)).toMatchObject({
       accessRightLabel: 'NOT ("Open Access" OR "Open Source")',
@@ -848,6 +974,7 @@ describe('filters', () => {
   });
 
   const BLANK = {
+    resource_type: '  ',
     projects: ['', ' '],
     organization: ' ',
     author_orcid: '',
@@ -1441,6 +1568,126 @@ describe('project deliverables and resource_types', () => {
     const filterDesc = searchOutputs.input.shape.project_deliverables.description;
     expect(filterDesc).toMatch(/Project deliverable/);
     expect(filterDesc).toMatch(/Article/);
+  });
+
+  it('filters by any instance, echoes the label, and pages over only the matches', async () => {
+    const server = await servers.start({ openaire: graph(MIXED) });
+    const input = { projects: ['800001'], resource_type: '  ARTICLE. ', limit: 1 };
+    const { data, text } = await server.answer(searchOutputs, input);
+    expect(data.total).toBe(2);
+    expect(idsOf(data)).toEqual(['article-only']);
+    expect(data.applied_filters).toMatchObject({ type: 'publication', resource_type: 'Article' });
+    expect(unsaid(data, text)).toEqual([]);
+    const second = await server.answer(searchOutputs, {
+      ...input,
+      resource_type: 'Article',
+      cursor: data.next_cursor,
+    });
+    expect(idsOf(second.data)).toEqual(['dual-article-deliverable']);
+    expect(second.data.next_cursor).toBeUndefined();
+    expect(second.data.outputs[0]?.resource_types).toEqual([
+      'Article',
+      'Project deliverable',
+      'Other literature type',
+    ]);
+    const other = await server.failure(searchOutputs, {
+      ...input,
+      resource_type: 'Book',
+      cursor: data.next_cursor,
+    });
+    expect(other.reason).toBe('invalid_cursor');
+    for (const project_deliverables of [true, false]) {
+      const page = await server.answer(searchOutputs, { ...input, project_deliverables });
+      expect(idsOf(page.data)).toEqual([
+        project_deliverables ? 'dual-article-deliverable' : 'article-only',
+      ]);
+    }
+  });
+
+  it('clears the label and implied publication type for a zero-hit comparison', async () => {
+    const server = await servers.start({ openaire: graph(MIXED) });
+    const { data, text } = await server.answer(searchOutputs, {
+      projects: ['800001'],
+      resource_type: 'data-management_plan',
+    });
+    expect(data.total).toBe(0);
+    expect(data.applied_filters.resource_type).toBe('Data Management Plan');
+    expect(data.notice).toContain('Without resource_type and type there are 5');
+    expect(lastSearch(server)).not.toHaveProperty('instanceType');
+    expect(lastSearch(server)).not.toHaveProperty('type');
+    expect(unsaid(data, text)).toEqual([]);
+  });
+
+  it('refuses bad labels and conflicts before any lookup', async () => {
+    const server = await servers.start();
+    for (const resource_type of ['Artcle', '!!!', 'Article" OR "Book']) {
+      const error = await server.failure(searchOutputs, { projects: ['101999999'], resource_type });
+      expect(error.reason).toBe('unknown_resource_type');
+      expect(error.data.suggestions).toContain('Article');
+      expect(error.text).toContain('Article');
+      expect(error.hint).toContain('suggested resource_type');
+    }
+    const clash = await server.failure(searchOutputs, {
+      query: 'cells',
+      resource_type: 'Dataset',
+      type: 'dataset',
+    });
+    expect(clash.reason).toBe('conflicting_output_type');
+    expect(clash.text).toContain('set type to publication');
+    expect((await server.failure(searchOutputs, { resource_type: 'Article' })).reason).toBe(
+      'missing_scope',
+    );
+    expect(server.requests()).toEqual([]);
+  });
+
+  it.each([
+    'Dataset',
+    'Software',
+    'UNKNOWN',
+    'Conference object',
+    'PhysicalObject',
+    'InteractiveResource',
+  ])('accepts %s on publication instances', async (label) => {
+    const server = await servers.start({
+      openaire: graph([
+        {
+          id: 'mixed',
+          record: {
+            instances: [
+              { type: 'Article', urls: ['https://doi.org/10.5555/invented.1'] },
+              { type: label },
+            ],
+          },
+        },
+        { id: 'dataset', type: 'dataset', record: { instances: [{ type: label }] } },
+      ]),
+    });
+    const { data, text } = await server.answer(searchOutputs, {
+      query: 'cells',
+      resource_type: label.toLowerCase(),
+      type: 'publication',
+    });
+    expect(idsOf(data)).toEqual(['mixed']);
+    expect(data.outputs[0]?.resource_types).toEqual(['Article', label]);
+    expect(lastSearch(server)).toMatchObject({ instanceType: `"${label}"`, type: 'publication' });
+    expect(unsaid(data, text)).toEqual([]);
+  });
+
+  it('keeps matching and unfiltered pages quiet and counts unknown classes only on their page', async () => {
+    const server = await servers.start({
+      openaire: graph([
+        { id: 'match' },
+        { id: 'unknown', record: { indicators: { citationImpact: { citationClass: 'C9' } } } },
+      ]),
+    });
+    const input = { query: 'cells', citation_class: 'top_10', limit: 1 } as const;
+    const first = await server.answer(searchOutputs, input);
+    expect(first.data.notice).toBeUndefined();
+    const second = await server.answer(searchOutputs, { ...input, cursor: first.data.next_cursor });
+    expect(second.data.notice).toBe(
+      'OpenAIRE totals count index matches. This page includes 1 output without a known citation class.',
+    );
+    expect((await server.answer(searchOutputs, { query: 'cells' })).data.notice).toBeUndefined();
   });
 
   it('filters deliverables in or out while keeping datasets and other types intact under false', async () => {

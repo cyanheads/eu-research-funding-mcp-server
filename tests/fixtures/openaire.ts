@@ -24,6 +24,7 @@ export function productQuery(overrides: Partial<ProductQuery> = {}): ProductQuer
     published_from: null,
     published_to: null,
     query: null,
+    resource_type: null,
     sdg: null,
     sort: 'citations',
     type: null,
@@ -43,7 +44,6 @@ const UNUSED_PRODUCT_FIELDS: Json = {
   coverages: null,
   dateOfCollection: null,
   documentationUrls: null,
-  embargoEndDate: null,
   eoscIfGuidelines: null,
   formats: null,
   geoLocations: null,
@@ -57,7 +57,6 @@ const UNUSED_PRODUCT_FIELDS: Json = {
   subTitle: null,
   subjects: [{ provenance: null, subject: { scheme: 'FOS', value: '02 engineering' } }],
   tools: null,
-  version: null,
 };
 
 /** A publication with every field that this server reads. `overrides` replace whole fields. */
@@ -77,6 +76,8 @@ export function productRecord(overrides: Json = {}): Json {
       vol: '19',
     },
     descriptions: ['We measured invented cells.'],
+    embargoEndDate: null,
+    version: null,
     id: 'doi_________::00000000000000000000000000000001',
     indicators: {
       citationImpact: {

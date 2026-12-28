@@ -129,6 +129,12 @@ function rorUrl(ror: string): string {
 export function productParams(query: ProductQuery): OpenAireParams {
   const { author_orcid: orcid, organization } = query;
   const streams = query.programmes.flatMap((code) => PROGRAMMES[code].openAireStream ?? []);
+  const instances: string[] = [];
+  if (query.resource_type) instances.push(quoted(query.resource_type));
+  if (query.project_deliverables !== null) {
+    const deliverable = quoted(PROJECT_DELIVERABLE_TYPE);
+    instances.push(query.project_deliverables ? deliverable : `NOT ${deliverable}`);
+  }
   return {
     relFundingLevel0Id: anyOf(streams),
     ...(query.project_ids.length > 0 && { relProjectCode: anyOf(query.project_ids) }),
@@ -140,11 +146,7 @@ export function productParams(query: ProductQuery): OpenAireParams {
     ...(orcid && { authorId: anyOf([...new Set([orcid, orcid.toLowerCase()])]) }),
     ...(query.query && { search: toSearch(parseQuery(query.query)) }),
     ...(query.type && { type: query.type }),
-    ...(query.project_deliverables !== null && {
-      instanceType: query.project_deliverables
-        ? quoted(PROJECT_DELIVERABLE_TYPE)
-        : `NOT ${quoted(PROJECT_DELIVERABLE_TYPE)}`,
-    }),
+    ...(instances.length > 0 && { instanceType: instances.join(' AND ') }),
     ...(query.published_from && { fromPublicationDate: query.published_from }),
     ...(query.published_to && { toPublicationDate: query.published_to }),
     ...(query.open_access !== null && {

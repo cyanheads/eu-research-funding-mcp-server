@@ -23,7 +23,7 @@ export const CONTEXT_FIELDS = {
   source: z
     .array(z.enum(SOURCES))
     .describe(
-      'Where the answer comes from. portal: EU Funding & Tenders Portal. cordis_mirror: local copy of CORDIS. cordis_live: CORDIS read just now. openaire: OpenAIRE Graph. static: lists in this server.',
+      'Where the answer comes from. portal: EU Funding & Tenders Portal. cordis_mirror: local copy of CORDIS. cordis_live: individual CORDIS records (project records may be reused for ten minutes). openaire: OpenAIRE Graph. static: lists in this server.',
     ),
   applied_filters: z
     .record(z.string(), z.union([z.string(), z.array(z.string())]))

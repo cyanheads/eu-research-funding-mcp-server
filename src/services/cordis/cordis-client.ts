@@ -5,6 +5,7 @@
 
 import { JsonRpcErrorCode, McpError, serviceUnavailable } from '@cyanheads/mcp-ts-core/errors';
 import { fetchWithTimeout, withExtra, withRetry } from '@cyanheads/mcp-ts-core/utils';
+import { ExpiringCache } from '@/services/expiring-cache.js';
 import { readAnswer } from '@/services/mirror/live-answer.js';
 import { cordisProjectUrl, cordisResultUrl } from '@/services/mirror/programmes.js';
 import {
@@ -13,10 +14,10 @@ import {
   type LiveRequest,
 } from '@/services/mirror/types.js';
 import { mapCordisRecord, mapCordisReport } from './cordis-record.js';
-import type { CordisClient } from './types.js';
+import type { CordisClient, LiveProject } from './types.js';
 
-/** Longest one attempt may take, which leaves time for another within the budget. */
-const ATTEMPT_TIMEOUT_MS = 12_000;
+const REPORT_ATTEMPT_MS = 12_000;
+const PROJECT_TTL_MS = 10 * 60_000;
 
 function unavailable(message: string, cause: unknown, data?: { retryable: false }) {
   return serviceUnavailable(message, { reason: 'cordis_unavailable', ...data }, { cause });
@@ -34,7 +35,7 @@ async function fetchJson(
   try {
     const response = await fetchWithTimeout(
       url,
-      Math.min(ATTEMPT_TIMEOUT_MS, timeMs),
+      endpoint === 'cordis-report' ? Math.min(REPORT_ATTEMPT_MS, timeMs) : timeMs,
       withExtra(request.context, { endpoint }),
       {
         headers: { accept: 'application/json' },
@@ -61,13 +62,15 @@ async function fetchJson(
 /** Fetches one CORDIS JSON record with retries and the shared deadline. */
 async function readLiveJson(
   url: string,
-  endpoint: string,
+  endpoint: 'cordis-project' | 'cordis-report',
   operation: string,
   request: LiveRequest,
 ): Promise<unknown> {
   const { signal, context } = request;
   signal.throwIfAborted();
-  const deadlineMs = Math.min(LIVE_REQUEST_BUDGET_MS, request.deadlineAt - Date.now());
+  const remainingMs = request.deadlineAt - Date.now();
+  const deadlineMs =
+    endpoint === 'cordis-project' ? remainingMs : Math.min(LIVE_REQUEST_BUDGET_MS, remainingMs);
   try {
     if (deadlineMs <= 0) throw new Error('The call has no time left.');
     return await withRetry(
@@ -86,10 +89,14 @@ async function readLiveJson(
   }
 }
 
-/** Creates the client. It holds no connection and no cache. */
+/** Keep the last ten mapped records so paging a large grant does not download it again. */
 export function createCordisClient(): CordisClient {
+  const projects = new ExpiringCache<LiveProject>(10);
   return {
     async getProject(id, request) {
+      request.signal.throwIfAborted();
+      const cached = projects.get(id);
+      if (cached) return cached;
       const record = await readLiveJson(
         `${cordisProjectUrl(id)}?format=json`,
         'cordis-project',
@@ -98,7 +105,9 @@ export function createCordisClient(): CordisClient {
       );
       if (record === null) return null;
       try {
-        return mapCordisRecord(record);
+        const project = mapCordisRecord(record);
+        if (project && project.results !== null) projects.set(id, project, PROJECT_TTL_MS);
+        return project;
       } catch (cause) {
         throw unavailable('CORDIS answered with a record in an unknown form.', cause, {
           retryable: false,

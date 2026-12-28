@@ -23,7 +23,7 @@ import { linesWith } from '../../../helpers/captured-text.js';
 import type { SourceProject } from '../../../helpers/cordis-bundle.js';
 import { until } from '../../../helpers/fake-builds.js';
 import { searchOver } from '../../../helpers/fake-openaire.js';
-import { stateOf } from '../../../helpers/mirror.js';
+import { stateOf, withFile } from '../../../helpers/mirror.js';
 import { shownText } from '../../../helpers/shown-text.js';
 import { type Answer, everyDatasetBut, useToolServers } from '../../../helpers/tool-server.js';
 import { unsaid } from '../../../helpers/unsaid.js';
@@ -47,7 +47,7 @@ const WRITTEN_BY_PROJECTS = 'Reports are written by the projects and not indepen
 const FIND_IT = 'Find the project by words from its title with euresearch_search_projects.';
 
 const notInCopy = (id: string) =>
-  `${id} was read live from CORDIS and is not in the local copy yet, so searches and totals leave it out.`;
+  `${id} was read from CORDIS and is not in the local copy yet, so searches and totals leave it out.`;
 /** The file of every deliverable that `result()` makes. */
 const FILE = 'https://ec.europa.eu/research/participants/documents/downloadPublic?documentIds=1';
 const liveRequest = (id: string) => `GET ${CORDIS}/${id}?format=json`;
@@ -874,7 +874,338 @@ describe('a list longer than one call reads', () => {
   );
 });
 
+describe('CORDIS result pages', () => {
+  const results = Array.from({ length: 201 }, (_, index) =>
+    result('publication', {
+      id: `pub-${index}`,
+      title: 'Water &amp; ice *study*',
+      identifiers: { doi: `10.5555/p.${index}` },
+      details:
+        '<authors>Lee &amp; Yu</authors><publishedYear>2024</publishedYear><journalTitle>Science</journalTitle>',
+    }),
+  );
+  const record = newRecord({
+    relations: {
+      associations: [
+        ...NEW_ASSOCIATIONS,
+        ...results,
+        result('ipr', {
+          id: 'filing',
+          details:
+            '<iprPrefix>01</iprPrefix><iprNumber>003</iprNumber><iprAwarded>FI</iprAwarded><iprDate>2023-05-02</iprDate>',
+        }),
+      ],
+    },
+  });
+
+  it('shares one request across included parts, mixed grants and subsequent pages', async () => {
+    const server = await servers.start({
+      cordis: { [NEW_PROJECT]: record, '101000002': projectRecord({ id: '101000002' }) },
+    });
+    const { data, text } = await server.answer(getProjects, {
+      projects: [NEW_PROJECT, '101000002'],
+      include: ['cordis_results', 'articles', 'deliverables'],
+    });
+    expect(data.results).toMatchObject([
+      { cordis_results: { total: 202, offset: 0, status: 'ok', next_offset: 20 } },
+      { cordis_results: { total: 0, offset: 0, status: 'none_published', items: [] } },
+    ]);
+    expect(data.has_more).toBe(true);
+    expect(text).toContain('has_more: true');
+    expect(text).toContain('Lee & Yu');
+    expect(notInText(data, text)).toEqual([]);
+    const read = (results_offset: number) =>
+      server.answer(getProjects, {
+        projects: [NEW_PROJECT],
+        include: ['cordis_results'],
+        results_limit: 201,
+        results_offset,
+      });
+    const first = await read(0);
+    expect(only(first.data).cordis_results?.items).toHaveLength(200);
+    expect(first.data.notice).toContain('at most 200 per project');
+    expect(only(first.data).cordis_results?.next_offset).toBe(200);
+    const last = await read(200.9);
+    expect(only(last.data).cordis_results).toMatchObject({
+      offset: 200,
+      total: 202,
+      items: [
+        { id: 'pub-200', title: 'Water & ice *study*' },
+        { id: 'filing', ipr_number: '003', ipr_prefix: '01' },
+      ],
+    });
+    expect(last.data).not.toHaveProperty('has_more');
+    expect(notInText(last.data, last.text)).toEqual([]);
+    const exhausted = await read(203);
+    expect(only(exhausted.data).cordis_results).toEqual({
+      offset: 203,
+      total: 202,
+      status: 'ok',
+      items: [],
+    });
+    expect(notInText(exhausted.data, exhausted.text)).toEqual([]);
+    expect(
+      server.requests().filter((request) => request === liveRequest(NEW_PROJECT)),
+    ).toHaveLength(1);
+  });
+
+  it('does not fetch for pre-FP7 projects and distinguishes unavailable from zero', async () => {
+    const server = await servers.start({ cordis: 'down' });
+    const { data, text } = await server.answer(getProjects, {
+      projects: ['6001', '800001'],
+      include: ['cordis_results'],
+    });
+    expect(data.results).toMatchObject([
+      { cordis_results: { status: 'not_covered', total: null } },
+      { cordis_results: { status: 'unavailable', total: null } },
+    ]);
+    expect(data.notice).toContain(`${CORDIS}/800001/results`);
+    expect(data).not.toHaveProperty('has_more');
+    expect(server.requests()).not.toContain(liveRequest('6001'));
+    expect(notInText(data, text)).toEqual([]);
+  });
+
+  it('reports malformed results without losing articles or caching the failed record', async () => {
+    const associations = [NEW_PART, article(), result('ipr', { details: '<iprPrefix>' })];
+    const server = await servers.start({
+      cordis: { '101000002': projectRecord({ id: '101000002', relations: { associations } }) },
+    });
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const { data, text } = await server.answer(getProjects, {
+        projects: ['101000002'],
+        include: ['cordis_results', 'articles'],
+      });
+      expect(only(data)).toMatchObject({
+        cordis_results: { total: null, items: [], status: 'unavailable' },
+        articles: { status: 'ok' },
+      });
+      expect(data.notice).toContain(`${CORDIS}/101000002/results`);
+      expect(notInText(data, text)).toEqual([]);
+    }
+    expect(server.requests()).toEqual([liveRequest('101000002'), liveRequest('101000002')]);
+  });
+
+  it('rejects above-cap pages before lookup with clamping off', async () => {
+    const server = await servers.start({ clampLimits: false });
+    expect(
+      await server.failure(getProjects, {
+        projects: [NEW_PROJECT],
+        include: ['cordis_results'],
+        results_limit: 201,
+      }),
+    ).toMatchObject({
+      reason: 'limit_above_cap',
+      data: { cap: 200, field: 'results_limit' },
+      hint: 'Lower the value to the cap named in this message.',
+      text: expect.stringContaining('results_limit is 201, above the cap of 200.'),
+    });
+    expect(server.requests()).toEqual([]);
+  });
+});
+
+describe('report windows', () => {
+  it('dates the project and the report from the reads that supply each after a refresh', async () => {
+    const server = await servers.start({
+      records: {
+        projects: { FP7: [{ id: '700001' }] },
+        reports: { FP7: [{ projectId: '700001', title: 'Final', summary: 'A final report.' }] },
+      },
+      beforeRead: async (op) => {
+        if (op !== 'cordis.getProjects' && op !== 'cordis.documents') return;
+        const dataset = op === 'cordis.getProjects' ? 'projects:FP7' : 'reports:FP7';
+        await withFile(server.paths.cordis, (db) => {
+          db.prepare(
+            'UPDATE loaded SET revision = revision + 1, source_last_modified = ? WHERE dataset = ?',
+          ).run('Fri, 05 Jun 2026 09:00:00 GMT', dataset);
+        });
+      },
+    });
+    const { data } = await server.answer(getProjects, {
+      projects: ['700001'],
+      include: ['report'],
+    });
+    expect(data.mirror_as_of).toEqual({
+      'projects:FP7': '2026-06-05',
+      'reports:FP7': '2026-06-05',
+    });
+  });
+
+  it('keeps metadata and other requested parts, distinguishes omitted and unpublished sections', async () => {
+    const server = await servers.start();
+    const { data, text } = await server.answer(getProjects, {
+      projects: ['800001'],
+      include: ['links'],
+      report_window: {},
+    });
+    const { report, links } = only(data);
+    expect(links?.cordis_url).toBe(`${CORDIS}/800001`);
+    expect(report?.content).toMatchObject({
+      summary: null,
+      work_performed: null,
+      final_results: null,
+      period_from: '2022-01-01',
+      period_to: '2023-12-31',
+      url: `${CORDIS}/800001/reporting`,
+    });
+    expect(report?.sections).toEqual([
+      { name: 'summary', length: 27 },
+      { name: 'work_performed', length: 21 },
+      { name: 'final_results', length: 38 },
+    ]);
+    expect(report).not.toHaveProperty('window');
+    expect(text).not.toContain('Not published: summary');
+    expect(notInText(data, text)).toEqual([]);
+    const missing = await server.answer(getProjects, {
+      projects: ['700001', '1001'],
+      report_window: { section: 'work_performed' },
+    });
+    expect(missing.data.results).toMatchObject([
+      { report: { status: 'ok', sections: [{}, { name: 'work_performed', length: null }, {}] } },
+      { report: { status: 'not_covered', content: null } },
+    ]);
+    expect(missing.data.results[0]).not.toHaveProperty('report.window');
+    expect(missing.data.notice).toContain('work_performed is not published for 700001');
+    expect(notInText(missing.data, missing.text)).toEqual([]);
+    expect(server.requests()).toEqual([]);
+  });
+
+  it('reassembles long live text at code point boundaries, including literal fences and whitespace', async () => {
+    const summary = `${'a'.repeat(19_999)}🧭  \n|a|b|\n\u0060\u0060\u0060\n# a heading`;
+    const server = await servers.start({
+      cordis: { [NEW_PROJECT]: newRecord() },
+      cordisReports: { '101000001_1_pubsum': reportRecord({ summary }) },
+    });
+    const read = (offset: number) =>
+      server.answer(getProjects, {
+        projects: [NEW_PROJECT],
+        report_window: { section: 'summary', offset },
+      });
+    const first = await read(0);
+    const a = only(first.data).report?.window;
+    expect(a?.next_offset).toBe(20_000);
+    expect(a?.text.endsWith('🧭')).toBe(true);
+    expect(first.data.has_more).toBe(true);
+    const last = await read(20_000);
+    const b = only(last.data).report?.window;
+    expect(`${a?.text}${b?.text}`).toBe(summary);
+    expect(last.text).toContain('  \n|a|b|\n\u0060\u0060\u0060\n# a heading');
+    expect(last.data).not.toHaveProperty('has_more');
+    expect(notInText(last.data, last.text)).toEqual([]);
+    expect(only((await read(50_000)).data).report?.window).toEqual({
+      section: 'summary',
+      offset: 50_000,
+      text: '',
+    });
+  });
+
+  it.each([
+    { results_offset: -1 },
+    { results_limit: 0 },
+    { report_window: { offset: -1 } },
+    { report_window: { limit: 1.5 } },
+    { report_window: { limit: 0 } },
+    { report_window: { section: 'bad' } },
+  ])('rejects invalid page inputs %o', async (input) => {
+    const server = await servers.start();
+    expect((await server.failure(getProjects, { projects: ['800001'], ...input })).code).toBe(
+      JsonRpcErrorCode.InvalidParams,
+    );
+    expect(server.requests()).toEqual([]);
+  });
+});
+
 describe('the parts that include adds', () => {
+  it.each([
+    ['800001', '800001', true],
+    ['800001', '800002', false],
+    ['800002', '800002', true],
+    ['800002', '800001', false],
+  ] as const)(
+    'uses the refreshed documents for %s when they belong to %s',
+    async (id, owner, present) => {
+      const server = await servers.start({
+        records: {
+          projects: { H2020: [{ id }] },
+          reports: { H2020: [{ projectId: '800001', title: 'Final', summary: 'A final report.' }] },
+          deliverables: { H2020: [{ projectID: '800001', description: 'A project plan.' }] },
+        },
+        cordis: {
+          [id]: projectRecord({
+            id,
+            relations: { associations: [programmePart('H2020', 'Energy', null), article('brief')] },
+          }),
+        },
+        beforeRead: async (op) => {
+          if (op !== 'cordis.documents') return;
+          await withFile(server.paths.cordis, (db) => {
+            db.prepare('UPDATE doc SET project_id = ? WHERE project_id = ?').run(owner, '800001');
+            db.prepare(
+              'UPDATE loaded SET revision = revision + 1, source_last_modified = ? WHERE dataset IN (?, ?)',
+            ).run('Tue, 16 Jun 2026 09:00:00 GMT', 'reports:H2020', 'deliverables:H2020');
+          });
+        },
+      });
+      const { data, text } = await server.answer(getProjects, {
+        projects: [id],
+        include: ['report', 'deliverables', 'articles'],
+      });
+      const project = only(data);
+      expect(project.available).toEqual({ report: present, deliverables: present });
+      for (const field of ['report', 'deliverables'] as const) {
+        expect(project[field]?.status).toBe(present ? 'ok' : 'none_published');
+        if (present) {
+          expect(data.notice).toContain(
+            `For ${id}, only the local copy lists the ${field} (local copy dated 2026-06-16).`,
+          );
+        } else {
+          expect(data.notice).toBeUndefined();
+        }
+      }
+      expect(data.mirror_as_of).toEqual({
+        'projects:H2020': '2026-06-15',
+        ...(present && { 'reports:H2020': '2026-06-16', 'deliverables:H2020': '2026-06-16' }),
+      });
+      expect(notInText(data, text)).toEqual([]);
+      expect(server.requests()).toEqual([liveRequest(id)]);
+    },
+  );
+
+  it('sees both stored documents before any live part is requested', async () => {
+    const server = await servers.start();
+    const { data } = await server.answer(getProjects, { projects: ['800001'] });
+    expect(only(data).available).toEqual({ report: true, deliverables: true });
+    expect(data.mirror_as_of).toEqual({ 'projects:H2020': '2026-06-04' });
+    expect(server.requests()).toEqual([]);
+  });
+
+  it('keeps stored documents when a successful live record lists neither kind', async () => {
+    const record = projectRecord({
+      id: '800001',
+      relations: { associations: [programmePart('H2020', 'Energy', null), article('brief')] },
+    });
+    const server = await servers.start({ cordis: { '800001': record } });
+    for (const include of [['articles'], ['deliverables'], ['articles', 'report']] as const) {
+      const { data, text } = await server.answer(getProjects, {
+        projects: ['800001'],
+        include: [...include],
+      });
+      const project = only(data);
+      expect(project.available).toEqual({ report: true, deliverables: true });
+      expect(data.mirror_as_of).toEqual({
+        'projects:H2020': '2026-06-04',
+        'reports:H2020': '2026-06-04',
+        'deliverables:H2020': '2026-06-04',
+      });
+      expect(data.notice).toMatch(/800001.*report.*2026-06-04/);
+      expect(data.notice).toMatch(/800001.*deliverables.*2026-06-04/);
+      expect(data.notice).not.toContain('could not be read');
+      if (include[0] === 'deliverables') {
+        expect(project.deliverables?.status).toBe('ok');
+        expect(project.deliverables?.items[0]?.title).toBeNull();
+      }
+      expect(notInText(data, text)).toEqual([]);
+    }
+  });
   /** The live record of a project of Horizon 2020 that the local copy has too. */
   const recorded = projectRecord({
     id: '800001',
@@ -992,7 +1323,7 @@ describe('the parts that include adds', () => {
 
 ### Outputs in OpenAIRE (7), status ok
 
-7 publications, 0 datasets, 0 software, 0 other. 0 project deliverables included in publications. OpenAIRE counts 7 citations of all of them, which can differ from the sum of citation_count. Most cited:
+7 publications, 0 datasets, 0 software, 0 other. 0 project deliverables included in publications. OpenAIRE counts 7 citations of all of them, which can differ from the sum of citation_count. Most cited among the readable OpenAIRE candidates:
 
 - [Output 1](<https://doi.org/10.5555/invented.1>): publication (Article), 2024-01-02, venue Journal of Invented Results, citations 900, DOI 10.5555/output.1
 `);
@@ -1157,8 +1488,12 @@ describe('the parts that include adds', () => {
       },
     });
     expect(text).toContain('### Outputs in OpenAIRE (1), status ok');
+    expect(data.notice).toContain(
+      '101000001, the citation ranking compared 0 of 1 outputs (1 unreadable)',
+    );
+    expect(text).toContain('compared 0 of 1 outputs');
     expect(text).toContain(
-      '0 publications, 0 datasets, 0 software, 1 other. 0 project deliverables included in publications. OpenAIRE counts 3 citations of all of them, which can differ from the sum of citation_count. None of the most cited has a record that can be shown.',
+      '0 publications, 0 datasets, 0 software, 1 other. 0 project deliverables included in publications. OpenAIRE counts 3 citations of all of them, which can differ from the sum of citation_count. None of the OpenAIRE candidates has a readable record.',
     );
   });
 
@@ -1499,7 +1834,11 @@ describe('the parts that include adds', () => {
         },
       ]);
       expect(data.source).toEqual(['cordis_mirror', 'cordis_live']);
+      expect(data.notice).toContain('For 800001, only the local copy lists the deliverables');
+      expect(data.notice).toContain('For 101000001, only the local copy lists the deliverables');
       expect(Object.keys(data.mirror_as_of).toSorted()).toEqual([
+        'deliverables:H2020',
+        'deliverables:HORIZON',
         'projects:FP6',
         'projects:FP7',
         'projects:H2020',
@@ -1595,7 +1934,7 @@ describe('the parts that include adds', () => {
     });
   });
 
-  it('override a stale loaded report copy when a live record in hand names a report, omitting reports:<prog> from mirror_as_of', async () => {
+  it('dates the conflicting local absence when the live record supplies a report', async () => {
     const staleRecord = projectRecord({
       id: '101000002',
       relations: {
@@ -1627,7 +1966,11 @@ describe('the parts that include adds', () => {
       articles: { status: 'ok', items: [{ kind: 'brief' }] },
     });
     expect(data.source).toEqual(['cordis_mirror', 'cordis_live']);
-    expect(data.mirror_as_of).toEqual({ 'projects:HORIZON': '2026-06-04' });
+    expect(data.mirror_as_of).toEqual({
+      'projects:HORIZON': '2026-06-04',
+      'reports:HORIZON': '2026-06-04',
+    });
+    expect(data.notice).toContain('only the live CORDIS record lists the report');
     expect(notInText(data, text)).toEqual([]);
     expect(server.requests()).toEqual([
       liveRequest('101000002'),
@@ -2269,6 +2612,8 @@ describe('outputs project_deliverables and resource_types', () => {
       project_deliverables: 4,
     });
     const reqs = server.requests();
+    expect(data.notice).toContain('800001, the citation ranking compared 10 of 12 outputs');
+    expect(text).toContain('euresearch_search_outputs using grant 800001');
     expect(reqs).toHaveLength(2);
     const followupParams = new URL((reqs[1] ?? '').slice(4)).searchParams;
     expect(followupParams.get('instanceType')).toBe('"Project deliverable"');
@@ -2304,6 +2649,7 @@ describe('outputs project_deliverables and resource_types', () => {
       total: 2,
       project_deliverables: 1,
     });
+    expect(data.notice).toContain('compared 1 of 2 outputs (1 unreadable)');
     expect(server.requests()).toHaveLength(2);
     expect(notInText(data, text)).toEqual([]);
   });

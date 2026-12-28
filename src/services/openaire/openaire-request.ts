@@ -60,11 +60,7 @@ type OpenAireRequester = (get: OpenAireGet, request: LiveRequest) => Promise<unk
 
 /** The wait in whole seconds that a rate limit asks for. */
 function retryAfterSeconds(value: unknown, cooldownMs: number): number {
-  const stated =
-    typeof value === 'number' || /^\d+$/.test(String(value))
-      ? Number(value)
-      : (Date.parse(String(value)) - Date.now()) / 1000;
-  return Math.max(1, Math.ceil(Number.isFinite(stated) ? stated : 0), Math.ceil(cooldownMs / 1000));
+  return Math.max(1, typeof value === 'number' ? value : 0, Math.ceil(cooldownMs / 1000));
 }
 
 /** The reason OpenAIRE gives for refusing a request, or null when it gives none. */

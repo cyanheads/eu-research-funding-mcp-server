@@ -20,6 +20,8 @@ describe('mapProduct', () => {
       citation_class: 'top_10',
       citation_count: 12,
       doi: '10.5555/invented.1',
+      embargo_end_date: null,
+      version: null,
       open_access_colour: 'gold',
       openaire_id: 'doi_________::00000000000000000000000000000001',
       organizations: [
@@ -49,6 +51,8 @@ describe('mapProduct', () => {
       citation_class: null,
       citation_count: null,
       doi: null,
+      embargo_end_date: null,
+      version: null,
       open_access_colour: null,
       openaire_id: 'x',
       organizations: [],
@@ -65,6 +69,39 @@ describe('mapProduct', () => {
     expect(mapProduct({ id: 'x', type: 'other' })).toEqual(nothing);
     const nulls = Object.fromEntries(Object.keys(productRecord()).map((name) => [name, null]));
     expect(mapProduct({ ...nulls, id: 'x', type: 'other' })).toEqual(nothing);
+  });
+
+  it.each([null, '', '2025-02-29', '2026', 123])(
+    'keeps the output without an invalid embargo end %j',
+    (embargoEndDate) => {
+      expect(mapProduct(productRecord({ embargoEndDate, version: '0.0.1' }))).toMatchObject({
+        embargo_end_date: null,
+        version: '0.0.1',
+        published: '2025-03-01',
+      });
+    },
+  );
+
+  it.for([1, { label: '1' }, ['1'], true, ' '])(
+    'keeps the record without an unusable version %j',
+    (version) => {
+      expect(mapProduct(productRecord({ version, embargoEndDate: '2027-03-29' }))).toMatchObject({
+        version: null,
+        embargo_end_date: '2027-03-29',
+        title: 'Invented cells under load',
+      });
+    },
+  );
+
+  it('keeps the access right independently of the recorded date', () => {
+    expect(
+      mapProduct(
+        productRecord({ embargoEndDate: '2020-02-29', bestAccessRight: { label: 'EMBARGO' } }),
+      ),
+    ).toMatchObject({
+      embargo_end_date: '2020-02-29',
+      access_right: 'Embargo',
+    });
   });
 
   it('tells zero citations from none published', () => {

@@ -37,9 +37,104 @@ function projectOf(programme: string, participants: object[], overrides: object 
 }
 
 describe('mapCordisRecord', () => {
+  it('preserves replacement characters already in published author names', () => {
+    const associations = [
+      HORIZON_PART,
+      result('publication', { details: '<authors>S. Turt\uFFFD</authors>' }),
+    ];
+    expect(mapped(projectRecord({ relations: { associations } })).results).toMatchObject([
+      { authors: 'S. Turt\uFFFD' },
+    ]);
+  });
+  it('keeps top-level publication and filing fields as strings without nested parties', () => {
+    const associations = [
+      HORIZON_PART,
+      result('publication', {
+        id: 'p1',
+        title: 'Test',
+        identifiers: { doi: '10.5555/pub' },
+        details:
+          '<authors>Lin &amp; Rao</authors><journalTitle>Energy &#x26; Water</journalTitle><publishedYear>2025</publishedYear>',
+        relations: {
+          categories: [
+            category('collection', 'publication', 'Publication'),
+            category('projectPublication', 'JOURNAL', 'Journal'),
+          ],
+          associations: [result('ipr'), participant()],
+        },
+      }),
+      result('ipr', {
+        id: 'i1',
+        title: 'A pump',
+        details:
+          '<iprPrefix>01</iprPrefix><iprNumber>0001</iprNumber><iprDate>2026-04-05</iprDate><iprAwarded />',
+        relations: {
+          categories: [
+            category('collection', 'ipr', 'IPR'),
+            category('iprType', 'PATENT', 'Patent'),
+          ],
+        },
+      }),
+      result('ipr', { id: 'i2', title: 'A pump', details: '<iprAwarded>FI</iprAwarded>' }),
+      result('publication', { id: '', title: null, details: '<authors> </authors>' }),
+    ];
+    expect(mapped(projectRecord({ relations: { associations } })).results).toEqual([
+      {
+        collection: 'publication',
+        id: 'p1',
+        title: 'Test',
+        doi: '10.5555/pub',
+        type: 'JOURNAL',
+        authors: 'Lin & Rao',
+        venue: 'Energy & Water',
+        year: '2025',
+      },
+      {
+        collection: 'ipr',
+        id: 'i1',
+        title: 'A pump',
+        type: 'PATENT',
+        ipr_prefix: '01',
+        ipr_number: '0001',
+        ipr_date: '2026-04-05',
+        ipr_awarded: null,
+      },
+      {
+        collection: 'ipr',
+        id: 'i2',
+        title: 'A pump',
+        type: null,
+        ipr_prefix: null,
+        ipr_number: null,
+        ipr_date: null,
+        ipr_awarded: 'FI',
+      },
+      {
+        collection: 'publication',
+        id: null,
+        title: null,
+        type: null,
+        doi: null,
+        authors: null,
+        venue: null,
+        year: null,
+      },
+    ]);
+  });
+
+  it.each(['<authors>', '<!DOCTYPE root>', '<!ENTITY custom "text">', 123])(
+    'distinguishes unreadable details from an empty collection: %s',
+    (details) => {
+      const associations = [HORIZON_PART, result('publication', { details }), article('brief')];
+      const live = mapped(projectRecord({ relations: { associations } }));
+      expect(live.results).toBeNull();
+      expect(live.articles).toHaveLength(1);
+    },
+  );
   it('finds each fact in its place', () => {
     expect(mapped(projectRecord())).toEqual({
       articles: [],
+      results: [],
       deliverables: [],
       reportId: null,
       project: {

@@ -8,6 +8,7 @@
  */
 
 import { z } from '@cyanheads/mcp-ts-core';
+import { DOMParser, onWarningStopParsing, ParseError } from '@xmldom/xmldom';
 import {
   cordisArticleUrl,
   cordisProjectUrl,
@@ -32,6 +33,7 @@ import {
 } from './source-text.js';
 import {
   CORDIS_PRIORITY_NAMES,
+  type CordisResult,
   type Deliverable,
   type LiveProject,
   neverStarted,
@@ -74,9 +76,11 @@ const AssociationSchema = z.object({
   contenttype: Text,
   contentUpdateDate: Text,
   description: Text,
+  details: z.unknown().optional(),
   frameworkProgramme: Text,
   id: Text,
   identifier: Text,
+  identifiers: z.unknown().optional(),
   legalName: Text,
   rcn: Text,
   relations: z
@@ -247,6 +251,74 @@ function isInCollection({ relations }: Association, collection: string): boolean
   return categoriesOf(relations?.categories, 'collection').some(({ code }) => code === collection);
 }
 
+const detailsParser = new DOMParser({ onError: onWarningStopParsing, locator: false });
+const ResultFields = z.object({
+  details: Text,
+  identifiers: z.object({ doi: Text }).nullish(),
+});
+
+/** Read only direct fields of the fragment. A malformed result must not hide other project parts. */
+function projectResults(results: Association[]): CordisResult[] | null {
+  const items: CordisResult[] = [];
+  for (const result of results) {
+    const collection = isInCollection(result, 'publication')
+      ? 'publication'
+      : isInCollection(result, 'ipr')
+        ? 'ipr'
+        : null;
+    if (!collection) continue;
+    const parsed = ResultFields.safeParse(result);
+    if (!parsed.success) return null;
+    const { details, identifiers } = parsed.data;
+    const values = new Map<string, string>();
+    if (details?.trim()) {
+      if (/<!(?:DOCTYPE|ENTITY)/i.test(details)) return null;
+      try {
+        // A literal replacement character in a published name trips xmldom's encoding warning.
+        const fragment = details.replaceAll('\uFFFD', '&#xFFFD;');
+        const xml = detailsParser.parseFromString(
+          `<details>${fragment}</details>`,
+          'application/xml',
+        );
+        if (!xml.documentElement) return null;
+        for (const field of Array.from(xml.documentElement.children)) {
+          const value = oneLineText(field.textContent ?? '');
+          if (value) values.set(field.tagName, value);
+        }
+      } catch (error) {
+        if (error instanceof ParseError) return null;
+        throw error;
+      }
+    }
+    const classification = collection === 'publication' ? 'projectPublication' : 'iprType';
+    const common = {
+      id: published(result.id),
+      title: published(result.title),
+      type: published(categoriesOf(result.relations?.categories, classification)[0]?.code),
+    };
+    items.push(
+      collection === 'publication'
+        ? {
+            ...common,
+            collection,
+            doi: published(identifiers?.doi),
+            authors: values.get('authors') ?? null,
+            venue: values.get('journalTitle') ?? null,
+            year: values.get('publishedYear') ?? null,
+          }
+        : {
+            ...common,
+            collection,
+            ipr_prefix: values.get('iprPrefix') ?? null,
+            ipr_number: values.get('iprNumber') ?? null,
+            ipr_date: values.get('iprDate') ?? null,
+            ipr_awarded: values.get('iprAwarded') ?? null,
+          },
+    );
+  }
+  return items;
+}
+
 /** The deliverables among a project's results, in the order of the bulk file. */
 function deliverablesOf(results: Association[], projectId: string): Deliverable[] {
   return results
@@ -377,6 +449,7 @@ export function mapCordisRecord(json: unknown): LiveProject | null {
 
   return {
     articles,
+    results: projectResults(results),
     deliverables,
     reportId,
     project: {

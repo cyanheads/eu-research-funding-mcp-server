@@ -289,6 +289,7 @@ describe('the cursor of a product search', () => {
     ['open access only', { open_access: true }],
     ['deliverables only', { project_deliverables: true }],
     ['without deliverables', { project_deliverables: false }],
+    ['an instance label', { resource_type: 'Article' }],
   ])('is refused with %s', async (_, change) => {
     const { client } = clientOver(PRODUCTS);
     const cursor = await firstCursor(client);
@@ -428,6 +429,13 @@ describe('the cache of product searches', () => {
     expect((await search(client, { project_deliverables: true })).total).toBe(1);
     expect((await search(client, { project_deliverables: false })).total).toBe(1);
     expect(upstream.calls).toHaveLength(3);
+    const articles = await search(client, { resource_type: 'Article', type: 'publication' });
+    expect(articles.products.map((product) => product.openaire_id)).toEqual(['art']);
+    expect((await search(client, { resource_type: 'Book', type: 'publication' })).total).toBe(0);
+    expect(await search(client, { resource_type: 'Article', type: 'publication' })).toEqual(
+      articles,
+    );
+    expect(upstream.calls).toHaveLength(5);
   });
 });
 

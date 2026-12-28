@@ -36,6 +36,7 @@ const ProductSchema = z.object({
   bestAccessRight: z.object({ label: Text }).nullish(),
   container: z.object({ name: Text }).nullish(),
   descriptions: list(z.string()),
+  embargoEndDate: z.unknown().optional(),
   id: Line.pipe(z.string().min(1)),
   indicators: z
     .object({
@@ -62,6 +63,7 @@ const ProductSchema = z.object({
   publicationDate: Text,
   publisher: Text,
   type: z.enum(PRODUCT_TYPES),
+  version: z.unknown().optional(),
 });
 
 type SourcePids = z.infer<typeof Pids>;
@@ -133,6 +135,7 @@ export function mapProduct(record: unknown): Product {
   const access = product.bestAccessRight?.label;
   const impact = product.indicators?.citationImpact;
   const date = product.publicationDate ?? '';
+  const embargo = product.embargoEndDate;
   const alternates = instances.flatMap((instance) => instance.alternateIdentifiers ?? []);
   return {
     // The longest description comes first. Zenodo stores a reference list as one of them.
@@ -146,6 +149,7 @@ export function mapProduct(record: unknown): Product {
     citation_count: impact?.citationCount ?? null,
     // A DOI that only a repository reports is an alternate identifier, on a fifth of all products.
     doi: valuesOf(product.pids, 'doi')[0] ?? valuesOf(alternates, 'doi')[0] ?? null,
+    embargo_end_date: typeof embargo === 'string' && isCalendarDate(embargo) ? embargo : null,
     open_access_colour: published(product.openAccessColor),
     openaire_id: product.id,
     organizations: (product.organizations ?? []).flatMap(
@@ -167,6 +171,7 @@ export function mapProduct(record: unknown): Product {
     url: urlOf(instances, access),
     // A journal or conference, else the publisher, which for data and software is the repository.
     venue: published(product.container?.name) ?? published(product.publisher),
+    version: typeof product.version === 'string' ? published(oneLineText(product.version)) : null,
   };
 }
 

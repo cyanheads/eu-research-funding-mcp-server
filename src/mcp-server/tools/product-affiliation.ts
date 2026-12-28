@@ -8,8 +8,14 @@
  */
 
 import { notFound, validationError } from '@cyanheads/mcp-ts-core/errors';
-import { projectsDataset } from '@/services/mirror/programmes.js';
-import { type CallScope, PROGRAMME_CODES, type ProgrammeCode } from '@/services/mirror/types.js';
+import { assertSameCopy, onOneCopy } from '@/services/mirror/one-copy.js';
+import { PROJECT_DATASETS, projectsDataset } from '@/services/mirror/programmes.js';
+import {
+  type CallScope,
+  type LoadedDataset,
+  PROGRAMME_CODES,
+  type ProgrammeCode,
+} from '@/services/mirror/types.js';
 import type { OpenAireOrganization } from '@/services/openaire/types.js';
 import {
   countryOf,
@@ -41,8 +47,8 @@ const MAX_RECORDS = 5;
 
 /** An organization as the author of an output can be affiliated with it. */
 export interface Affiliation {
-  /** The local copy of CORDIS had a part in the answer. */
-  isFromCopy: boolean;
+  /** Project datasets behind the CORDIS identity used to select these records. */
+  datasets: LoadedDataset[];
   /** OpenAIRE has reviewed the records, so that they stand for every spelling of the name. */
   isReviewed: boolean;
   /** Records left out of `openaire_ids`, which holds as many as one search takes. */
@@ -80,10 +86,13 @@ function describe(record: OpenAireOrganization): string {
   return [`${nameOf(record)} [${countryOf(record) ?? 'no country'}]`, ...record.ror].join(', ');
 }
 
-function toAffiliation(records: readonly OpenAireOrganization[], isFromCopy: boolean): Affiliation {
+function toAffiliation(
+  records: readonly OpenAireOrganization[],
+  datasets: LoadedDataset[],
+): Affiliation {
   const used = records.slice(0, MAX_RECORDS);
   return {
-    isFromCopy,
+    datasets,
     isReviewed: used.every(isCurated),
     left_out: records.length - used.length,
     names: [...new Set(used.map(describe))],
@@ -95,6 +104,7 @@ function toAffiliation(records: readonly OpenAireOrganization[], isFromCopy: boo
 
 /** What the loaded programmes say of an organization. */
 interface CopyAnswer {
+  datasets: LoadedDataset[];
   /** Programmes that are not loaded, which can have it too. */
   pending: ProgrammeCode[];
   resolution: OrganizationResolution;
@@ -102,21 +112,23 @@ interface CopyAnswer {
 
 /** Null when no programme is loaded or the copy cannot be read. */
 async function resolveInCopy(input: string, call: CallScope): Promise<CopyAnswer | null> {
-  return await readOptional(
-    'an organization of the local copy',
-    COPY_LIMIT_MS,
-    call,
-    async (signal) => {
-      const { mirror, organizations } = getServices();
-      const loaded = new Set((await mirror.loaded(signal)).map(({ dataset }) => dataset));
+  return await readOptional('an organization of the local copy', COPY_LIMIT_MS, call, (signal) =>
+    onOneCopy(async () => {
+      const { reader, organizations } = getServices();
+      const snapshot = await reader.read('cordis.loaded', {}, signal);
+      const datasets = snapshot.datasets.filter(({ dataset }) =>
+        PROJECT_DATASETS.includes(dataset),
+      );
+      const loaded = new Set(datasets.map(({ dataset }) => dataset));
       const pending = PROGRAMME_CODES.filter(
         (programme) => !loaded.has(projectsDataset(programme)),
       );
       if (pending.length === PROGRAMME_CODES.length) return null;
-      const { resolutions } = await organizations.resolve([input], { ...call, signal });
+      const { resolutions, revision } = await organizations.resolve([input], { ...call, signal });
+      assertSameCopy(snapshot, revision);
       const [resolution] = resolutions;
-      return resolution ? { pending, resolution } : null;
-    },
+      return resolution ? { datasets, pending, resolution } : null;
+    }),
   );
 }
 
@@ -205,7 +217,7 @@ export async function resolveAffiliation(input: string, call: CallScope): Promis
   const access = { call, openaire: getServices().openaire };
   if (typed.kind === 'ror') {
     const records = await recordsByRor(typed.ror, access);
-    if (records.length > 0) return toAffiliation(records, false);
+    if (records.length > 0) return toAffiliation(records, []);
     throw notFound('OpenAIRE has no organization with this ROR ID.', {
       reason: 'unknown_organization',
       parameter: PARAMETER,
@@ -213,7 +225,7 @@ export async function resolveAffiliation(input: string, call: CallScope): Promis
     });
   }
   const ofPic = typed.kind === 'pic' ? await recordsByPic(typed.pic, null, access) : [];
-  if (ofPic.some(isCurated)) return toAffiliation(ofPic, false);
+  if (ofPic.some(isCurated)) return toAffiliation(ofPic, []);
 
   const copy = await resolveInCopy(input, call);
   if (copy?.resolution.outcome === 'found') {
@@ -223,14 +235,14 @@ export async function resolveAffiliation(input: string, call: CallScope): Promis
       pic === null
         ? (await recordsByName(known, access)).named
         : await recordsByPic(pic, known, access);
-    if (records.length > 0) return toAffiliation(records, true);
+    if (records.length > 0) return toAffiliation(records, copy.datasets);
   }
-  if (ofPic.length > 0) return toAffiliation(ofPic, false);
+  if (ofPic.length > 0) return toAffiliation(ofPic, []);
 
   const name = typedName(typed);
   const { named, similar } = name ? await recordsByName(name, access) : { named: [], similar: [] };
   const meant = oneOf(named) ?? named.filter((record) => isSelectedBy(record, input));
-  if (meant.length > 0) return toAffiliation(meant, false);
+  if (meant.length > 0) return toAffiliation(meant, []);
   if (copy?.resolution.outcome === 'ambiguous') {
     const { pending, resolution } = copy;
     throw organizationError(resolution, { parameter: PARAMETER, pending, position: null });

@@ -7,19 +7,26 @@
 import { tool, z } from '@cyanheads/mcp-ts-core';
 import { JsonRpcErrorCode } from '@cyanheads/mcp-ts-core/errors';
 import { escapeMarkdownInline } from '@cyanheads/mcp-ts-core/utils';
-import { cordisProjectUrl } from '@/services/mirror/programmes.js';
+import { cordisProjectUrl, cordisResultsUrl } from '@/services/mirror/programmes.js';
 import { PROGRAMME_CODES } from '@/services/mirror/types.js';
 import { startCall } from '@/services/services.js';
 import { brusselsDate } from '@/services/text/dates.js';
 import { LinkText, MAX_LISTED_VALUES, MAX_NAMED_RECORDS } from '@/services/text/input-limits.js';
 import { grantNumberForms } from '@/services/text/normalize.js';
 import { CONTEXT_FIELDS, CONTEXT_TRAILER, type Source } from '../answer-context.js';
-import { applyListLimit } from '../count-limit.js';
-import { joinNotices, listInWords, mirrorAsOf, SHARED_OUTPUT_NOTICE } from '../notices.js';
+import { applyCountLimit, applyListLimit, applyOffset } from '../count-limit.js';
+import {
+  joinNotices,
+  listInWords,
+  mirrorAsOf,
+  type NoticeParts,
+  SHARED_OUTPUT_NOTICE,
+} from '../notices.js';
 import {
   formatProjectDetail,
   PARTICIPANT_CHOICES,
   PROJECT_DETAIL_FIELDS,
+  ReportWindowSchema,
   toProjectDetail,
 } from '../project-detail.js';
 import { type FoundProject, lookUpProjects, type ProjectAnswer } from '../project-lookup.js';
@@ -174,21 +181,40 @@ function hasOnlyZeroAmounts({ project }: FoundProject): boolean {
 function noticeOf(
   entries: readonly Entry[],
   scope: readonly (string | null)[],
-  limitNotice: string | null,
+  limits: NoticeParts['limits'],
 ): string | undefined {
   const withOutputs = entries.filter(({ parts }) => parts?.outputs?.status === 'ok');
   return joinNotices({
     scope: [
       ...scope,
+      ...withOutputs.flatMap(({ parts, answer }) => {
+        if (!parts?.outputs?.page) return [];
+        const { total, unreadable, products } = parts.outputs.page;
+        if (products.length >= total && !unreadable) return [];
+        const { id } = answer.project;
+        const skipped = unreadable ? ` (${unreadable} unreadable)` : '';
+        return [
+          `For ${id}, the citation ranking compared ${products.length} of ${total} outputs${skipped}. Compare more with euresearch_search_outputs using grant ${id}.`,
+        ];
+      }),
+      ...entries.flatMap(({ parts }) => parts?.conflicts ?? []),
+      ...entries.flatMap(({ parts, answer }) =>
+        parts && parts.results === null
+          ? [
+              `Could not read the CORDIS results of ${answer.project.id}. See ${cordisResultsUrl(answer.project.id)}`,
+            ]
+          : [],
+      ),
       sayOf(
         entries,
         (_, { isMissingFromCopy }) => isMissingFromCopy,
         (numbers, isOne) =>
-          `${numbers} ${isOne ? 'was' : 'were'} read live from CORDIS and ${isOne ? 'is' : 'are'} not in the local copy yet, so searches and totals leave ${isOne ? 'it' : 'them'} out.`,
+          `${numbers} ${isOne ? 'was' : 'were'} read from CORDIS and ${isOne ? 'is' : 'are'} not in the local copy yet, so searches and totals leave ${isOne ? 'it' : 'them'} out.`,
       ),
       sayOf(
         entries,
-        ({ deliverables }) => deliverables?.status === 'ok' && !deliverables.isLive,
+        ({ deliverables, hasLiveRecord }) =>
+          deliverables?.status === 'ok' && !deliverables.isLive && !hasLiveRecord,
         (numbers) =>
           `The deliverables of ${numbers} are from the local copy, which has no titles, since CORDIS could not be read.`,
       ),
@@ -222,7 +248,7 @@ function noticeOf(
           `OpenAIRE could not be read for the deliverable ${isOne ? 'count' : 'counts'} of ${numbers}, so project_deliverables is null. Repeat this call in a minute.`,
       ),
     ],
-    limits: limitNotice,
+    limits,
     money: sayOf(
       entries,
       (_, answer) => hasOnlyZeroAmounts(answer),
@@ -245,7 +271,7 @@ function sourcesOf(entries: readonly Entry[]): Source[] {
     answer.datasets.length > 0 || (parts?.datasets.length ?? 0) > 0;
   const isLive = ({ answer, parts }: Entry) =>
     answer.isLive ||
-    Boolean(parts?.liveAvailable) ||
+    parts?.hasLiveRecord ||
     parts?.deliverables?.isLive === true ||
     parts?.report?.isLive === true ||
     parts?.articles?.isLive === true;
@@ -291,7 +317,7 @@ function keyOf(value: string): string {
 export const getProjects = tool('euresearch_get_projects', {
   title: 'Read EU-funded projects',
   description:
-    "Read EU-funded research projects in full, from FP1 to Horizon Europe, by grant number, grant DOI, CORDIS link, or acronym: objective, status and dates, the whole grant, and every participant with its role, country, and EU money. Set include for deliverables with links to the files, the project's own report on its results (read live from CORDIS when the local copy lacks it), CORDIS editorial articles about the project, its publications and other outputs in brief, or links to the CORDIS, DOI, and call pages. A grant number is read right away, also for a project too new to be in searches; an acronym may have to wait while the local copy loads. Find projects by subject, participant, or call with euresearch_search_projects, and list all outputs with euresearch_search_outputs.",
+    'Read EU-funded research projects from FP1 to Horizon Europe by grant number, grant DOI, CORDIS link or acronym. Returns objectives, status, dates, grant amounts and participants with roles, countries and EU money. Set include for deliverables with files, full reports, editorial articles, CORDIS publications and intellectual property (cordis_results), OpenAIRE output summaries or links. Use report_window for an outline or one section in slices. Grant numbers work even for projects too new for searches. Acronyms may have to wait for the local copy. Find projects by subject, participant or call with euresearch_search_projects and list linked outputs with euresearch_search_outputs.',
   annotations: { readOnlyHint: true, openWorldHint: true },
   input: z.object({
     projects: z
@@ -306,8 +332,23 @@ export const getProjects = tool('euresearch_get_projects', {
       .max(MAX_LISTED_VALUES)
       .default([])
       .describe(
-        'Parts to add. deliverables: titles, descriptions, and files (H2020, HORIZON). report: the latest report in full, read live from CORDIS when the local copy lacks it; for some projects it is over 200,000 characters (FP6 to HORIZON). articles: CORDIS editorial summaries, news, and Results Packs about the project (FP1 to HORIZON, read live). outputs: counts, citations, and the 5 most cited (FP7 to HORIZON). links: CORDIS, grant DOI, and call page.',
+        'Parts to add. deliverables: titles, descriptions and files (H2020, HORIZON). report: latest project report (FP6 onward), read live when absent locally, sometimes over 200,000 characters. articles: CORDIS editorial summaries, news and Results Packs (FP1 through Horizon Europe). cordis_results: publications and intellectual property recorded by CORDIS. outputs: OpenAIRE counts, citations and up to five outputs ranked by returned citations among readable records from its first ten hits. Both result sources cover FP7 onward. links: CORDIS, grant DOI and call page.',
       ),
+    results_limit: z
+      .number()
+      .min(1)
+      .default(20)
+      .describe('With cordis_results, return this many records per project, at most 200.'),
+    results_offset: z
+      .number()
+      .min(0)
+      .default(0)
+      .describe(
+        'With cordis_results, skip this many records per project. Use next_offset to continue.',
+      ),
+    report_window: ReportWindowSchema.optional().describe(
+      'Adds report for each project. Use {} for the outline or select a section to read in slices. Omit for the full report when included.',
+    ),
     participants: z
       .enum(PARTICIPANT_CHOICES)
       .default('all')
@@ -316,6 +357,12 @@ export const getProjects = tool('euresearch_get_projects', {
       ),
   }),
   output: z.object({
+    has_more: z
+      .literal(true)
+      .optional()
+      .describe(
+        'At least one grant has another page. Pass cordis_results.next_offset as results_offset or report.window.next_offset as report_window.offset for that grant. Independent of deferred projects.',
+      ),
     results: z
       .array(ResultSchema)
       .describe(
@@ -388,6 +435,12 @@ export const getProjects = tool('euresearch_get_projects', {
     );
     const { deferred, notice, read } = applyListLimit(values, MAX_PROJECTS, 'projects');
     const include = new Set(input.include);
+    const reportWindow = input.report_window;
+    if (reportWindow) include.add('report');
+    const limit = include.has('cordis_results')
+      ? applyCountLimit(input.results_limit, 200, 'results_limit')
+      : null;
+    const page = limit && { limit: limit.limit, offset: applyOffset(input.results_offset) };
     const { participants } = input;
 
     const partsById = new Map<string, Promise<ProjectParts>>();
@@ -422,8 +475,24 @@ export const getProjects = tool('euresearch_get_projects', {
       ...answer.datasets,
       ...(parts?.datasets ?? []),
     ]);
+    const section = reportWindow?.section;
+    const missingSection =
+      section &&
+      sayOf(
+        entries,
+        ({ report }) => report?.content?.[section] === null,
+        (numbers) => `The report section ${section} is not published for ${numbers}.`,
+      );
     ctx.enrich({
-      notice: noticeOf(entries, [sameProjectNotice(groups), pendingNotice(asked)], notice),
+      notice: noticeOf(
+        entries,
+        [sameProjectNotice(groups), pendingNotice(asked), missingSection ?? null],
+        [
+          notice,
+          limit?.notice &&
+            `Requested ${input.results_limit} CORDIS results, returned at most ${limit.limit} per project.`,
+        ],
+      ),
       source: sourcesOf(entries),
       mirror_as_of: mirrorAsOf(datasets),
     });
@@ -432,27 +501,42 @@ export const getProjects = tool('euresearch_get_projects', {
       found: entries.filter(({ parts }) => parts).length,
       live: entries.filter(({ answer }) => answer.isLive).length,
     });
+    const results = entries.map(({ answer, parts }): Result => {
+      const { requested } = answer;
+      if (parts) {
+        const detail = toProjectDetail(answer, parts, {
+          include,
+          participants,
+          today,
+          page,
+          reportWindow,
+        });
+        return { requested, outcome: 'found', ...detail };
+      }
+      const { guidance, outcome } = answer;
+      return outcome === 'ambiguous'
+        ? { requested, outcome, guidance, candidates: answer.candidates }
+        : { requested, outcome, guidance };
+    });
+    const more = results.some(
+      (entry) =>
+        entry.outcome === 'found' &&
+        (entry.cordis_results?.next_offset !== undefined ||
+          entry.report?.window?.next_offset !== undefined),
+    );
     return {
       deferred,
-      results: entries.map(({ answer, parts }): Result => {
-        const { requested } = answer;
-        if (parts) {
-          const detail = toProjectDetail(answer, parts, { include, participants, today });
-          return { requested, outcome: 'found', ...detail };
-        }
-        const { guidance, outcome } = answer;
-        return outcome === 'ambiguous'
-          ? { requested, outcome, guidance, candidates: answer.candidates }
-          : { requested, outcome, guidance };
-      }),
+      results,
+      ...(more && { has_more: true as const }),
     };
   },
 
-  format: ({ deferred, results }) => [
+  format: ({ deferred, results, has_more }) => [
     {
       type: 'text',
       text: [
         ...results.map(formatResult),
+        ...(has_more ? ['**has_more: true** — Continue each grant with its next_offset.'] : []),
         ...(deferred.length > 0
           ? [`**Not read yet, in deferred:** ${deferred.map(escapeMarkdownInline).join(', ')}`]
           : []),

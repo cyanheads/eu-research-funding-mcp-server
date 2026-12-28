@@ -73,6 +73,28 @@ export function pageNotices(
   ];
 }
 
+/** The index filter and the returned record can disagree, even on a single page. */
+export function citationClassNotice(
+  { products }: ProductPage,
+  { citation_class }: ProductQuery,
+): string | null {
+  if (citation_class === null) return null;
+  let different = 0;
+  let unknown = 0;
+  for (const product of products) {
+    if (product.citation_class === null) unknown++;
+    else if (product.citation_class !== citation_class) different++;
+  }
+  const counts: string[] = [];
+  if (different)
+    counts.push(`${countOf(different, 'output', 'outputs')} with a different citation class`);
+  if (unknown)
+    counts.push(`${countOf(unknown, 'output', 'outputs')} without a known citation class`);
+  return counts.length > 0
+    ? `OpenAIRE totals count index matches. This page includes ${listInWords(counts)}.`
+    : null;
+}
+
 /** OpenAIRE sorts by counts that can be far from those it returns. */
 export function citationOrderNotice(page: ProductPage, { sort }: ProductQuery): string | null {
   if (sort !== 'citations') return null;
@@ -139,6 +161,7 @@ const NOT_NARROWED = {
   project_deliverables: null,
   published_from: null,
   published_to: null,
+  resource_type: null,
   sdg: null,
   type: null,
 } satisfies Partial<ProductQuery>;

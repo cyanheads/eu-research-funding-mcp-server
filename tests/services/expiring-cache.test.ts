@@ -1,11 +1,10 @@
 /**
- * @fileoverview Tests for the cache of OpenAIRE answers: how long entries stay, and which one goes
- * when it is full.
- * @module tests/services/openaire/openaire-cache.test
+ * @fileoverview Tests for record expiry and least-recently-used eviction.
+ * @module tests/services/expiring-cache.test
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { ExpiringCache } from '@/services/openaire/openaire-cache.js';
+import { ExpiringCache } from '@/services/expiring-cache.js';
 
 beforeEach(() => {
   vi.useFakeTimers();
@@ -16,6 +15,17 @@ afterEach(() => {
 });
 
 describe('ExpiringCache', () => {
+  it('isolates a saved record from both the initial caller and later readers', () => {
+    const cache = new ExpiringCache<{ topics: { code: string }[] }>(2);
+    const record = { topics: [{ code: 'ERC-SG-PE1' }] };
+    cache.set('project', record, 1_000);
+    record.topics.length = 0;
+    const hit = cache.get('project');
+    expect(hit?.topics).toEqual([{ code: 'ERC-SG-PE1' }]);
+    hit?.topics.push({ code: 'ERC-SG-PE10' });
+    expect(cache.get('project')?.topics).toEqual([{ code: 'ERC-SG-PE1' }]);
+  });
+
   it('keeps each entry for its own time', () => {
     const cache = new ExpiringCache<string>(10);
     cache.set('short', 'a', 1000);

@@ -10,9 +10,9 @@
 import { z } from '@cyanheads/mcp-ts-core';
 import { serviceUnavailable } from '@cyanheads/mcp-ts-core/errors';
 import { logger } from '@cyanheads/mcp-ts-core/utils';
+import { ExpiringCache } from '@/services/expiring-cache.js';
 import { LIVE_REQUEST_BUDGET_MS, type LiveRequest } from '@/services/mirror/types.js';
 import { brusselsDate } from '@/services/text/dates.js';
-import { ExpiringCache } from './openaire-cache.js';
 import { decodeCursor, encodeCursor } from './openaire-cursor.js';
 import { mapOrganization, mapProduct } from './openaire-map.js';
 import { type OpenAireParams, organizationParams, productParams } from './openaire-params.js';

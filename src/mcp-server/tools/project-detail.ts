@@ -5,11 +5,13 @@
  */
 
 import { z } from '@cyanheads/mcp-ts-core';
-import { escapeMarkdownInline, markdownLink } from '@cyanheads/mcp-ts-core/utils';
+import { escapeMarkdownInline, markdown, markdownLink } from '@cyanheads/mcp-ts-core/utils';
 import type { CodeTitle, ProjectParticipant, ProjectReport } from '@/services/cordis/types.js';
 import { portalTopicUrl } from '@/services/mirror/programmes.js';
 import { PRODUCT_TYPES, type Product } from '@/services/openaire/types.js';
 import { centsToEuros } from '@/services/text/amounts.js';
+import { CordisResultsSchema, formatCordisResults, toCordisResults } from './cordis-results.js';
+import { nextOffset } from './count-limit.js';
 import { type Column, markdownTable } from './markdown-table.js';
 import { countOf, formatCount, formatEurosCell } from './money.js';
 import { toPlainLine } from './plain-text.js';
@@ -114,7 +116,52 @@ const DeliverablesSchema = z.object({
     .describe('Every deliverable, in the order of CORDIS.'),
 });
 
+const REPORT_SECTIONS = ['summary', 'work_performed', 'final_results'] as const;
+
+/** Selecting no section requests the outline alone. */
+export const ReportWindowSchema = z.object({
+  section: z
+    .enum(REPORT_SECTIONS)
+    .optional()
+    .describe('Section to read. Omit for an outline only.'),
+  offset: z
+    .number()
+    .int()
+    .nonnegative()
+    .default(0)
+    .describe('Unicode code points to skip in the selected section.'),
+  limit: z
+    .number()
+    .int()
+    .positive()
+    .default(20_000)
+    .describe('Unicode code points to return per project.'),
+});
+
 const ReportSchema = z.object({
+  sections: z
+    .array(
+      z
+        .object({
+          name: z.enum(REPORT_SECTIONS).describe('Report section.'),
+          length: z.number().nullable().describe('Unicode code points, null when unpublished.'),
+        })
+        .describe('One report section.'),
+    )
+    .optional()
+    .describe('Outline when report_window is set.'),
+  window: z
+    .object({
+      section: z.enum(REPORT_SECTIONS).describe('Section read.'),
+      offset: z.number().describe('Starting index in Unicode code points.'),
+      text: z.string().describe('Literal fragment, empty at or beyond the end.'),
+      next_offset: z
+        .number()
+        .optional()
+        .describe('Pass as report_window.offset for the next part.'),
+    })
+    .optional()
+    .describe('Requested slice of a published section.'),
   status: PartStatusSchema,
   content: z
     .object({
@@ -133,7 +180,9 @@ const ReportSchema = z.object({
       url: z.string().describe('The report on CORDIS.'),
     })
     .nullable()
-    .describe('The latest report in full, as the project wrote it.'),
+    .describe(
+      'Latest report. With report_window, the three text fields are null and sections gives their lengths.',
+    ),
 });
 
 const ArticlesSchema = z.object({
@@ -197,7 +246,9 @@ const OutputsSchema = z.object({
         })
         .describe('An output.'),
     )
-    .describe('The 5 most cited. euresearch_search_outputs lists all.'),
+    .describe(
+      'Up to five outputs by returned citation_count among readable records in the first ten OpenAIRE hits. Use euresearch_search_outputs to compare more.',
+    ),
 });
 
 const LinksSchema = z.object({
@@ -215,7 +266,9 @@ const LinksSchema = z.object({
 export const PROJECT_DETAIL_FIELDS = {
   source: z
     .enum(['cordis_mirror', 'cordis_live'])
-    .describe('cordis_mirror: from the local copy. cordis_live: read from CORDIS just now.'),
+    .describe(
+      'cordis_mirror: from the local copy. cordis_live: from the CORDIS project record, cached for up to ten minutes.',
+    ),
   ...ProjectFactsSchema.shape,
   objective: z.string().nullable().describe('Objective, as the project wrote it.'),
   keywords: z.string().nullable().describe('Keywords as published, in one text.'),
@@ -257,9 +310,14 @@ export const PROJECT_DETAIL_FIELDS = {
       deliverables: z.boolean().nullable().describe('Whether it has deliverables.'),
       report: z.boolean().nullable().describe('Whether it has a report.'),
     })
-    .describe('What include can add. Null while the data that would tell is not loaded.'),
+    .describe(
+      'True when either source consulted lists the document, false for known absence, null when neither source can tell.',
+    ),
   deliverables: DeliverablesSchema.optional().describe('Only when included.'),
   report: ReportSchema.optional().describe('Only when included.'),
+  cordis_results: CordisResultsSchema.optional().describe(
+    'Publication and intellectual property associations recorded by CORDIS, without implying funding or ownership.',
+  ),
   articles: ArticlesSchema.optional().describe(
     'Only when included. Editorial articles from CORDIS.',
   ),
@@ -310,7 +368,7 @@ function toOutputs({
     counts_by_type: page?.counts_by_type ?? null,
     project_deliverables,
     total_citations: page?.total_citations ?? null,
-    most_cited: page?.products.map(toCitedOutput) ?? [],
+    most_cited: page?.products.slice(0, 5).map(toCitedOutput) ?? [],
   };
 }
 
@@ -324,16 +382,12 @@ function toLinks({ project }: FoundProject, cordisUrl: string): ProjectDetail['l
   };
 }
 
-/** Whether a kind of document exists: what was read of it says so first, then what the record says. */
-function isAvailable(status: PartStatus | undefined, recorded: boolean | null): boolean | null {
-  if (status === 'ok') return true;
-  return status === 'none_published' ? false : recorded;
-}
-
 /** What a call asks to see of each project. */
 interface DetailOptions {
   include: ReadonlySet<ProjectPart>;
+  page: { limit: number; offset: number } | null;
   participants: ParticipantChoice;
+  reportWindow: z.infer<typeof ReportWindowSchema> | undefined;
   /** The day in Brussels. */
   today: string;
 }
@@ -342,7 +396,7 @@ interface DetailOptions {
 export function toProjectDetail(
   found: FoundProject,
   parts: ProjectParts,
-  { include, participants: listed, today }: DetailOptions,
+  { include, participants: listed, today, page, reportWindow }: DetailOptions,
 ): ProjectDetail {
   const { live, project } = found;
   const { articles, deliverables, outputs, report } = parts;
@@ -359,18 +413,13 @@ export function toProjectDetail(
     participants: project.participants
       .filter(({ role }) => listed === 'all' || role === 'coordinator')
       .map(toParticipant),
-    available: {
-      deliverables: isAvailable(
-        deliverables?.status,
-        parts.liveAvailable?.deliverables ?? project.available.deliverables,
-      ),
-      report: isAvailable(report?.status, parts.liveAvailable?.report ?? project.available.report),
-    },
+    available: parts.available,
     ...(deliverables && {
       deliverables: { status: deliverables.status, items: deliverables.items },
     }),
-    ...(report && { report: { status: report.status, content: report.content } }),
+    ...(report && { report: toReport(report, reportWindow) }),
     ...(articles && { articles: { status: articles.status, items: articles.items } }),
+    ...(page && { cordis_results: toCordisResults(parts.results, page) }),
     ...(outputs && { outputs: toOutputs(outputs) }),
     ...(include.has('links') && { links: toLinks(found, facts.cordis_url) }),
   };
@@ -475,6 +524,34 @@ function formatDeliverables(deliverables: ProjectDetail['deliverables']): string
   ];
 }
 
+function toReport(
+  { status, content }: NonNullable<ProjectParts['report']>,
+  request: DetailOptions['reportWindow'],
+): z.infer<typeof ReportSchema> {
+  if (!request || !content) return { status, content };
+  const { section, offset, limit } = request;
+  const result: z.infer<typeof ReportSchema> = {
+    status,
+    content: { ...content, summary: null, work_performed: null, final_results: null },
+  };
+  result.sections = REPORT_SECTIONS.map((name) => {
+    const text = content[name];
+    if (text === null) return { name, length: null };
+    const points = Array.from(text);
+    if (section === name) {
+      const slice = points.slice(offset, offset + limit);
+      result.window = {
+        section,
+        offset,
+        text: slice.join(''),
+        next_offset: nextOffset(offset, slice.length, points.length),
+      };
+    }
+    return { name, length: points.length };
+  });
+  return result;
+}
+
 const REPORT_TEXTS = [
   ['Summary', 'summary'],
   ['Work performed', 'work_performed'],
@@ -486,17 +563,28 @@ function formatReport(report: ProjectDetail['report']): string[] {
   const { content, status } = report;
   if (!content) return formatMissing('Report', status, 'CORDIS publishes reports from FP6 on.');
   const { period_from, period_to, title, url } = content;
-  const missing = REPORT_TEXTS.filter(([, field]) => content[field] === null);
+  const { sections, window } = report;
+  const missing = sections ? [] : REPORT_TEXTS.filter(([, field]) => content[field] === null);
   return [
     `### Report, status ${status}`,
     [
       `- Title: ${escapeMarkdownInline(title)}`,
       `- Period: ${formatText(period_from)} to ${formatText(period_to)}`,
       `- ${markdownLink('Report on CORDIS', url)}`,
+      ...(sections ?? []).map(
+        ({ name, length }) =>
+          `- ${name}: ${length === null ? 'not published' : `${length} Unicode code points`}`,
+      ),
       ...(missing.length > 0
         ? [`- Not published: ${missing.map(([heading]) => heading.toLowerCase()).join(', ')}`]
         : []),
     ].join('\n'),
+    ...(window
+      ? [
+          `#### ${window.section}, offset ${window.offset}${window.next_offset === undefined ? '' : `, next_offset ${window.next_offset}`}`,
+          markdown().codeBlock(window.text).build(),
+        ]
+      : []),
     ...REPORT_TEXTS.flatMap(([heading, field]) => {
       const text = content[field];
       return text === null ? [] : [`#### ${heading}`, quotePlainText(text)];
@@ -553,7 +641,7 @@ function formatOutputs(outputs: ProjectDetail['outputs']): string[] {
       : `${countOf(project_deliverables, 'project deliverable', 'project deliverables')} included in publications.`;
   return [
     `### Outputs in OpenAIRE (${formatCount(total)}), status ${status}`,
-    `${formatCountsByType(counts)}. ${deliverables} ${formatTotalCitations(total_citations)} ${most_cited.length > 0 ? 'Most cited:' : 'None of the most cited has a record that can be shown.'}`,
+    `${formatCountsByType(counts)}. ${deliverables} ${formatTotalCitations(total_citations)} ${most_cited.length > 0 ? 'Most cited among the readable OpenAIRE candidates:' : 'None of the OpenAIRE candidates has a readable record.'}`,
     ...(most_cited.length > 0 ? [most_cited.map(formatCitedOutput).join('\n')] : []),
   ];
 }
@@ -614,6 +702,7 @@ export function formatProjectDetail(project: ProjectDetail, requested: string): 
     ...formatDeliverables(project.deliverables),
     ...formatReport(project.report),
     ...formatArticles(project.articles),
+    ...formatCordisResults(project.cordis_results),
     ...formatOutputs(project.outputs),
     ...formatLinks(project.links),
   ];

@@ -47,9 +47,16 @@ export const OutputSchema = z
     resource_types: z
       .array(z.string())
       .describe(
-        'Distinct OpenAIRE instance types of the copies, such as Article or Project deliverable. Empty when none is published.',
+        'Distinct OpenAIRE instance types of all copies, including those beyond a resource_type match. Empty when none is published.',
       ),
     title: z.string().describe('Title, as plain text.'),
+    version: z.string().nullable().describe('Version label as published, or null when absent.'),
+    embargo_end_date: z
+      .string()
+      .nullable()
+      .describe(
+        'Embargo end date recorded by OpenAIRE, even on open outputs. Use access_right for current access.',
+      ),
     doi: z.string().nullable().describe('DOI. Not in pids when only a repository reports it.'),
     pids: z
       .array(
@@ -93,7 +100,7 @@ export const OutputSchema = z
       .enum(CITATION_CLASSES)
       .nullable()
       .describe(
-        'How it ranks by citations in OpenAIRE: the top 0.01%, 0.1%, 1%, 10%, or the rest.',
+        'Citation rank on the record (top 0.01%, 0.1%, 1%, 10%, or the rest), which can differ from the index class used for filtering and totals. Null when unknown.',
       ),
     authors: z
       .array(z.string())
@@ -222,6 +229,7 @@ export function formatOutput(output: Output): string {
     `- ${output.type}, published ${output.published ?? 'on an unknown date'}; venue: ${formatText(output.venue)}; resource types: ${listOrNone(output.resource_types.map(escapeMarkdownInline), ', ')}`,
     `- Citations: ${cited}; class: ${citation_class ?? 'not stated'}; peer reviewed: ${formatFlag(output.peer_reviewed)}`,
     `- Access: ${formatText(output.access_right)}; colour at the publisher: ${output.open_access_colour === null ? 'none' : escapeMarkdownInline(output.open_access_colour)}`,
+    `- Version: ${formatText(output.version)}; recorded embargo end: ${formatText(output.embargo_end_date)}`,
     formatAuthors(output),
     `- EU projects: ${listOrNone(
       projects.map(({ acronym, id }) => withNote(id, acronym)),

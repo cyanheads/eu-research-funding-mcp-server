@@ -26,10 +26,11 @@ const UNAVAILABLE = {
   message: 'CORDIS could not be read.',
 };
 
-const client = createCordisClient();
+let client: ReturnType<typeof createCordisClient>;
 const record = () => Response.json(projectRecord());
 
 beforeEach(() => {
+  client = createCordisClient();
   vi.useFakeTimers({ now: START });
 });
 
@@ -38,6 +39,51 @@ afterEach(() => {
 });
 
 describe('getProject', () => {
+  it('allows a slow project record beyond the report budget', async () => {
+    const upstream = answerRequests(
+      () =>
+        new Promise<Response>((resolve) => {
+          setTimeout(() => resolve(record()), 31_000);
+        }),
+    );
+    expect((await settle(client.getProject('101000001', callScope())))?.project.id).toBe(
+      '101000001',
+    );
+    expect(upstream.calls).toHaveLength(1);
+  });
+
+  it('expires from the successful read even when later pages hit, and honors cancellation on a hit', async () => {
+    const upstream = answerRequests(htmlPage(404), record(), record());
+    const read = () => settle(client.getProject('101000001', callScope()));
+    expect(await read()).toBeNull();
+    expect((await read())?.project.id).toBe('101000001');
+    const reason = new Error('Cancelled');
+    await expect(
+      client.getProject('101000001', callScope({ signal: AbortSignal.abort(reason) })),
+    ).rejects.toBe(reason);
+    vi.advanceTimersByTime(599_000);
+    await read();
+    expect(upstream.calls).toHaveLength(2);
+    vi.advanceTimersByTime(1_000);
+    await read();
+    expect(upstream.calls).toHaveLength(3);
+  });
+
+  it('evicts the least recently read grant after ten', async () => {
+    const upstream = installRoutes({
+      match: /^/,
+      respond: (request) =>
+        Response.json(projectRecord({ id: new URL(request.url).pathname.split('/').at(-1) })),
+    });
+    const read = (id: number) => settle(client.getProject(String(id), callScope()));
+    for (let id = 1; id <= 10; id++) await read(id);
+    await read(1);
+    await read(11);
+    await read(1);
+    expect(upstream.calls).toHaveLength(11);
+    await read(2);
+    expect(upstream.calls).toHaveLength(12);
+  });
   it('reads the JSON of the project page', async () => {
     const upstream = answerRequests(record());
     const live = await settle(client.getProject('101000001', callScope()));
@@ -121,11 +167,12 @@ describe('getProject', () => {
     expect(upstream.calls).toHaveLength(1);
   });
 
-  it('fails within 25 seconds when CORDIS does not answer', async () => {
+  it('keeps the deadline even when the first project attempt takes the full budget', async () => {
     installRoutes({ match: /^/, respond: noAnswer });
     const error = await failureOf(client.getProject('101000001', callScope()));
     expect(error).toMatchObject(UNAVAILABLE);
-    expect(Date.now() - START).toBeLessThanOrEqual(25_100);
+    expect(Date.now() - START).toBeGreaterThanOrEqual(50_000);
+    expect(Date.now() - START).toBeLessThanOrEqual(50_100);
   });
 
   it('fails without a request when the call has no time left', async () => {

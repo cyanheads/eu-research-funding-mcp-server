@@ -25,7 +25,7 @@ import {
   MAX_NAMED_RECORDS,
   ShortText,
 } from '@/services/text/input-limits.js';
-import { grantNumberForms } from '@/services/text/normalize.js';
+import { assertSearchable, grantNumberForms } from '@/services/text/normalize.js';
 import { CONTEXT_FIELDS, CONTEXT_TRAILER } from '../answer-context.js';
 import { applyCountLimit, applyListLimit, applyOffset, nextOffset } from '../count-limit.js';
 import {
@@ -47,7 +47,7 @@ const MAX_PROJECTS = 50;
 const TYPE_SAMPLE = 200;
 
 const WRITTEN_BY_PROJECTS =
-  'Written by the projects and not independently checked. For a full report use euresearch_get_projects with include report.';
+  'Written by the projects and not independently checked. In euresearch_get_projects, add report to include for the full text or use report_window for an outline or section.';
 
 const ReportSchema = z
   .object({
@@ -216,7 +216,7 @@ function formatReport(report: Report): string {
 export const searchReports = tool('euresearch_search_reports', {
   title: 'Search EU project deliverables and reports',
   description:
-    "Search what EU-funded projects reported on CORDIS: descriptions of their deliverables (H2020, Horizon Europe) and the text of their report summaries (FP6 to Horizon Europe). Use it for results, methods, demonstrations, and data that may never have become a paper, or, with projects and no query, to list a project's deliverables and report. Returns a link for each, and for a report a passage around the match. The texts are the projects' own words, not independently checked. Read a report in full with euresearch_get_projects and include report. For publications, datasets, and software use euresearch_search_outputs, and to find projects by their objective use euresearch_search_projects.",
+    "Search what EU-funded projects reported on CORDIS: descriptions of their deliverables (H2020, Horizon Europe) and the text of their report summaries (FP6 to Horizon Europe). Use it for results, methods, demonstrations, and data that may never have become a paper, or, with projects and no query, to list a project's deliverables and report. Returns a link for each, and for a report a passage around the match. The texts are the projects' own words, not independently checked. In euresearch_get_projects, use include report for the full text or report_window to read a section in slices. For publications, datasets, and software use euresearch_search_outputs, and to find projects by their objective use euresearch_search_projects.",
   annotations: { readOnlyHint: true, openWorldHint: false },
   input: z.object({
     query: z
@@ -241,7 +241,7 @@ export const searchReports = tool('euresearch_search_reports', {
       .optional()
       .describe('FP6, FP7, H2020, or HORIZON. All four when left out.'),
     deliverable_type: ShortText.optional().describe(
-      'Exact type of deliverable, which leaves reports out: "Documents, reports", "Demonstrators, pilots, prototypes", "Websites, patent fillings, videos etc.", "Data Management Plan", "Open Research Data Pilot", "Data sets, microdata, etc", "Ethics Requirements", or "Other".',
+      'Exact type of deliverable with at least one letter or digit, which leaves reports out: "Documents, reports", "Demonstrators, pilots, prototypes", "Websites, patent fillings, videos etc.", "Data Management Plan", "Open Research Data Pilot", "Data sets, microdata, etc", "Ethics Requirements", or "Other".',
     ),
     limit: z
       .number()
@@ -322,7 +322,7 @@ export const searchReports = tool('euresearch_search_reports', {
     {
       reason: 'empty_query',
       code: JsonRpcErrorCode.ValidationError,
-      when: 'The query has no letters or digits, or only excludes words.',
+      when: 'The query or deliverable_type has no letters or digits, or the query only excludes words.',
       retryable: false,
       thrownBy: 'service',
       recovery: 'Send at least one word to find, or leave query out and give projects.',
@@ -358,6 +358,12 @@ export const searchReports = tool('euresearch_search_reports', {
     const { limit, notice: limitNotice } = applyCountLimit(input.limit, MAX_REPORTS);
     const { deferred, notice: listNotice, read } = applyListLimit(given, MAX_PROJECTS, 'projects');
     const type = input.deliverable_type?.trim() || null;
+    if (type !== null)
+      assertSearchable(
+        type,
+        'deliverable_type',
+        'Send a published type such as "Documents, reports", or leave deliverable_type out.',
+      );
     const scope: DocumentScope = {
       kinds: DOC_KINDS.filter(
         (kind) =>

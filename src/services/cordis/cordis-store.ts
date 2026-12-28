@@ -17,12 +17,13 @@ import type { CordisStore } from './types.js';
 export function createCordisStore(db: SqliteHandle): CordisStore {
   return {
     documents: ({ kinds, project_ids }) => ({
+      datasets: readLoadedDatasets(db),
       documents: project_ids.map((id) => readDocuments(db, id, kinds)),
     }),
     fundedByTopic: ({ largest, topics }) => ({
       topics: topics.map((topic) => readTopicFunding(db, topic, largest)),
     }),
-    getProjects: ({ projects }) => ({ lookups: lookUpProjects(db, projects) }),
+    getProjects: ({ projects }) => lookUpProjects(db, projects),
     identifyProjects: ({ projects }) => ({
       projects: projects.map((requested) => ({
         requested,

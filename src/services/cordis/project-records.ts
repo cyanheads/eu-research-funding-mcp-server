@@ -12,6 +12,7 @@ import { acronymKeys, codeKey, grantNumberForms, nameKey } from '@/services/text
 import { sortedUnique } from './source-text.js';
 import {
   type CodeTitle,
+  type CordisStore,
   POLICY_PRIORITIES,
   type PolicyPriority,
   type ProjectCandidate,
@@ -89,9 +90,13 @@ function loadedIds(db: SqliteHandle): Set<DatasetId> {
 }
 
 /** Answers `CordisStore.getProjects`. */
-export function lookUpProjects(db: SqliteHandle, values: readonly string[]): ProjectLookup[] {
-  const loaded = loadedIds(db);
-  return values.map((requested) => {
+export function lookUpProjects(
+  db: SqliteHandle,
+  values: readonly string[],
+): ReturnType<CordisStore['getProjects']> {
+  const datasets = readLoadedDatasets(db);
+  const loaded = new Set(datasets.map(({ dataset }) => dataset));
+  const lookups = values.map((requested): ProjectLookup => {
     const numbered = findByNumber(db, requested);
     const named = numbered ? [] : findByAcronym(db, requested.trim().normalize('NFC'));
     if (named.length > 1) {
@@ -103,6 +108,7 @@ export function lookUpProjects(db: SqliteHandle, values: readonly string[]): Pro
       ? { outcome: 'found', requested, project: readProject(db, project.pk, loaded) }
       : { outcome: 'not_found', requested };
   });
+  return { lookups, datasets };
 }
 
 // --- Reading ---

@@ -5,6 +5,7 @@
  */
 
 import type { LiveRequest, ProgrammeCode } from '@/services/mirror/types.js';
+import type { ResourceType } from './resource-type.js';
 
 export const PRODUCT_TYPES = ['publication', 'dataset', 'software', 'other'] as const;
 export type ProductType = (typeof PRODUCT_TYPES)[number];
@@ -78,6 +79,7 @@ export interface ProductQuery {
   published_to: string | null;
   /** The caller's search text in OpenAIRE's own syntax: all words, `"phrases"`, `OR`. */
   query: string | null;
+  resource_type: ResourceType | null;
   /** UN Sustainable Development Goal, 1 to 17. */
   sdg: number | null;
   sort: ProductSort;
@@ -99,6 +101,7 @@ export interface Product {
   citation_class: CitationClass | null;
   citation_count: number | null;
   doi: string | null;
+  embargo_end_date: string | null;
   open_access_colour: string | null;
   openaire_id: string;
   organizations: ProductOrganization[];
@@ -114,6 +117,7 @@ export interface Product {
   type: ProductType;
   url: string | null;
   venue: string | null;
+  version: string | null;
 }
 
 export interface ProductPage {

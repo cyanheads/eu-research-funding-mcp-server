@@ -26,7 +26,7 @@ type Input = Partial<Parameters<typeof searchReports.handler>[0]>;
 
 const CORDIS = 'https://cordis.europa.eu/project/id';
 const WRITTEN_BY_PROJECTS =
-  'Written by the projects and not independently checked. For a full report use euresearch_get_projects with include report.';
+  'Written by the projects and not independently checked. In euresearch_get_projects, add report to include for the full text or use report_window for an outline or section.';
 const NO_MATCH =
   'No deliverable or report matches. Every word of a query is required, so send fewer words, or put OR between alternatives. To search what projects set out to do, use euresearch_search_projects with match set to any.';
 const WAIT =
@@ -702,6 +702,11 @@ describe('an input that cannot be used', () => {
       'blanks alone',
       { query: ' ', projects: [' '], programmes: ['FP7'] },
       { reason: 'missing_scope', hint: 'Give query or projects, or both of them.' },
+    ],
+    [
+      'punctuation in deliverable_type',
+      { query: 'battery', deliverable_type: '???' },
+      { reason: 'empty_query', hint: expect.stringContaining('deliverable_type') },
     ],
     [
       'a query without a word',
