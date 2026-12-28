@@ -116,6 +116,12 @@ function projectConditions(cohort: ResolvedCohort, match: string | null): Condit
   add(cohort.project_pks, (pks) => inList('p.pk', pks));
   add(match, (expression) => textMatches(expression, programmes));
   add(cohort.call, (call) => callCondition(call, programmes));
+  add(cohort.topic, (key) =>
+    condition(
+      "p.pk IN (SELECT project_pk FROM project_code WHERE code_key = ? AND kind = 'topic')",
+      key,
+    ),
+  );
   add(cohort.part_codes, (codes) => {
     const { params, sql } = inList('s.code', codes);
     return condition(

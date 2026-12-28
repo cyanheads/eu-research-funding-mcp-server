@@ -919,7 +919,7 @@ describe('an organization that is not in the local copy', () => {
       '\u201cZ\u00e9ppelin\u201d \u2013 Works [DE]',
       `No participant in the local copy has this name. ${FIND_BY_WORD}`,
     ],
-    ['???', `No participant in the local copy has this name. ${FIND_BY_WORD}`],
+    ['3M', `No participant in the local copy has this name. ${FIND_BY_WORD}`],
     ['  ', `No participant in the local copy has this name. ${FIND_BY_WORD}`],
   ])(
     'is a result that says what to try, and does not repeat %j',
@@ -943,7 +943,7 @@ describe('an organization that is not in the local copy', () => {
 
   it('is asked for at OpenAIRE by a name or ROR ID, and never by a number', async () => {
     const server = await servers.start({ openaire: NOBODY });
-    for (const organization of ['NL 8123.45.678.B01', '999999999', '???']) {
+    for (const organization of ['NL 8123.45.678.B01', '999999999']) {
       const { data } = await server.answer(getOrganization, { organization });
       expect(data.source).toEqual(['cordis_mirror']);
     }
@@ -1236,6 +1236,18 @@ describe('while programmes are loading', () => {
     },
   );
 });
+
+it.each(['???', '??? [DE]'])(
+  'rejects punctuation in a name %j before a read',
+  async (organization) => {
+    const server = await servers.start({ unusable: true });
+    const failure = await server.failure(getOrganization, { organization });
+    expect(failure.reason).toBe('empty_query');
+    expect(failure.hint).toContain('organization');
+    expect(failure.text).toContain(failure.hint);
+    expect(server.requests()).toEqual([]);
+  },
+);
 
 it.each<[string, ServerSetup, object]>([
   [

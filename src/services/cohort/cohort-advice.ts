@@ -70,6 +70,8 @@ function without(
       return cohort.with_org_ids.length > 0 ? { ...cohort, with_org_ids: [] } : null;
     case 'call':
       return cohort.call ? { ...cohort, call: null } : null;
+    case 'topic':
+      return cohort.topic ? { ...cohort, topic: null } : null;
     case 'programmes': {
       const loaded = projectProgrammes(readLoadedDatasets(db).map(({ dataset }) => dataset));
       return loaded.length > cohort.programmes.length ? { ...cohort, programmes: loaded } : null;

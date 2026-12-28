@@ -34,6 +34,7 @@ export function wholeProgrammes(revision: number, ...programmes: ProgrammeCode[]
     start_from: null,
     start_to: null,
     status: null,
+    topic: null,
     unpublished: [],
     used_openaire: false,
     with_countries: [],

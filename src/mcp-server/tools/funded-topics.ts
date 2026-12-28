@@ -81,5 +81,5 @@ function notLoadedNotice(missing: readonly DatasetId[]): string | null {
   if (missing.length === 0) return null;
   const programmes = listInWords(projectProgrammes(missing));
   const [them, it] = missing.length === 1 ? ['that programme', 'it'] : ['those programmes', 'them'];
-  return `The projects funded under topics of ${programmes} are not counted, since the local copy does not have ${them} yet. euresearch_search_projects with call set to a topic and programmes set to ${programmes} loads ${it} and lists them.`;
+  return `The projects funded under topics of ${programmes} are not counted, since the local copy does not have ${them} yet. euresearch_search_projects with topic set to the code and programmes set to ${programmes} loads ${it} and lists them.`;
 }

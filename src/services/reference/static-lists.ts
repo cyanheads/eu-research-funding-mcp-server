@@ -142,7 +142,7 @@ export const STATIC_LISTS: Record<StaticReferenceTopic, readonly ReferenceEntry[
     entry(
       'topic',
       'Topic code',
-      'Names a call topic, such as HORIZON-CL5-2024-D2-01-01. Its start works as a filter.',
+      'Names a call topic, such as HORIZON-CL5-2024-D2-01-01. For funded projects, use topic for an exact match or call for a prefix.',
     ),
     entry(
       'call',
@@ -176,7 +176,7 @@ export const STATIC_LISTS: Record<StaticReferenceTopic, readonly ReferenceEntry[
     entry(
       'cordis_live',
       'CORDIS, live record',
-      'One project, its report, or its editorial articles read from the website, on the same terms.',
+      'CORDIS project records, deliverables, reports, editorial articles, publications and intellectual property records. Project records may be reused for ten minutes. © European Union, reuse with credit under Commission Decision 2011/833/EU.',
     ),
     entry(
       'openaire',

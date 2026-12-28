@@ -163,6 +163,17 @@ export function codeKey(code: string): string {
   return plainCode(code).replace(/\s+/gu, ' ').toUpperCase();
 }
 
+/** Refuse punctuation-only lookups before a source read. The caller handles optional blanks. */
+export function assertSearchable(value: string, parameter: string, hint?: string): void {
+  if (nameKey(value) === '') {
+    throw validationError(`${parameter} has no letters or digits.`, {
+      reason: 'empty_query',
+      parameter,
+      ...(hint && { recovery: { hint } }),
+    });
+  }
+}
+
 /** Key of a VAT number: upper case, letters and digits only. Empty when it has none. */
 export function vatKey(vat: string): string {
   return vat.toUpperCase().replace(/[^\p{L}\p{N}]+/gu, '');

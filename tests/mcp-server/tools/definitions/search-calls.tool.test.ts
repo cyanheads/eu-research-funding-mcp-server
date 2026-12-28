@@ -18,7 +18,8 @@ type Input = Parameters<typeof searchCalls.handler>[0];
 const PAGES =
   'https://ec.europa.eu/info/funding-tenders/opportunities/portal/screen/opportunities/topic-details';
 const DEADLINES = 'Deadlines are dates in Brussels. Confirm the hour in the call on the portal.';
-const CLOSED_TEXTS = 'Closed calls are searched by title, tags, and keywords only.';
+const CLOSED_TEXTS =
+  'Closed results can include expired open or upcoming calls. Search covers titles, tags, keywords, exact topic and call codes, and any description saved in the local copy.';
 const CLOSED_DETAILS =
   'The local copy has no budget, grant size, or text of most closed calls. euresearch_get_calls reads them from the portal.';
 
@@ -309,7 +310,17 @@ describe('earlier calls', () => {
     expect(unsaid(data, text)).toEqual([]);
   });
 
-  it('are not searched in full, which the notice says', async () => {
+  it('still searches indexed descriptions after the final deadline', async () => {
+    const server = await servers.start({ now: '2026-11-11T10:00:00Z' });
+    const { data, text } = await server.answer(searchCalls, { status: ['closed'], query: 'burn' });
+    expect(data.calls).toMatchObject([
+      { topic: HYDROGEN, status: 'open', matched_in: ['description'] },
+    ]);
+    expect(data.notice).toContain('every deadline');
+    expect(text).toContain(CLOSED_TEXTS);
+  });
+
+  it('explains what is searched when a closed call has no details', async () => {
     const server = await servers.start();
     const { data } = await server.answer(searchCalls, {
       query: 'invented',
@@ -526,11 +537,6 @@ describe('without a result', () => {
       `${NONE} Send a shorter start of the code in call, or search by subject with query.`,
     ],
     [
-      'the code is only marks',
-      { call: '*/' },
-      `${NONE} Send a shorter start of the code in call, or search by subject with query.`,
-    ],
-    [
       'two filters are the cause',
       { action_type: 'RIA', deadline_from: '2026-10-01', programmes: ['ERASMUS'] },
       `${NONE} No single filter causes this, so drop several.`,
@@ -538,7 +544,7 @@ describe('without a result', () => {
     [
       'only some calls are searched',
       { query: 'hydrogen', status: ['closed'] },
-      `${CLOSED_TEXTS} No closed call matches. Calls are written in English and every word of a query is required, so send fewer words, or put OR between alternatives. Calls with status open or upcoming were not searched.`,
+      `${CLOSED_TEXTS} No closed call matches. Calls are written in English and every word of a query is required, so send fewer words, or put OR between alternatives. Calls with status open or upcoming were searched only if all their deadlines had passed.`,
     ],
   ])('says what to change when %s', async (_, input, notice) => {
     const server = await servers.start();
@@ -607,6 +613,17 @@ describe('pages', () => {
 });
 
 describe('inputs that cannot be used', () => {
+  it.each(['*/', '***', '/', '???'])(
+    'rejects punctuation in call %j before a read',
+    async (call) => {
+      const server = await servers.start({ unusable: true });
+      const failure = await server.failure(searchCalls, { call });
+      expect(failure.reason).toBe('empty_query');
+      expect(failure.hint).toContain('call');
+      expect(failure.text).toContain(failure.hint);
+    },
+  );
+
   it.each<[string, Partial<Input>, string, string, string]>([
     [
       'a day that does not exist',

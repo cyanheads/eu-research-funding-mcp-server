@@ -251,6 +251,14 @@ describe('partner_of', () => {
     expect(filtered.notice).not.toContain('has no partner');
   });
 
+  it('rejects punctuation in partner_of before a read', async () => {
+    const server = await servers.start({ unusable: true });
+    const failure = await server.failure(searchOrganizations, { partner_of: '???' });
+    expect(failure.reason).toBe('empty_query');
+    expect(failure.hint).toContain('partner_of');
+    expect(failure.text).toContain(failure.hint);
+  });
+
   it('shares nothing when it is blank, so the order is by projects', async () => {
     const server = await servers.start();
     const input = { partner_of: ' ', sort: 'shared_projects' } as const;

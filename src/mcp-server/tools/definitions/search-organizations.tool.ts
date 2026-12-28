@@ -247,7 +247,7 @@ export const searchOrganizations = tool('euresearch_search_organizations', {
       'Words of an organization name, such as "universiteit delft". Many names are in the language of the country. Keeps organizations with all of them in the legal name or short name, a former short name included, in any order.',
     ),
     partner_of: blankAsUnset(ShortText.optional()).describe(
-      'One organization, by PIC, name, VAT number, or ROR ID. Ranks those that share projects with it and leaves it out. country, role, and the other participant filters then describe the partner.',
+      'One organization, by PIC, name, VAT number, or ROR ID. A name needs a letter or digit. Ranks those that share projects with it and leaves it out. country, role, and the other participant filters then describe the partner.',
     ),
     sort: blankAsUnset(z.enum(ORGANIZATION_SORTS).optional()).describe(
       'Highest first. projects: projects it takes part in, the default. coordinated: projects it coordinates. eu_contribution: EU contribution to it. shared_projects: projects shared with partner_of, the default with it.',
@@ -341,7 +341,7 @@ export const searchOrganizations = tool('euresearch_search_organizations', {
     {
       reason: 'empty_query',
       code: JsonRpcErrorCode.ValidationError,
-      when: 'The query, name, call, or place has no letters or digits, or the query only excludes words.',
+      when: 'The query, name, partner_of, call, topic, place, or a name in organizations or with_organizations has no letters or digits, or the query only excludes words.',
       retryable: false,
       recovery:
         'Send at least one word, or leave the input named in this message out and use the other filters alone.',

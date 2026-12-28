@@ -61,7 +61,7 @@ const FundedSchema = z.object({
         .describe('A project.'),
     )
     .describe(
-      'The 10 largest grants. euresearch_search_projects with call set to the topic lists all.',
+      'The 10 largest grants. euresearch_search_projects with topic set to this code lists all.',
     ),
 });
 

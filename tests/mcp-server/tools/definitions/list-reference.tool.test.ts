@@ -183,6 +183,17 @@ describe('codes of funded projects', () => {
 });
 
 describe('types of action', () => {
+  it.each([
+    ['2026-07-01T21:59:59Z', 1],
+    ['2026-07-01T22:00:00Z', 0],
+  ] as const)('counts a deadline through its Brussels day at %s', async (now, count) => {
+    const server = await servers.start({ now, loaded: ['calls'] });
+    const { data, text } = await server.answer(listReference, { topic: 'action_types' });
+    expect(data.entries.find(({ code }) => code === 'ERASMUS-LS')?.count).toBe(count);
+    expect(data.entries.find(({ code }) => code === 'HORIZON-IA')?.count).toBe(1);
+    expect(text).toContain(`**ERASMUS-LS**: ERASMUS Lump Sum Grants; count ${count}`);
+  });
+
   it('count the calls that are open now', async () => {
     const server = await servers.start({ loaded: ['calls'] });
     const { data, text } = await server.answer(listReference, { topic: 'action_types' });
@@ -223,6 +234,23 @@ describe('every topic', () => {
 });
 
 describe('fixed lists', () => {
+  it.each([
+    ['identifiers', 'topic', ['topic for an exact match', 'call for a prefix']],
+    [
+      'sources',
+      'cordis_live',
+      ['editorial articles', 'publications', 'intellectual property', 'ten minutes'],
+    ],
+  ] as const)('explains %s for %s on both surfaces', async (topic, filter, facts) => {
+    const server = await servers.start({ loaded: [] });
+    const { data, text } = await server.answer(listReference, { topic, filter });
+    const meaning = data.entries.find(({ code }) => code === filter)?.meaning;
+    for (const fact of facts) {
+      expect(meaning).toContain(fact);
+      expect(text).toContain(fact);
+    }
+  });
+
   it.each(STATIC_TOPICS)('%s need no local copy', async (topic) => {
     const server = await servers.start({ loaded: [], unusable: true });
     const { data } = await server.answer(listReference, { topic });

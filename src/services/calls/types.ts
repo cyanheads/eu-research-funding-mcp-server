@@ -227,7 +227,7 @@ export interface CallsStore {
   get(args: { today: string; topics: string[] }): { lookups: StoredCallLookup[] };
   loaded(): { datasets: LoadedDataset[] };
   /** Rows of the topics whose source is the call list. `count` is the number of open calls. */
-  reference(args: ReferenceArgs<'action_types'>): ReferencePage;
+  reference(args: ReferenceArgs<'action_types'> & { today: string }): ReferencePage;
   /**
    * Searches calls. Ordered by `sort`, then by topic code. `relevance` without a query sorts as
    * `deadline`: soonest first, topics without a coming deadline last.

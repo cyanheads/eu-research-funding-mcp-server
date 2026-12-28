@@ -88,7 +88,7 @@ function actionTypeCondition(codes: readonly string[] | null): Condition | null 
  * keeps some open or upcoming long after that, and they count as closed. One without a deadline does
  * not. The column lists the deadlines in order.
  */
-const isOver = (today: string): Condition => ({
+export const isOver = (today: string): Condition => ({
   sql: "(t.status = 'closed' OR COALESCE(json_extract(t.deadlines, '$[#-1]') < ?, 0))",
   params: [today],
 });

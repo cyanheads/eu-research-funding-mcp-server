@@ -71,3 +71,9 @@ export function readCodeStart(input: string): string {
   const address = portalAddress(input.trim());
   return (address && codeInAddress(address)) ?? withoutTrailing(codeKey(input), '*/ ');
 }
+
+/** Literal CORDIS codes can include spaces, plus signs and final dots. Only portal links need parsing. */
+export function exactTopicKey(input: string): string {
+  const address = portalAddress(input.trim());
+  return address ? (codeInAddress(address) ?? '') : codeKey(input);
+}

@@ -133,6 +133,7 @@ describe('filters that are left out', () => {
       start_from: null,
       start_to: null,
       status: null,
+      topic: null,
       unpublished: [],
       used_openaire: false,
       with_countries: [],
@@ -146,7 +147,7 @@ describe('filters that are left out', () => {
       .filter(([, schema]) => schema.safeParse('  ').success)
       .map(([input]) => [input, '  ']);
     const lists = ['programmes', 'organizations', 'with_countries', 'with_organizations'];
-    expect(texts).toHaveLength(17);
+    expect(texts).toHaveLength(18);
     const blank = Object.fromEntries([...texts, ...lists.map((input) => [input, ['', ' ']])]);
     expect(await resolver.resolve(blank, { partnerOf: ' ' })).toEqual(await resolver.resolve({}));
   });

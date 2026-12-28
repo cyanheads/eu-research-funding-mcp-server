@@ -21,6 +21,7 @@ import {
   type StaticReferenceTopic,
 } from '@/services/reference/types.js';
 import { getServices, startCall } from '@/services/services.js';
+import { brusselsDate } from '@/services/text/dates.js';
 import { ShortText } from '@/services/text/input-limits.js';
 import { nameKey } from '@/services/text/normalize.js';
 import { CONTEXT_FIELDS, CONTEXT_TRAILER, type Source } from '../answer-context.js';
@@ -80,7 +81,7 @@ async function readActionTypes(args: PageArgs, call: CallScope): Promise<TopicPa
   const { loaded } = await mirror.ensure({ all: ['calls'] }, call);
   const page = await reader.read(
     'calls.reference',
-    { ...args, topic: 'action_types' },
+    { ...args, topic: 'action_types', today: brusselsDate() },
     call.signal,
   );
   return { ...page, source: 'portal', datasets: loaded };

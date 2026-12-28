@@ -9,7 +9,7 @@ import { pageOfEntries } from '@/services/reference/reference-page.js';
 import type { ReferenceEntry } from '@/services/reference/types.js';
 import { codeKey, LAST_CHARACTER } from '@/services/text/normalize.js';
 import { STORED_CALL_COLUMNS, type StoredCallRow, toStoredCall } from './call-rows.js';
-import { searchCalls } from './call-search.js';
+import { isOver, searchCalls } from './call-search.js';
 import type { CallsStore, CallUpdate, StoredCallLookup } from './types.js';
 
 /** Most topic codes that are offered for one that does not exist. */
@@ -20,7 +20,7 @@ export function createCallsStore(db: SqliteHandle): CallsStore {
   return {
     get: ({ today, topics }) => ({ lookups: topics.map((topic) => lookUp(db, topic, today)) }),
     loaded: () => ({ datasets: readLoadedDatasets(db) }),
-    reference: (args) => pageOfEntries(readActionTypes(db), args),
+    reference: (args) => pageOfEntries(readActionTypes(db, args.today), args),
     search: (args) => searchCalls(db, args),
   };
 }
@@ -33,7 +33,7 @@ function lookUp(db: SqliteHandle, requested: string, today: string): StoredCallL
        FROM call_topic t LEFT JOIN call_detail d ON d.pk = t.pk WHERE t.topic_key = ?`,
     )
     .get(key);
-  if (!row) return { requested, call: null, nearest: nearestTopics(db, key) };
+  if (!row) return { requested, call: null, nearest: nearestTopics(db, key, today) };
   const updates = db
     .prepare<CallUpdate>(
       `SELECT l.date, u.text FROM call_topic_update l JOIN call_update u ON u.update_id = l.update_id
@@ -54,31 +54,33 @@ function sharedStart(a: string, b: string): number {
  * The codes that share the longest start with a key that is no topic, those an applicant can still
  * use first. In sorted order the code before the key or the one after it shares the most.
  */
-function nearestTopics(db: SqliteHandle, key: string): string[] {
+function nearestTopics(db: SqliteHandle, key: string, today: string): string[] {
   const neighbours = [
     'SELECT topic_key FROM call_topic WHERE topic_key < ? ORDER BY topic_key DESC LIMIT 1',
     'SELECT topic_key FROM call_topic WHERE topic_key > ? ORDER BY topic_key LIMIT 1',
   ].map((sql) => db.prepare<{ topic_key: string }>(sql).get(key)?.topic_key ?? '');
   const start = key.slice(0, Math.max(...neighbours.map((code) => sharedStart(code, key))));
   if (start === '') return [];
+  const over = isOver(today);
   return db
     .prepare<{ topic: string }>(
-      `SELECT topic FROM call_topic WHERE topic_key >= ? AND topic_key < ?
-       ORDER BY status = 'closed', opens DESC, topic LIMIT ?`,
+      `SELECT topic FROM call_topic t WHERE topic_key >= ? AND topic_key < ?
+       ORDER BY ${over.sql}, opens DESC, topic LIMIT ?`,
     )
-    .all(start, start + LAST_CHARACTER, NEAREST_TOPICS)
+    .all(start, start + LAST_CHARACTER, ...over.params, NEAREST_TOPICS)
     .map(({ topic }) => topic);
 }
 
 /** Types of action of all topics, with how many of the open ones have each. */
-function readActionTypes(db: SqliteHandle): ReferenceEntry[] {
+function readActionTypes(db: SqliteHandle, today: string): ReferenceEntry[] {
+  const over = isOver(today);
   return db
     .prepare<{ code: string; count: number; label: string }>(
       `SELECT a.value AS code, COALESCE(l.label, a.value) AS label,
-         SUM(t.status = 'open') AS count
+         SUM(t.status = 'open' AND NOT ${over.sql}) AS count
        FROM call_topic t, json_each(t.action_types) a LEFT JOIN action_type l ON l.code = a.value
        GROUP BY a.value ORDER BY count DESC, code`,
     )
-    .all()
+    .all(...over.params)
     .map((row) => ({ ...row, meaning: null, parent: null }));
 }

@@ -231,7 +231,7 @@ export const searchProjects = tool('euresearch_search_projects', {
     {
       reason: 'empty_query',
       code: JsonRpcErrorCode.ValidationError,
-      when: 'The query, call, or place has no letters or digits, or the query only excludes words.',
+      when: 'The query, call, topic, place, or a name in organizations or with_organizations has no letters or digits, or the query only excludes words.',
       retryable: false,
       thrownBy: 'service',
       recovery:

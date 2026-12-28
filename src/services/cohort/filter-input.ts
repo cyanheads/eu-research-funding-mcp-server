@@ -7,13 +7,15 @@
 
 import { validationError } from '@cyanheads/mcp-ts-core/errors';
 import { PROGRAMME_CODES, type ProgrammeCode } from '@/services/mirror/types.js';
+import { assertOrganizationInput } from '@/services/organizations/organization-input.js';
 import { resolveProgrammes } from '@/services/reference/aliases.js';
 import { findCountry, suggestCountries } from '@/services/reference/countries.js';
 import { unknownCode } from '@/services/reference/suggestions.js';
 import { assertAmountRange } from '@/services/text/amounts.js';
 import { isCalendarDate, parseDateRange } from '@/services/text/dates.js';
 import { parseQuery } from '@/services/text/fts-query.js';
-import { nameKey } from '@/services/text/normalize.js';
+import { assertSearchable } from '@/services/text/normalize.js';
+import { exactTopicKey } from '@/services/text/topic-code.js';
 import type { CohortFilters, ResolvedCohort, ResolveOptions } from './types.js';
 
 /** The filters whose values stand in `cordis.sqlite`, and the organizations, all as typed. */
@@ -43,6 +45,7 @@ export interface FilterInput {
     | 'start_from'
     | 'start_to'
     | 'status'
+    | 'topic'
     | 'with_countries'
   > & { country: string | null };
   /** Whether the caller named programmes. */
@@ -62,15 +65,15 @@ function listed(texts: readonly string[] | undefined): string[] {
   return (texts ?? []).flatMap((text) => given(text) ?? []);
 }
 
-/** A filter that is matched by its letters and digits, and would match everything without any. */
-function searchable(text: string | undefined, parameter: string): string | null {
-  const value = given(text);
-  if (value !== null && nameKey(value) === '') {
-    throw validationError(`${parameter} has no letters or digits.`, {
-      reason: 'empty_query',
-      parameter,
-    });
-  }
+/** Validate the key used for lookup, including a code extracted from a portal URL. */
+function searchable(
+  text: string | undefined,
+  parameter: 'call' | 'place' | 'topic',
+): string | null {
+  const typed = given(text);
+  if (typed === null) return null;
+  const value = parameter === 'topic' ? exactTopicKey(typed) : typed;
+  assertSearchable(value, parameter);
   return value;
 }
 
@@ -118,6 +121,12 @@ export function readFilterInput(filters: CohortFilters, options: ResolveOptions)
   );
   const query = given(filters.query);
   if (query !== null) parseQuery(query);
+  const organizations = listed(filters.organizations);
+  const withOrganizations = listed(filters.with_organizations);
+  const partner = given(options.partnerOf);
+  for (const value of organizations) assertOrganizationInput(value, 'organizations');
+  for (const value of withOrganizations) assertOrganizationInput(value, 'with_organizations');
+  if (partner !== null) assertOrganizationInput(partner, 'partner_of');
   const country = given(filters.country);
   const countries = listed(filters.with_countries).map((text, index) =>
     readCountry(text, 'with_countries', index + 1),
@@ -137,18 +146,19 @@ export function readFilterInput(filters: CohortFilters, options: ResolveOptions)
       start_from: start.from,
       start_to: start.to,
       status: filters.status?.toUpperCase() ?? null,
+      topic: searchable(filters.topic, 'topic'),
       with_countries: [...new Set(countries)],
     },
     open: {
       call: searchable(filters.call, 'call'),
       field_of_science: given(filters.field_of_science),
       funding_scheme: given(filters.funding_scheme),
-      organizations: listed(filters.organizations),
-      partner_of: given(options.partnerOf),
+      organizations,
+      partner_of: partner,
       place: searchable(filters.place, 'place'),
       programme_part: given(filters.programme_part),
       projects: filters.projects ? [...new Set(listed(filters.projects))] : null,
-      with_organizations: listed(filters.with_organizations),
+      with_organizations: withOrganizations,
     },
   };
 }

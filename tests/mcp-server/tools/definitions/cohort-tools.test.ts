@@ -52,6 +52,60 @@ function add(amounts: readonly (number | null | undefined)[]): number | null {
   return cents.length === 0 ? null : cents.reduce((sum, amount) => sum + amount) / 100;
 }
 
+describe('an exact topic', () => {
+  it('keeps the selected projects, their participants and their grants together', async () => {
+    const server = await servers.start();
+    const { all, list, ranking, funding } = await askAll(server, {
+      topic: 'energy.1',
+      call: 'FP7-ENERGY*',
+    });
+    expect(list.data.projects.map(({ id }) => id)).toEqual(['700001']);
+    expect(ranking.data.organizations).toHaveLength(3);
+    expect(ranking.data.organizations.every(({ project_count }) => project_count === 1)).toBe(true);
+    expect(funding.data.total).toMatchObject({
+      projects: 1,
+      funding: { money_basis: 'grant', eu_contribution_eur: 3_000_000 },
+    });
+    for (const { data, text } of all) {
+      expect(data.applied_filters.topic).toBe('ENERGY.1');
+      expect(text).toContain('topic: ENERGY.1');
+    }
+  });
+
+  it('takes a portal link but never broadens a literal code', async () => {
+    const server = await servers.start();
+    const topic = 'https://ec.europa.eu/topic-details/horizon-inv-2021-01-01?lang=en';
+    const { data } = await server.answer(searchProjects, { topic });
+    expect(data.projects.map(({ id }) => id)).toEqual(['101000001']);
+    expect(data.applied_filters.topic).toBe('HORIZON-INV-2021-01-01');
+    for (const code of ['HORIZON-INV-2021-01', 'ENERGY.', 'ENERGY.1*', 'Hydrogen storage']) {
+      const empty = await server.answer(searchProjects, { topic: code });
+      expect(empty.data.total).toBe(0);
+      expect(empty.text).toContain('Leave topic out');
+    }
+    expect(
+      (await server.answer(searchProjects, { topic: 'ENERGY.1', call: 'HORIZON' })).data.total,
+    ).toBe(0);
+  });
+
+  it('distinguishes punctuation and leading zeros even when counting missing dates', async () => {
+    const topics = ['1.1.1.-1.', '1.1.1.-1', '0302', '302', 'ENERGY-2007-5+6.2-01', '2.9 BIS'];
+    const projects = topics.map((code, i) => ({
+      id: String(700000 + i),
+      topics: [[code, 'Example']] as const,
+      participants: [{ organisationID: '910000000', name: 'PARTNER' }],
+    }));
+    const server = await servers.start({ records: { projects: { FP7: projects } } });
+    for (const [i, topic] of topics.entries()) {
+      const { data } = await server.answer(searchProjects, { topic });
+      expect(data.projects.map(({ id }) => id)).toEqual([String(700000 + i)]);
+    }
+    const { data } = await server.answer(searchProjects, { topic: '0302', start_from: '1900' });
+    expect(data.total).toBe(0);
+    expect(data.notice).toContain('1 project lacks a published date');
+  });
+});
+
 describe('the same arguments', () => {
   // Projects, then the shares by basis, and whole grants where no filter is on participants.
   it.each<[string, Filters, string[], gross: number | null, net: number | null, number | null]>([
@@ -161,6 +215,7 @@ describe('the same arguments', () => {
       'match',
       'programme_part',
       'call',
+      'topic',
       'funding_scheme',
       'field_of_science',
       'policy_priority',
@@ -666,6 +721,7 @@ describe('an input that cannot be used', () => {
       [{ query: '\u201c?\u201d' }, 'empty_query', 'query', EMPTY],
       [{ query: 'NOT battery' }, 'empty_query', 'query', EMPTY],
       [{ call: '\u2013' }, 'empty_query', 'call', EMPTY],
+      [{ topic: '.*' }, 'empty_query', 'topic', EMPTY],
       [{ place: '?' }, 'empty_query', 'place', EMPTY],
     ])('is refused before anything is waited for: %o', async (input, reason, named, hint) => {
       const server = await servers.start({ loaded: [] });
@@ -675,6 +731,19 @@ describe('an input that cannot be used', () => {
       expect(failure.text).toContain(failure.message);
       expect(failure.text).toContain(hint);
     });
+
+    it.each(['organizations', 'with_organizations'])(
+      'rejects punctuation in a mixed %s list',
+      async (field) => {
+        const server = await servers.start({ unusable: true });
+        const failure = await server.failure(tool, { [field]: ['900000001', '??? [DE]'] });
+        expect(failure.reason).toBe('empty_query');
+        expect(failure.message).toContain(field);
+        expect(failure.hint).toContain(field);
+        expect(failure.text).toContain(failure.hint);
+        expect(server.requests()).toEqual([]);
+      },
+    );
 
     it('is refused as a query of 33 words', async () => {
       const server = await servers.start({ loaded: [] });

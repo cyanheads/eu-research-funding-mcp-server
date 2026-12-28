@@ -11,7 +11,10 @@ import { assertSameCopy, onOneCopy } from '@/services/mirror/one-copy.js';
 import { PROJECT_DATASETS, projectProgrammes, shareBasis } from '@/services/mirror/programmes.js';
 import type { CallScope, DatasetNeed, EnsuredDatasets } from '@/services/mirror/types.js';
 import { hasNoPic, NONE_WITH_PIC } from '@/services/organizations/organization-errors.js';
-import { parseOrganizationInput } from '@/services/organizations/organization-input.js';
+import {
+  assertOrganizationInput,
+  parseOrganizationInput,
+} from '@/services/organizations/organization-input.js';
 import {
   type OrganizationCandidate,
   type OrganizationIdentity,
@@ -493,7 +496,7 @@ export const getOrganization = tool('euresearch_get_organization', {
   annotations: { readOnlyHint: true, openWorldHint: true },
   input: z.object({
     organization: ShortText.min(1).describe(
-      'PIC (999993080), legal or short name (Institut Pasteur), name with country (INSTITUT PASTEUR [FR]), VAT number, or ROR ID. A PIC, or a select value from another answer, is never ambiguous.',
+      'PIC (999993080), legal or short name (Institut Pasteur), name with country (INSTITUT PASTEUR [FR]), VAT number, or ROR ID. A name needs a letter or digit before the country. A PIC, or a select value from another answer, is never ambiguous.',
     ),
   }),
   output: z.object({
@@ -519,6 +522,14 @@ export const getOrganization = tool('euresearch_get_organization', {
     mirror_as_of: CONTEXT_TRAILER.mirror_as_of,
   },
   errors: [
+    {
+      reason: 'empty_query',
+      code: JsonRpcErrorCode.ValidationError,
+      when: 'The organization name has no letters or digits.',
+      retryable: false,
+      thrownBy: 'service',
+      recovery: 'Send a name or identifier with letters or digits in organization.',
+    },
     {
       reason: 'mirror_building',
       code: JsonRpcErrorCode.ServiceUnavailable,
@@ -566,6 +577,7 @@ export const getOrganization = tool('euresearch_get_organization', {
 
   async handler(input, ctx) {
     const call = startCall(ctx);
+    if (input.organization.trim()) assertOrganizationInput(input.organization, 'organization');
     const { data, profile, reads, resolution } = await onOneCopy(async () => {
       const found = await findOrganization(input.organization, call);
       if (found.resolution.outcome !== 'found') return { ...found, profile: null, reads: null };

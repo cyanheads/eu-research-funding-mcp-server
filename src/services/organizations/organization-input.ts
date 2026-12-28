@@ -5,7 +5,7 @@
  */
 
 import { findCountry } from '@/services/reference/countries.js';
-import { vatKey } from '@/services/text/normalize.js';
+import { assertSearchable, vatKey } from '@/services/text/normalize.js';
 import { NO_COUNTRY } from './types.js';
 
 /** A name, with everything else its text can be. */
@@ -45,6 +45,19 @@ function splitCountry(text: string): Pick<NameInput, 'country' | 'name'> {
   if (inBrackets.trim().toLowerCase() === NO_COUNTRY) return { country: { code: null }, name };
   const country = findCountry(inBrackets);
   return country ? { country: { code: country.code }, name } : { country: null, name: text };
+}
+
+/** A country qualifier alone cannot supply the letters missing from the name. */
+export function assertOrganizationInput(
+  input: string,
+  parameter: 'organization' | 'organizations' | 'partner_of' | 'with_organizations',
+): void {
+  const { name } = splitCountry(input.trim());
+  assertSearchable(
+    name,
+    parameter,
+    `Send a name or identifier with letters or digits in ${parameter}.`,
+  );
 }
 
 /** Reads what a caller typed for an organization. */

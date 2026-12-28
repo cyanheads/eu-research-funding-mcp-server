@@ -21,6 +21,7 @@ import { assertAmountRange } from '@/services/text/amounts.js';
 import { brusselsDate, parseDateRange } from '@/services/text/dates.js';
 import { parseQuery } from '@/services/text/fts-query.js';
 import { LinkText, MAX_LISTED_VALUES, ShortText } from '@/services/text/input-limits.js';
+import { assertSearchable } from '@/services/text/normalize.js';
 import { readCodeStart } from '@/services/text/topic-code.js';
 import { CONTEXT_FIELDS, CONTEXT_TRAILER } from '../answer-context.js';
 import {
@@ -83,7 +84,7 @@ function describeFilters(
     deadline_to: args.deadline_to,
     min_grant_eur: euros(args.min_grant_eur),
     max_grant_eur: euros(args.max_grant_eur),
-    call: args.call === null ? null : `codes that start with ${args.call || 'no letter or digit'}`,
+    call: args.call === null ? null : `codes that start with ${args.call}`,
     sort: args.sort,
   };
   return Object.fromEntries(
@@ -132,7 +133,11 @@ function zeroHitNotice(
   return [
     `No ${expired > 0 ? 'other ' : ''}${searchedStatuses(args)} call matches.`,
     advice(),
-    skipped.length > 0 ? `Calls with status ${skipped.join(' or ')} were not searched.` : '',
+    skipped.length === 0
+      ? ''
+      : statuses.includes('closed')
+        ? `Calls with status ${skipped.join(' or ')} were searched only if all their deadlines had passed.`
+        : `Calls with status ${skipped.join(' or ')} were not searched.`,
   ]
     .filter(Boolean)
     .join(' ');
@@ -177,7 +182,7 @@ export const searchCalls = tool('euresearch_search_calls', {
       .string()
       .optional()
       .describe(
-        'Subject in words, such as battery recycling. Reads titles, tags, and keywords, and the full text of open and upcoming calls. All words are required, except small ones such as "of" or "the"; "..." is a phrase, OR separates alternatives, NOT excludes.',
+        'Subject in words, such as battery recycling, or an exact topic or call code. Searches titles, tags, keywords and any saved description, even after closure. All words are required, except small ones such as "of" or "the"; "..." is a phrase, OR separates alternatives, NOT excludes.',
       ),
     status: z
       .array(z.enum(CALL_STATUSES))
@@ -213,7 +218,7 @@ export const searchCalls = tool('euresearch_search_calls', {
       .optional()
       .describe('Most EU contribution per grant, in euros. Works as min_grant_eur does.'),
     call: LinkText.optional().describe(
-      'Start of a topic or call code, such as HORIZON-CL5-2027, or the link to a call on the portal.',
+      'Start of a topic or call code with at least one letter or digit, such as HORIZON-CL5-2027, or the link to a call on the portal.',
     ),
     sort: blankAsUnset(z.enum(CALL_SORTS).optional()).describe(
       'deadline: soonest first, those without a coming one last. relevance: best match for query first. newest: latest opening day first. Without a value: relevance with query, newest when status is closed alone, else deadline.',
@@ -317,7 +322,7 @@ export const searchCalls = tool('euresearch_search_calls', {
     {
       reason: 'empty_query',
       code: JsonRpcErrorCode.ValidationError,
-      when: 'The query has no letters or digits, or only excludes words.',
+      when: 'The query or call prefix has no letters or digits, or the query only excludes words.',
       retryable: false,
       recovery: 'Send at least one word, or leave query out to use the filters alone.',
     },
@@ -352,12 +357,15 @@ export const searchCalls = tool('euresearch_search_calls', {
     const query = input.query?.trim() || null;
     // A query that cannot be searched for fails here, before anything is waited for.
     if (query !== null) parseQuery(query);
+    const prefix = input.call?.trim() ? readCodeStart(input.call).replaceAll(' ', '-') : null;
+    if (prefix !== null)
+      assertSearchable(prefix, 'call', 'Send a code with letters or digits, or leave call out.');
     const programmes = input.programmes?.filter((programme) => programme.trim() !== '') ?? [];
     const statuses = input.status.length > 0 ? [...new Set(input.status)] : [...STILL_TO_APPLY];
     const args: CallSearchArgs = {
       action_type: input.action_type?.trim() || null,
       // No code on the portal has a space in it.
-      call: input.call?.trim() ? readCodeStart(input.call).replaceAll(' ', '-') : null,
+      call: prefix,
       deadline_from: deadline.from,
       deadline_to: deadline.to,
       limit,
@@ -392,7 +400,7 @@ export const searchCalls = tool('euresearch_search_calls', {
           leftOpenNotice(calls),
           found.no_grant_size > 0 ? noGrantSizeNotice(found.no_grant_size) : null,
           query !== null && statuses.includes('closed')
-            ? 'Closed calls are searched by title, tags, and keywords only.'
+            ? 'Closed results can include expired open or upcoming calls. Search covers titles, tags, keywords, exact topic and call codes, and any description saved in the local copy.'
             : null,
           calls.some(({ status, summary }) => status === 'closed' && summary === null)
             ? CLOSED_DETAILS_NOTICE

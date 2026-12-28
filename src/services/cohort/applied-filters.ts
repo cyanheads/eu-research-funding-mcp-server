@@ -93,6 +93,7 @@ export function describeFilters(
     programmes,
     programme_part: part?.found ? part.label : null,
     call: values.call && describeCall(values.call, open.call ?? ''),
+    topic: fixed.topic,
     funding_scheme: scheme?.found ? scheme.values : null,
     field_of_science: field?.found ? field.label : null,
     policy_priority: fixed.policy_priority,

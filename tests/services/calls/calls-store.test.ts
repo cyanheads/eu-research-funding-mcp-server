@@ -181,6 +181,32 @@ describe('a code that is no topic', () => {
     expect(await nearest(topic)).toEqual(topics);
   });
 
+  it('puts past deadlines last before choosing the five nearest codes', async () => {
+    const reads = await callsOf(
+      [1, 2, 3, 4, 5, 6].map((n) =>
+        listedGrant({
+          identifier: `INV-0${n}`,
+          deadlineDatesLong: n === 1 ? [at('2026-06-14')] : [],
+        }),
+      ),
+    );
+    expect(await nearest('INV-0', reads)).toEqual([
+      'INV-02',
+      'INV-03',
+      'INV-04',
+      'INV-05',
+      'INV-06',
+    ]);
+    const page = await reads('calls.reference', {
+      topic: 'action_types',
+      today: SAMPLE_DAY,
+      filter: null,
+      limit: 1,
+      offset: 0,
+    });
+    expect(page.entries[0]?.count).toBe(5);
+  });
+
   it('gets five at most, those that still take applications and the newest first', async () => {
     const reads = await callsOf([
       ...[1, 2, 3].map((number) =>
@@ -217,7 +243,7 @@ it('answers every code asked for, in that order', async () => {
 
 describe('the types of action', () => {
   const page = (filter: string | null, limit = 50, offset = 0) =>
-    read('calls.reference', { topic: 'action_types', filter, limit, offset });
+    read('calls.reference', { topic: 'action_types', today: SAMPLE_DAY, filter, limit, offset });
 
   it('come with their labels and the number of open calls, most first', async () => {
     const rest = { meaning: null, parent: null };
@@ -291,7 +317,13 @@ describe('the datasets', () => {
     };
     await expect(lookUp(['HORIZON-INV-2026-01-01'], reads)).rejects.toMatchObject(building);
     await expect(
-      reads('calls.reference', { topic: 'action_types', filter: null, limit: 1, offset: 0 }),
+      reads('calls.reference', {
+        topic: 'action_types',
+        today: SAMPLE_DAY,
+        filter: null,
+        limit: 1,
+        offset: 0,
+      }),
     ).rejects.toMatchObject(building);
   });
 });

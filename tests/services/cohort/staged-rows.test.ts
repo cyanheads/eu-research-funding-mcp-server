@@ -24,6 +24,13 @@ const sample = useSampleAnswers();
 const { signal } = new AbortController();
 
 describe('a row', () => {
+  it('stages projects and participations selected by a secondary topic', async () => {
+    const cohort = await sample.answers.resolve({ topic: 'ENERGY.1' });
+    expect(await sample.answers.stagedProjects(cohort)).toMatchObject([{ project_id: '700001' }]);
+    const rows = await sample.answers.stagedParticipations(cohort);
+    expect(rows.map(({ project_id }) => project_id)).toEqual(['700001', '700001', '700001']);
+  });
+
   it('of a project has its facts, with the whole grant', async () => {
     const cohort = await sample.answers.resolve({ projects: ['800002', '101000001', '1001'] });
     expect(await sample.answers.stagedProjects(cohort)).toEqual([

@@ -724,7 +724,7 @@ describe('without CORDIS', () => {
       '- Funded projects: not counted. CORDIS does not cover the programme, or its copy is not ready\n',
     );
     const notice =
-      'The projects funded under topics of HORIZON are not counted, since the local copy does not have that programme yet. euresearch_search_projects with call set to a topic and programmes set to HORIZON loads it and lists them.';
+      'The projects funded under topics of HORIZON are not counted, since the local copy does not have that programme yet. euresearch_search_projects with topic set to the code and programmes set to HORIZON loads it and lists them.';
     expect(data.notice).toContain(notice);
     expect(text).toContain(notice);
     expect(data.notice).not.toContain('No project is published');

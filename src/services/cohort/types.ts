@@ -86,7 +86,10 @@ export const CohortFiltersSchema = z.object({
     'Part of a programme, with its sub-parts: a code such as HORIZON.2.5, an exact title, or ERC, MSCA, EIC, or Euratom across programmes.',
   ),
   call: blankAsUnset(LinkText.optional()).describe(
-    'A topic or call code, or the start of one, such as HORIZON-CL5-2024. Text that starts no code is searched as words in topic titles.',
+    'A topic or call code prefix, such as HORIZON-CL5-2024. Text that starts no code is searched as words in topic titles. For one exact topic use topic.',
+  ),
+  topic: blankAsUnset(LinkText.optional()).describe(
+    'Exact topic code or portal topic link. Matches any topic of the project, ignoring case. Keep leading zeros and punctuation. With call, both filters must match.',
   ),
   funding_scheme: text('Funding scheme: a full code such as HORIZON-RIA, or RIA, IA, or CSA.'),
   field_of_science: text(
@@ -129,7 +132,7 @@ export const CohortFiltersSchema = z.object({
     .max(MAX_NAMED_ORGANIZATIONS)
     .optional()
     .describe(
-      'Participants, any of them, at most 50: PIC, legal or short name, VAT number, or ROR ID. Together with country, place, activity_type, role, and sme, it must hold for one and the same participation.',
+      'Participants, any of them, at most 50: PIC, legal or short name, VAT number, or ROR ID. Each name needs a letter or digit. Together with country, place, activity_type, role, and sme, it must hold for one and the same participation.',
     ),
   country: text(
     'Country of the participant: a code such as PT, EL, or GRC, or a name. Greece is EL and the United Kingdom is UK in results.',
@@ -157,7 +160,7 @@ export const CohortFiltersSchema = z.object({
     .max(MAX_NAMED_ORGANIZATIONS)
     .optional()
     .describe(
-      'Organizations that must each take part in the project. Does not restrict whose money is counted.',
+      'Organizations that must each take part in the project. Each name needs a letter or digit. Does not restrict whose money is counted.',
     ),
 });
 
@@ -262,6 +265,7 @@ export interface ResolvedCohort {
   start_to: string | null;
   /** As stored: `SIGNED`, `CLOSED`, or `TERMINATED`. */
   status: string | null;
+  topic: string | null;
   unpublished: UnpublishedFilter[];
   /** Whether names in OpenAIRE helped to tell which organization was meant. */
   used_openaire: boolean;
@@ -462,6 +466,7 @@ export const COHORT_FILTERS_TO_RELAX = [
   'activity_type',
   'country',
   'call',
+  'topic',
   'programmes',
 ] as const;
 
