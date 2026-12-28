@@ -80,13 +80,6 @@ export const collectedTooLong = (sql: string, most: number): McpError =>
     "Cut it where it is made, as in left(string_agg(organization, '; '), 500), collect fewer rows in each group, or make it a column of its own in the outermost SELECT, with a name that nothing else in the query uses.",
   );
 
-export const resultTooLarge = (megabytes: number): McpError =>
-  refusal(
-    'result_too_large',
-    `The rows take more than ${megabytes} MB, the most that one call returns.`,
-    'Select fewer columns, cut long texts, as in left(title, 100), or set a lower limit and page with ORDER BY and OFFSET.',
-  );
-
 /** The same error, for SQL whose quotes are not those of SQL. */
 export const curlyQuotes = (error: McpError): McpError =>
   validationError(

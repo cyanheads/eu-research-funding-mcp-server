@@ -7,7 +7,7 @@
 import type { Context } from '@cyanheads/mcp-ts-core';
 import type { CanvasInstance } from '@cyanheads/mcp-ts-core/canvas';
 import { McpError } from '@cyanheads/mcp-ts-core/errors';
-import { getCanvas, leaveHintToTool } from './canvas-accessor.js';
+import { getCanvas } from './canvas-accessor.js';
 import { forgetStagedContext } from './staged-context.js';
 
 interface Use {
@@ -64,10 +64,10 @@ export async function useCanvas<T>(
   signal: AbortSignal,
   work: (canvas: CanvasInstance) => Promise<T>,
 ): Promise<T> {
-  const canvas = await (id === null
-    ? createCanvas(context, signal)
-    : getCanvas().acquire(id, context, { signal })
-  ).catch(leaveHintToTool);
+  const canvas =
+    id === null
+      ? await createCanvas(context, signal)
+      : await getCanvas().acquire(id, context, { signal });
   const { canvasId } = canvas;
   const use = uses.get(canvasId) ?? { calls: 0, expiresAt: 0, tenantId: context.tenantId };
   /** Moves the canvas to the end of the list, as the one used last. */

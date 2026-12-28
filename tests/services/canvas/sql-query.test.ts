@@ -1,6 +1,6 @@
 /**
- * @fileoverview Tests for what one statement over staged tables may use, how large it and its result
- * may be, and how many run at a time, over a real engine and through the tool that callers use.
+ * @fileoverview Tests for statement limits, pagination and concurrency through the SQL tool
+ * over a real engine.
  * @module tests/services/canvas/sql-query.test
  */
 
@@ -23,12 +23,14 @@ async function staged() {
   const server = await servers.start({ staging: true });
   const { data } = await server.answer(analyze, { programmes: ['H2020', 'HORIZON'], stage: true });
   const canvas_id = data.staged?.canvas_id ?? '';
+  const answer = (sql: string, limit = 100) =>
+    server.answer(dataframeQuery, { canvas_id, sql, limit });
   return {
+    answer,
     canvas_id,
     failure: (sql: string, limit = 100) =>
       server.failure(dataframeQuery, { canvas_id, sql, limit }),
-    query: async (sql: string, limit = 100) =>
-      (await server.answer(dataframeQuery, { canvas_id, sql, limit })).data,
+    query: async (sql: string, limit?: number) => (await answer(sql, limit)).data,
   };
 }
 
@@ -129,13 +131,11 @@ describe('SQL as people write it', () => {
     expect(rows.map((row) => columns.map((name) => row[name]))).toEqual(expected);
   });
 
-  it('gives the rows and names that the engine gives by itself', async () => {
+  it.each(ORDINARY)('matches the engine’s rows and column names for %s', async (sql) => {
     const { canvas_id, query } = await staged();
     const engine = await getCanvas().acquire(canvas_id, createMockContext());
-    for (const sql of ORDINARY) {
-      const { columns, rows } = await engine.query(sql);
-      expect.soft(await query(sql, 1_000), sql).toMatchObject({ columns, rows });
-    }
+    const { columns, rows } = await engine.query(sql);
+    expect(await query(sql, 1_000)).toMatchObject({ columns, rows });
   });
 
   /** The numbers from 0 to 29,999, one after the other: 138,890 characters. */
@@ -443,31 +443,60 @@ describe('a statement', () => {
 });
 
 describe('a result', () => {
-  it('of up to 2 MB is returned whole, and above it nothing is', async () => {
-    const { failure, query } = await staged();
+  const ordered =
+    "SELECT i, string_agg('x','') AS t FROM range(11) r(i) CROSS JOIN range(185000) GROUP BY i ORDER BY i";
+
+  it('respects an explicit SQL limit and offset for wide rows', async () => {
+    const { query } = await staged();
+    const page = await query(`${ordered} LIMIT 10`, 10);
+    expect(page.truncated).toBe(false);
+    expect(page.rows.map(({ i }) => i)).toEqual(['0', '1', '2', '3', '4', '5', '6', '7', '8', '9']);
+    const last = await query(`${ordered} OFFSET 10`, 10);
+    expect(last.truncated).toBe(false);
+    expect(last.rows).toEqual([{ i: '10', t: 'x'.repeat(185_000) }]);
+    expect((await query(`${ordered} OFFSET 11`, 10)).rows).toEqual([]);
+  });
+
+  it('uses the extra row only to signal continuation', async () => {
+    const { answer } = await staged();
+    const { data, text } = await answer(ordered, 10);
+    expect(data.row_count).toBe(10);
+    expect(data.truncated).toBe(true);
+    expect(data.rows.map(({ i }) => i)).toEqual(['0', '1', '2', '3', '4', '5', '6', '7', '8', '9']);
+    expect(text).toContain('Truncated: yes');
+    expect(text).toContain(`| 9 | ${'x'.repeat(185_000)} |`);
+    expect(text).not.toContain('| 10 |');
+    expect(text).toContain('OFFSET');
+  });
+
+  it('returns a whole aggregate on either side of 2 MB', async () => {
+    const { answer } = await staged();
     const wide = (count: number) => `SELECT string_agg('x', '') AS t FROM range(${count})`;
-    expect((await query(wide(1_990_000))).row_count).toBe(1);
-    const refused = await failure(wide(2_000_000));
-    expect(refused).toMatchObject({
-      code: JsonRpcErrorCode.ValidationError,
-      reason: 'result_too_large',
-      message: 'The rows take more than 2 MB, the most that one call returns.',
-    });
-    expect(refused.text).toContain(`Recovery: ${refused.hint}`);
+    for (const count of [1_990_000, 2_000_000, 2_100_000]) {
+      const { data, text } = await answer(wide(count));
+      expect(data.truncated).toBe(false);
+      expect(data.rows).toEqual([{ t: 'x'.repeat(count) }]);
+      expect(text).toContain(`| ${'x'.repeat(count)} |`);
+    }
   });
 
   it.each([
-    ['characters', "SELECT string_agg(chr(1), '') AS t FROM range(1000000)"],
-    ['types', 'SELECT histogram(i) AS t FROM range(100000) r(i)'],
-  ])('is measured as it is sent, with %s that get longer', async (_, sql) => {
-    const { failure } = await staged();
-    expect((await failure(sql)).reason).toBe('result_too_large');
+    ["SELECT string_agg(chr(1), '') AS t FROM range(1000000)", 1_000_000],
+    ['SELECT histogram(i) AS t FROM range(100000) r(i)', 100_000],
+  ] as const)('keeps values that expand as JSON: %s', async (sql, length) => {
+    const { query } = await staged();
+    const { rows } = await query(sql);
+    expect(rows[0]?.t).toHaveLength(length);
+    expect(Buffer.byteLength(JSON.stringify(rows))).toBeGreaterThan(2_000_000);
   });
 
-  it('counts the rows asked for only, so a lower limit gets through', async () => {
-    const { failure, query } = await staged();
+  it('returns wide rows up to the requested limit and the row cap', async () => {
+    const { query } = await staged();
     const sql = "SELECT i, rpad('x', 9999, 'y') AS t FROM range(5000) r(i) ORDER BY i";
-    expect((await failure(sql, 1_000)).reason).toBe('result_too_large');
+    const full = await query(sql, 1_000);
+    expect(full.row_count).toBe(1_000);
+    expect(full.truncated).toBe(true);
+    expect(full.rows.at(-1)).toEqual({ i: '999', t: `x${'y'.repeat(9_998)}` });
     const { row_count, rows, truncated } = await query(sql, 100);
     expect([row_count, truncated, rows.at(-1)?.i]).toEqual([100, true, '99']);
   });

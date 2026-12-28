@@ -4,7 +4,7 @@
  */
 
 import type { DataCanvas } from '@cyanheads/mcp-ts-core/canvas';
-import { configurationError, McpError } from '@cyanheads/mcp-ts-core/errors';
+import { configurationError } from '@cyanheads/mcp-ts-core/errors';
 
 let canvas: DataCanvas | undefined;
 
@@ -21,21 +21,4 @@ export function getCanvas(): DataCanvas {
     });
   }
   return canvas;
-}
-
-/** Failures whose remedy is another call to a tool of this server, which the framework cannot name. */
-const TOOL_HAS_REMEDY = new Set<unknown>([
-  'canvas_capacity_exhausted',
-  'canvas_not_found',
-  'missing_table',
-]);
-
-/**
- * For `.catch()` on work with a canvas. Throws the error again, without the framework's hint where
- * the tool that is called declares a better one for the reason.
- */
-export function leaveHintToTool(error: unknown): never {
-  if (!(error instanceof McpError) || !TOOL_HAS_REMEDY.has(error.data?.reason)) throw error;
-  const { recovery: _, ...data } = error.data ?? {};
-  throw new McpError(error.code, error.message, data, { cause: error });
 }

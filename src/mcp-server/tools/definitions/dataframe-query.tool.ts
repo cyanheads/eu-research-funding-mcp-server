@@ -39,7 +39,7 @@ export const dataframeQuery = tool('euresearch_dataframe_query', {
       .min(1)
       .max(10_000)
       .describe(
-        'One SELECT in DuckDB SQL, WITH included, of at most 10,000 characters. Aggregates, window functions, and functions for numbers, dates, and texts are available; lambdas, COLUMNS, structs, JSON, and functions that repeat a text are not. The rows can take 2 MB. Example: SELECT country, round(sum(eu_contribution_eur), 2) AS eur FROM participations GROUP BY country ORDER BY eur DESC.',
+        'One SELECT in DuckDB SQL, WITH included, of at most 10,000 characters. Aggregates, window functions, and functions for numbers, dates, and texts are available. Lambdas, COLUMNS, structs, JSON, and functions that repeat a text are unavailable. For example, SELECT country, round(sum(eu_contribution_eur), 2) AS eur FROM participations GROUP BY country ORDER BY eur DESC.',
       ),
     limit: z
       .number()
@@ -147,15 +147,6 @@ export const dataframeQuery = tool('euresearch_dataframe_query', {
       thrownBy: 'service',
       recovery:
         'Shorten the part that the message names, aggregate or filter in a first common table expression, or split the work over several queries.',
-    },
-    {
-      reason: 'result_too_large',
-      code: JsonRpcErrorCode.ValidationError,
-      when: 'The rows take more than 2 MB. No row is returned then.',
-      retryable: false,
-      thrownBy: 'service',
-      recovery:
-        'Select fewer columns, cut long texts, as in left(title, 100), or set a lower limit and page with ORDER BY and OFFSET.',
     },
     {
       reason: 'denied_function_in_plan',

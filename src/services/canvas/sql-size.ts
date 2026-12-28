@@ -288,7 +288,7 @@ export class StatementSize {
   measure(query: Node): void {
     const columns = this.#query(query, NO_SCOPE, true);
     if (this.#isJoined && this.#size.tables > MAX_JOINED) throw queryTooLarge('joined', MAX_JOINED);
-    // The whole row is written out as a text to know how much the result takes.
+    // Bound the projected expressions in one row, independently of the requested page length.
     if (rowWidth(columns) > MAX_ROW_BYTES) throw queryTooLarge('row', MAX_ROW_BYTES);
   }
 
