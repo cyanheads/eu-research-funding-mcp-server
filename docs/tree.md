@@ -1,6 +1,6 @@
 # eu-research-funding-mcp-server - Directory Structure
 
-Generated on: 2026-12-24 19:18:58
+Generated on: 2026-12-28 13:54:01
 
 ```text
 eu-research-funding-mcp-server/
@@ -132,7 +132,6 @@ eu-research-funding-mcp-server/
 │   ├── lint-mcp.ts
 │   ├── lint-packaging.ts
 │   ├── list-skills.ts
-│   ├── prune-musl-packages.ts
 │   ├── release-github.ts
 │   └── tree.ts
 ├── skills/
@@ -164,6 +163,7 @@ eu-research-funding-mcp-server/
 │   │   │   ├── call-output.ts
 │   │   │   ├── cohort-answer.ts
 │   │   │   ├── cohort-figures.ts
+│   │   │   ├── cordis-results.ts
 │   │   │   ├── count-limit.ts
 │   │   │   ├── coverage-rows.ts
 │   │   │   ├── document-scope.ts
@@ -291,12 +291,12 @@ eu-research-funding-mcp-server/
 │   │   │   └── types.ts
 │   │   ├── openaire/
 │   │   │   ├── openaire-auth.ts
-│   │   │   ├── openaire-cache.ts
 │   │   │   ├── openaire-client.ts
 │   │   │   ├── openaire-cursor.ts
 │   │   │   ├── openaire-map.ts
 │   │   │   ├── openaire-params.ts
 │   │   │   ├── openaire-request.ts
+│   │   │   ├── resource-type.ts
 │   │   │   └── types.ts
 │   │   ├── organizations/
 │   │   │   ├── name-forms.ts
@@ -328,6 +328,7 @@ eu-research-funding-mcp-server/
 │   │   │   ├── script-digits.ts
 │   │   │   ├── snippet.ts
 │   │   │   └── topic-code.ts
+│   │   ├── expiring-cache.ts
 │   │   ├── services.ts
 │   │   └── start-services.ts
 │   └── index.ts
@@ -467,7 +468,6 @@ eu-research-funding-mcp-server/
 │       │   ├── source-request.test.ts
 │       │   └── state-store.test.ts
 │       ├── openaire/
-│       │   ├── openaire-cache.test.ts
 │       │   ├── openaire-client.test.ts
 │       │   ├── openaire-map.test.ts
 │       │   ├── openaire-params.test.ts
@@ -491,6 +491,7 @@ eu-research-funding-mcp-server/
 │       │   ├── porter-stem.test.ts
 │       │   ├── snippet.test.ts
 │       │   └── topic-code.test.ts
+│       ├── expiring-cache.test.ts
 │       └── services.test.ts
 ├── .dockerignore
 ├── .env.example

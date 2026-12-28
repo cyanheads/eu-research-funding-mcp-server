@@ -4,12 +4,12 @@ description: Gates and workflows for the euresearch_* tools over EU calls, CORDI
 license: Apache-2.0
 metadata:
   author: cyanheads
-  version: "1.1"
+  version: "1.2"
 ---
 
 ## Scope
 
-Calls for proposals of every EU grant programme, the research projects funded from FP1 (1984) to Horizon Europe with their participants and money, and the publications, datasets, deliverables, reports, and CORDIS editorial articles that came of them. Keyless and read-only.
+Calls for proposals of every EU grant programme, the research projects funded from FP1 (1984) to Horizon Europe with their participants and money, and the publications, intellectual property records, datasets, deliverables, reports, and CORDIS editorial articles linked to them. Keyless and read-only.
 
 Not here: procurement tenders, national funders, proposals that were rejected, success rates, money actually paid out, and calls that EU projects run for third parties. Only calls cover Erasmus+, LIFE, Digital Europe, and the like: funded projects are those of the research framework programmes.
 
@@ -19,7 +19,7 @@ Not here: procurement tenders, national funders, proposals that were rejected, s
 |:-----------|:-----------|:--------|
 | Grant number (`101084323`) | Every project row, an acknowledgment in a paper, a CORDIS link | euresearch_get_projects, and `projects` of the search and analysis tools |
 | `select` (a PIC, or `NAME [CC]` for a record without one) | euresearch_search_organizations, the candidates of an unclear name | Any organization input. It is never ambiguous, so prefer it to a name |
-| Topic code (`HORIZON-CL5-2027-02-D2-06`) | euresearch_search_calls | euresearch_get_calls, and `call` of the project tools once projects exist |
+| Topic code (`HORIZON-CL5-2027-02-D2-06`) | euresearch_search_calls or euresearch_list_reference with `calls_and_topics` | euresearch_get_calls for a portal topic, or `topic` on project searches, partner rankings and totals for one exact code |
 | ORCID iD | A researcher, a paper | euresearch_search_outputs only. Project data names no researchers, so a person's grants can't be searched |
 
 ## Gates
@@ -51,10 +51,12 @@ Not here: procurement tenders, national funders, proposals that were rejected, s
 ### Before saying what a project achieved
 
 - **A deliverable's description can be a plan.** Many are copied from the proposal and written in the future tense. The file is the evidence; the description says what was promised.
-- **OpenAIRE `publication` counts include project deliverables.** Filter with `project_deliverables: false` for non-deliverable outputs, or check `resource_types` and `outputs.project_deliverables` before calling the total "papers".
+- **OpenAIRE `publication` counts include project deliverables.** For articles, use `resource_type: "Article"`. Add `project_deliverables: false` to exclude records with any deliverable copy. Without an article filter the remaining publications can include data management plans. Inspect `resource_types` and `outputs.project_deliverables` before calling the total "papers".
+- **Check both publication lists.** For FP7 onwards compare `cordis_results` in euresearch_get_projects with euresearch_search_outputs. Follow each grant's `cordis_results.next_offset` as `results_offset` and compare DOIs before combining lists. A patent filing records an association. Check the filing itself for ownership or award status, and keep different filings with the same title separate.
+- **Check the citation comparison.** `outputs.most_cited` ranks the readable candidates from the first ten hits. For a wider comparison, page through euresearch_search_outputs and compare the returned counts. A citation class in the record can differ from the class used by the search index.
 - **A linked publication can be about something else.** Authors acknowledge every grant they hold. Read titles or abstracts before you count papers "on" the subject.
 - **Missing is not undone.** Files can be confidential, late, or on the project's own site. Say "not published on CORDIS".
-- **Reports are the project's own words.** Attribute claims of success to the project.
+- **Reports are the project's own words.** Attribute claims of success to the project. For a long report, request `report_window: {}` with the grant number. Choose a section with a published length, then follow `report.window.next_offset` in `report_window.offset` for that section. Join the fragments verbatim before quoting a table or paragraph.
 - **CORDIS editorial `articles` are distinct from project-written reports and deliverables.** They include Results in Brief, news, introductory descriptions, and Results Packs that cover several projects — check `kind` before treating an article as only about one project.
 
 ## Workflows
@@ -65,12 +67,12 @@ Not here: procurement tenders, national funders, proposals that were rejected, s
 | Who won this before, and whom could we join? | The steps below |
 | How much did X get, and is this claim right? | euresearch_get_organization for its records, then euresearch_analyze_funding on the `select` values that belong together, grouped by programme |
 | Who leads this field in a country? | euresearch_search_organizations with the subject and `country`, by coordinated projects and again by EU contribution, since the two orders differ |
-| What came of this project? | euresearch_get_projects with `deliverables`, `report` (reads a single report live when the local copy lacks it), `articles`, and `outputs`, then euresearch_search_outputs with its number |
+| What came of this project? | euresearch_get_projects with `deliverables`, `report` (reads a single report live when the local copy lacks it), `articles`, `cordis_results`, and `outputs`, then euresearch_search_outputs with its number |
 | A history over several programmes | euresearch_search_projects with the PIC and the early records together; write "not published" where a project has no amount, and leave those out of the total |
 
-**From an open call to its likely field.** A topic that is still open has no projects, and its code won't lead to the last round, since codes change with every work programme.
+**From an open call to its likely field.** Check the deadlines in Brussels. A topic can still be listed as open after its last deadline, and codes often change between rounds.
 1. Take two or three words of the subject from the call, and find earlier projects with euresearch_search_projects.
-2. Read their `topic` values. Those that match the call's aim are its predecessors; use them as `call` to get all projects funded under them.
+2. Check the topic titles against the call's aim. Pass each relevant code as `topic` with its programme to find the earlier grants. Keep punctuation and leading zeros. Use `call` for a wider search, since a prefix like `ERC-SG-PE1` also matches `ERC-SG-PE10`.
 3. Send the grant numbers to euresearch_search_organizations as `projects`. Organizations with two or more are the core of the field; `partner_of` shows whom one of them works with.
 4. Present them as organizations to approach. Having been funded before makes nobody available or eligible.
 

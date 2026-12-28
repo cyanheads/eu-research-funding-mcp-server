@@ -7,7 +7,7 @@
 
 <div align="center">
 
-[![Version](https://img.shields.io/badge/Version-0.1.2-blue.svg?style=flat-square)](./CHANGELOG.md) [![License](https://img.shields.io/badge/License-Apache%202.0-orange.svg?style=flat-square)](./LICENSE) [![Docker](https://img.shields.io/badge/Docker-ghcr.io-2496ED?style=flat-square&logo=docker&logoColor=white)](https://github.com/users/cyanheads/packages/container/package/eu-research-funding-mcp-server) [![MCP SDK](https://img.shields.io/badge/MCP%20SDK-^2.5.0-green.svg?style=flat-square)](https://modelcontextprotocol.io/) [![npm](https://img.shields.io/npm/v/@cyanheads/eu-research-funding-mcp-server?style=flat-square&logo=npm&logoColor=white)](https://www.npmjs.com/package/@cyanheads/eu-research-funding-mcp-server) [![TypeScript](https://img.shields.io/badge/TypeScript-^7.1.2-3178C6.svg?style=flat-square)](https://www.typescriptlang.org/) [![Bun](https://img.shields.io/badge/Bun-v1.4.4%2B-blueviolet.svg?style=flat-square)](https://bun.sh/)
+[![Version](https://img.shields.io/badge/Version-0.1.2-blue.svg?style=flat-square)](./CHANGELOG.md) [![License](https://img.shields.io/badge/License-Apache%202.0-orange.svg?style=flat-square)](./LICENSE) [![Docker](https://img.shields.io/badge/Docker-ghcr.io-2496ED?style=flat-square&logo=docker&logoColor=white)](https://github.com/users/cyanheads/packages/container/package/eu-research-funding-mcp-server) [![MCP SDK](https://img.shields.io/badge/MCP%20SDK-^2.6.0-green.svg?style=flat-square)](https://modelcontextprotocol.io/) [![npm](https://img.shields.io/npm/v/@cyanheads/eu-research-funding-mcp-server?style=flat-square&logo=npm&logoColor=white)](https://www.npmjs.com/package/@cyanheads/eu-research-funding-mcp-server) [![TypeScript](https://img.shields.io/badge/TypeScript-^7.1.2-3178C6.svg?style=flat-square)](https://www.typescriptlang.org/) [![Bun](https://img.shields.io/badge/Bun-v1.5.0%2B-blueviolet.svg?style=flat-square)](https://bun.sh/)
 
 </div>
 
@@ -29,7 +29,7 @@
 
 ## Overview
 
-Find EU grants to apply for, see who won earlier ones, and add up what a country, field, or institution was awarded. Calls come from the EU Funding & Tenders Portal, research projects since 1984 from CORDIS, and publications from OpenAIRE. No API key needed.
+Find EU grants to apply for, see who won earlier ones, and add up what a country, field, or institution was awarded. The EU Funding & Tenders Portal lists calls. CORDIS covers research projects since 1984 and records their results. OpenAIRE links projects to publications, datasets, and software. No API key needed.
 
 ### Tools
 
@@ -38,7 +38,7 @@ Find EU grants to apply for, see who won earlier ones, and add up what a country
 | `euresearch_search_calls` | Find calls for proposals by subject, programme, deadline, type of action, or grant size |
 | `euresearch_get_calls` | Read calls in full: text, deadlines, budget, conditions, updates, and the projects they funded |
 | `euresearch_search_projects` | Find funded projects by subject, programme, call, country, organization, date, or grant size |
-| `euresearch_get_projects` | Read a project's objective, consortium, money, deliverables, report, articles, and outputs |
+| `euresearch_get_projects` | Read a project's objective, consortium, money, deliverables, report, articles, publications, and intellectual property records |
 | `euresearch_search_organizations` | Rank the organizations in a field, list an organization's partners, or find an organization's ID |
 | `euresearch_get_organization` | Read one organization's record: money, roles, latest projects, and most frequent partners |
 | `euresearch_analyze_funding` | Add up what the EU committed, by country, programme, field, year, or type of participant |
@@ -66,7 +66,8 @@ Ships with an agent skill, [`eu-research-funding-guide`](./skills/eu-research-fu
 ### `euresearch_search_calls` <sub>tool</sub>
 
 - Search by `query`, `programmes`, `action_type`, `deadline_from`/`deadline_to`, `min_grant_eur`/`max_grant_eur`, or `call` (a code, the start of one, or a portal link); up to 200 calls per page
-- `status` is `open` and `upcoming` by default. Add `closed` for earlier calls, which are searched by title, tags, and keywords only
+- `status` defaults to `open` and `upcoming`. Add `closed` for earlier calls, including topics past their last deadline in Brussels even if the portal still lists them as open or upcoming
+- Search covers titles, tags, keywords, exact call and topic codes, and any indexed description. Many closed calls lack a description in the local copy
 - Returns deadlines, budget, grant size, and the start of each text, with `counts_by_programme` over all matches
 
 ---
@@ -82,7 +83,8 @@ Ships with an agent skill, [`eu-research-funding-guide`](./skills/eu-research-fu
 ### `euresearch_search_projects` <sub>tool</sub>
 
 - Subject: `query`, `field_of_science`, `policy_priority`. `match: "focus"` (default) reads titles, acronyms, keywords, topics, and fields; `"any"` adds the objective
-- Programme: `programmes`, `programme_part`, `call`, `funding_scheme`, or a list of grant numbers in `projects`
+- Filter by `programmes`, `programme_part`, `funding_scheme`, or grant numbers in `projects`
+- Use `topic` for one exact topic code or portal topic link. For example, `ERC-SG-PE1` selects mathematics without including `ERC-SG-PE10`. Use `call` for a code prefix or, if no code matches, words from a topic title. Set both to take the intersection
 - Time and size: `status`, `active_on`, `start_from`/`start_to`, `signed_from`/`signed_to` (undated projects never match and are counted in `notice`), `min_eu_contribution_eur`/`max_eu_contribution_eur` (the whole grant)
 - Participant: `organizations`, `country`, `place`, `activity_type`, `role`, `sme`. `with_countries` and `with_organizations` name partners that must all take part
 - Returns dates, status, whole grant, coordinator, and countries, and with a participant filter the EU contribution to each match; up to 200 projects per page
@@ -92,7 +94,11 @@ Ships with an agent skill, [`eu-research-funding-guide`](./skills/eu-research-fu
 ### `euresearch_get_projects` <sub>tool</sub>
 
 - `projects` takes grant numbers, grant DOIs, CORDIS links, or whole acronyms such as `HYFLEET:CUTE`, 10 per call; the rest return in `deferred`
-- `include` adds `deliverables`, `report` (read live from CORDIS when the local copy lacks it), `articles` (CORDIS editorial summaries, news, and Results Packs, read live), `outputs` (with `project_deliverables` and `resource_types`), or `links`
+- `include` adds `deliverables`, `report`, `articles` (CORDIS editorial summaries, news, and Results Packs), `cordis_results`, `outputs`, or `links`. The server checks the local copy for a report first. If the copy and the CORDIS record disagree about a report or deliverables, the response identifies the source that has them and dates the copy
+- Request `"report_window": {}` for an outline with section lengths. To read part of a report, send `"report_window": {"section":"summary","limit":2000}` and continue with `report.window.next_offset` as `report_window.offset`. Lengths and offsets count Unicode code points. The other sections are `work_performed` and `final_results`
+- `cordis_results` lists publications and intellectual property records in CORDIS order. Each grant has its own page of 20 by default, up to 200 with `results_limit`. Pass its `next_offset` as `results_offset` with that grant to continue. If the record or its result details cannot be read, follow the CORDIS link in the notice
+- `has_more: true` means at least one grant offers another results page or report slice. Check each grant’s `next_offset` separately. `deferred` lists grant requests still to read
+- `outputs` gives OpenAIRE totals, including `project_deliverables`, and up to five `most_cited` entries with their `resource_types`. The ranking compares readable records from the first ten hits by displayed citation count. Check `notice` for partial comparisons
 - Each entry has an `outcome` of `found`, `ambiguous`, `not_found`, `loading`, or `unavailable`
 
 ---
@@ -134,7 +140,10 @@ Ships with an agent skill, [`eu-research-funding-guide`](./skills/eu-research-fu
 ### `euresearch_search_outputs` <sub>tool</sub>
 
 - Needs `projects` (5 per call), `organization` (where an author works), `author_orcid`, or `query`; up to 100 outputs per page, continued with `cursor`
-- Filters: `type`, `project_deliverables`, `programmes`, `published_from`/`published_to` (undated outputs never match), `open_access`, `peer_reviewed`, `citation_class`, `sdg`
+- Filter by `type`, `project_deliverables`, `resource_type`, `programmes`, `published_from`/`published_to` (undated outputs never match), `open_access`, `peer_reviewed`, `citation_class`, or `sdg`
+- Use `"resource_type": "Article"` to find publications with an article copy. Add `"project_deliverables": false` to exclude any record with a deliverable copy. Each match keeps all its `resource_types`
+- `citation_class` filters the OpenAIRE index. A notice counts records on this page whose class differs or is missing. `mirror_as_of` dates the CORDIS lookups used to resolve projects and affiliations
+- `version` and `embargo_end_date` come from the deposited record. Use `access_right` for access status, even when the recorded date has passed
 - Returns `counts_by_type` (`publication` includes project deliverables), `resource_types` per item, and `total_citations` over the whole search. Only outputs that OpenAIRE links to an EU project are found
 
 ---
@@ -164,7 +173,7 @@ Ships with an agent skill, [`eu-research-funding-guide`](./skills/eu-research-fu
 ### `euresearch_dataframe_query` <sub>tool</sub>
 
 - One DuckDB `SELECT`, `WITH` included, of at most 10,000 characters; 100 rows by default, up to 1,000
-- Read-only. Fails as `result_too_large` above 2 MB and as `query_timeout` after 20 seconds
+- Read-only, with a 20-second timeout. For wide results, choose a smaller `limit`. When `truncated` is true, keep a stable `ORDER BY` and advance SQL `OFFSET` by `row_count`
 
 ---
 
@@ -199,10 +208,11 @@ Agent-friendly output:
 | Projects and participants | The research framework programmes, FP1 (1984) to Horizon Europe |
 | Whole grant of a project | FP5 onwards, and a minority of FP2 to FP4 projects |
 | EU contribution per participant | FP7 onwards, and about 2% of FP6 projects |
-| Publications, datasets, software | FP7 onwards |
+| OpenAIRE publications, datasets, software | FP7 onwards |
+| CORDIS publications and intellectual property records | FP7 onwards |
 | Reports | FP6 onwards |
 | Deliverables | Horizon 2020 and Horizon Europe |
-| CORDIS editorial articles | FP1 to Horizon Europe (read live) |
+| CORDIS editorial articles | FP1 to Horizon Europe (individual project records) |
 
 - Amounts are commitments, not payments
 - CORDIS updates its files about once a month. A newer project can be read by its grant number but is missing from searches and totals
@@ -257,7 +267,7 @@ The server downloads the official open-data files and keeps them in SQLite. Over
 Over HTTP it loads everything at startup and answers from each part once it is loaded. See [Docker](#docker) for the disk and memory this needs.
 
 - **While data loads:** a question waits up to 40 seconds, then fails with `mirror_building`. The download goes on, so ask again. If the question names no programme, the answer covers those already loaded and says which are missing
-- **Read live, without waiting:** a call by topic code, a project by grant number (with deliverables, report, and articles), and the publications of a project
+- **Available before the copy loads** — a call by topic code, a project by grant number (including deliverables, report, editorial articles, and CORDIS results), and the publications of a project. The server reuses up to ten CORDIS project records for ten minutes to serve subsequent pages
 - **Updates:** checked for once a day
 - **Location:** `EURESEARCH_MIRROR_DIR`, or by default `~/Library/Caches/eu-research-funding-mcp-server` on macOS, `~/.cache/eu-research-funding-mcp-server` on Linux, and `%LOCALAPPDATA%\eu-research-funding-mcp-server\Cache` on Windows
 - **Removal:** stop the server and delete the `v1` and `downloads` folders in that directory
@@ -297,7 +307,7 @@ When on, the server sends a summary to `https://telemetry.cyanheads.com/v1/repor
 
 ### Local development
 
-Requires [Bun v1.4.4](https://bun.sh/) or higher (or Node.js v24+).
+Requires [Bun v1.5.0](https://bun.sh/) or higher (or Node.js v24+).
 
 - **Clone and install**:
 
@@ -378,7 +388,7 @@ bun run test
 | Source | What it gives | Credit and terms |
 |:---|:---|:---|
 | [EU Funding & Tenders Portal](https://ec.europa.eu/info/funding-tenders/opportunities/portal) | Calls | © European Union. CC BY 4.0 unless marked otherwise; reuse under Commission Decision 2011/833/EU |
-| [CORDIS](https://cordis.europa.eu) | Projects, participants, money, deliverables, reports, editorial articles | © European Union. Reuse with credit under Commission Decision 2011/833/EU |
+| [CORDIS](https://cordis.europa.eu) | Projects, participants, money, deliverables, reports, editorial articles, publications, intellectual property records | © European Union. Reuse with credit under Commission Decision 2011/833/EU |
 | [OpenAIRE Graph](https://graph.openaire.eu) | Publications, datasets, software, citations, organization identifiers | OpenAIRE, CC BY |
 
 Objectives and reports are written by the projects themselves, and the terms of their grant can limit reuse. This server reformats what the sources publish. It is not affiliated with or endorsed by the European Commission or OpenAIRE.
