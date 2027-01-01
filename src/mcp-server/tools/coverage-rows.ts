@@ -60,7 +60,9 @@ function labelOf({ kind, programme }: Dataset): string {
   const name = programme === null ? '' : PROGRAMMES[programme].name;
   switch (kind) {
     case 'calls':
-      return 'List of all calls for proposals';
+      return 'List of EU calls for proposals';
+    case 'project_calls':
+      return 'Calls for third parties run by EU-funded projects';
     case 'call_details':
       return 'Texts, conditions, and budgets of open and upcoming calls';
     case 'projects':

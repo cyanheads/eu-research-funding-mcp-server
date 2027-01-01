@@ -19,9 +19,12 @@ interface CallIndexRow {
 }
 
 /** Returns a function that writes the row of one topic, in place of the one it had. */
-export function callIndexWriter(db: SqliteHandle): (row: CallIndexRow) => void {
+export function callIndexWriter(
+  db: SqliteHandle,
+  table: 'call_fts' | 'project_call_fts' = 'call_fts',
+): (row: CallIndexRow) => void {
   const replace = db.prepare(
-    'INSERT OR REPLACE INTO call_fts (rowid, title, call_title, tags, description) VALUES (?, ?, ?, ?, ?)',
+    `INSERT OR REPLACE INTO ${table} (rowid, title, call_title, tags, description) VALUES (?, ?, ?, ?, ?)`,
   );
   return ({ pk, title, call_title, tags, keywords, description }) => {
     const words = [...new Set([...tags, ...keywords])].join('\n');

@@ -13,7 +13,7 @@
 import type { SqliteHandle } from '@cyanheads/mcp-ts-core/mirror';
 
 /** Names the directory the files live in. A change to any table raises it, and the copy is rebuilt. */
-export const MIRROR_SCHEMA_VERSION = 1;
+export const MIRROR_SCHEMA_VERSION = 2;
 
 /**
  * Tokenizer of project, document, and call text: English stemming, accents ignored. What goes into
@@ -257,14 +257,22 @@ CREATE VIRTUAL TABLE IF NOT EXISTS doc_fts USING fts5(
  * `call_topic.programme` has no year suffix, `topic_key` is the topic in lower case,
  * `budget_shared` is 1 when `budget_eur` holds money that other topics draw on too, and
  * `detail_loaded` is 1 once `call_detail` has a row for the topic. `call_topic_update.ord` counts
- * from 0 with the newest update first. Nothing uses `stages`, since `deadline_model` tells them. It
- * can go with the next change that raises the version.
+ * from 0 with the newest update first. Project calls have a separate index so their text never
+ * changes EU topic relevance. Several project calls may share one project_page.
  */
 export const CALLS_DDL = `
 CREATE TABLE IF NOT EXISTS call_topic (
   pk INTEGER PRIMARY KEY,
   topic TEXT NOT NULL,
-  topic_key TEXT NOT NULL UNIQUE,
+  topic_key TEXT NOT NULL,
+  run_by TEXT NOT NULL DEFAULT 'eu' CHECK (run_by IN ('eu','projects')),
+  project_id TEXT,
+  project_acronym TEXT,
+  project_topic TEXT,
+  project_page TEXT,
+  duration TEXT,
+  beneficiary_administration TEXT,
+  further_information TEXT,
   title TEXT NOT NULL,
   call_code TEXT NOT NULL,
   call_title TEXT NOT NULL,
@@ -275,7 +283,6 @@ CREATE TABLE IF NOT EXISTS call_topic (
   next_deadline TEXT,
   deadlines TEXT NOT NULL DEFAULT '[]',
   deadline_model TEXT,
-  stages TEXT CHECK (stages IN ('single', 'two', 'multiple_cutoffs')),
   action_types TEXT NOT NULL DEFAULT '[]',
   mga TEXT NOT NULL DEFAULT '[]',
   tags TEXT NOT NULL DEFAULT '[]',
@@ -287,8 +294,10 @@ CREATE TABLE IF NOT EXISTS call_topic (
   min_grant_eur REAL,
   max_grant_eur REAL,
   summary TEXT,
-  detail_loaded INTEGER NOT NULL DEFAULT 0
+  detail_loaded INTEGER NOT NULL DEFAULT 0,
+  UNIQUE (run_by, topic_key)
 ) STRICT;
+CREATE INDEX IF NOT EXISTS call_members ON call_topic(call_code COLLATE NOCASE);
 
 CREATE TABLE IF NOT EXISTS action_type (
   code TEXT PRIMARY KEY,
@@ -321,6 +330,10 @@ CREATE TABLE IF NOT EXISTS call_topic_update (
 ) STRICT, WITHOUT ROWID;
 ${LOADED_TABLE}
 CREATE VIRTUAL TABLE IF NOT EXISTS call_fts USING fts5(
+  title, call_title, tags, description,
+  content='', contentless_delete=1, tokenize='${TEXT_TOKENIZER}'
+);
+CREATE VIRTUAL TABLE IF NOT EXISTS project_call_fts USING fts5(
   title, call_title, tags, description,
   content='', contentless_delete=1, tokenize='${TEXT_TOKENIZER}'
 );

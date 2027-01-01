@@ -99,7 +99,7 @@ describe('a search without filters', () => {
       details_loaded: { loaded: 3, of: 4 },
       expired: 0,
       no_grant_size: 0,
-      revision: 2,
+      revision: 3,
       total: 4,
       zero_hits: null,
     });

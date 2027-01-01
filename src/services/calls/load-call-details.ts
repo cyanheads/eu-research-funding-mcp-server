@@ -14,6 +14,8 @@ import {
 } from '@/services/mirror/types.js';
 import { callIndexWriter } from './call-index.js';
 import { listOf } from './call-rows.js';
+import { callMembers } from './calls-store.js';
+import { withCallBudget } from './topic-details.js';
 import type { LiveCall, PortalClient } from './types.js';
 
 interface CallDetailsOptions {
@@ -35,6 +37,7 @@ const FAILURES_IN_A_ROW = 12;
 const TOLERATED_FAILURES = 0.02;
 
 interface WantedTopic extends SourceVersion {
+  call_code: string;
   call_title: string;
   detail_loaded: 0 | 1;
   keywords: string;
@@ -48,10 +51,10 @@ interface WantedTopic extends SourceVersion {
 function wantedTopics(db: SqliteHandle): WantedTopic[] {
   return db
     .prepare<WantedTopic>(`
-      SELECT t.pk, t.topic, t.title, t.call_title, t.tags, t.keywords, t.detail_loaded,
+      SELECT t.pk, t.topic, t.title, t.call_code, t.call_title, t.tags, t.keywords, t.detail_loaded,
         d.source_etag AS etag, d.source_last_modified AS last_modified
       FROM call_topic t LEFT JOIN call_detail d ON d.pk = t.pk
-      WHERE t.status IN ('open', 'upcoming')
+      WHERE t.run_by='eu' AND t.status IN ('open', 'upcoming')
       ORDER BY t.detail_loaded, t.status, t.next_deadline IS NULL, t.next_deadline, t.pk
     `)
     .all();
@@ -117,7 +120,13 @@ function detailWriter(db: SqliteHandle): StoreDetail {
 }
 
 function countDetails(db: SqliteHandle): number {
-  return db.prepare<{ rows: number }>('SELECT COUNT(*) AS rows FROM call_detail').get()?.rows ?? 0;
+  return (
+    db
+      .prepare<{ rows: number }>(
+        "SELECT COUNT(*) AS rows FROM call_detail JOIN call_topic USING(pk) WHERE run_by='eu'",
+      )
+      .get()?.rows ?? 0
+  );
 }
 
 /**
@@ -158,7 +167,10 @@ export async function loadCallDetails(
     if (isCurrent(topic, version)) return 'unchanged';
     const call = await portal.getTopic(topic.topic, request());
     if (call === null) return 'unknown';
-    store(topic, call, version);
+    const resolved = call.candidate_budget
+      ? withCallBudget(call, topic.call_code, callMembers(db, topic.call_code))
+      : call;
+    store(topic, resolved, version);
     return 'stored';
   };
 

@@ -265,7 +265,7 @@ describe('the types of action', () => {
         },
         { code: 'RIA', label: 'Research and Innovation action', count: 0, ...rest },
       ],
-      revision: 2,
+      revision: 3,
       total: 5,
     });
   });
@@ -303,8 +303,16 @@ describe('the datasets', () => {
           source_etag: null,
           source_last_modified: null,
         },
+        {
+          dataset: 'project_calls',
+          loaded_at: SAMPLE_LOADED_AT,
+          revision: 3,
+          rows: 0,
+          source_etag: null,
+          source_last_modified: null,
+        },
       ],
-      revision: 2,
+      revision: 3,
     });
   });
 

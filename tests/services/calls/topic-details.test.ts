@@ -140,6 +140,34 @@ describe('a topic', () => {
 });
 
 describe('the budget of a topic', () => {
+  it('keeps the named grants but withholds a sole object amount without list membership', async () => {
+    const call = await read({
+      actions: [
+        topicAction('Open', {
+          types: ['IMI2-RIA Research actions', { typeOfAction: 'RIA Research' }],
+        }),
+      ],
+      budget: { 1: budgetAction(RIA) },
+    });
+    expect(call).toMatchObject({
+      action_types: ['IMI2-RIA', 'RIA'],
+      budget: [],
+      budget_eur: null,
+      expected_grants: 4,
+    });
+  });
+
+  it('keeps a separately named object alongside a list', async () => {
+    const call = await read({ budget: { 1: budgetAction(RIA), 2: [budgetAction('OTHER - IA')] } });
+    expect(call).toMatchObject({ budget_eur: 10_000_000, budget_shared: false });
+  });
+
+  it.each([{}, 'oops', [5]])('refuses malformed budget entries %j', async (entry) => {
+    await expect(read({ budget: { 1: entry } })).rejects.toMatchObject({
+      data: { reason: 'unsupported_topic_format' },
+    });
+  });
+
   it('counts an amount once when two of its actions share it', async () => {
     const call = await read({ budget: { 1: [budgetAction(RIA), budgetAction(IA)] } });
     expect(call.budget).toEqual([

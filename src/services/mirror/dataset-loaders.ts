@@ -20,11 +20,12 @@ const BUNDLE_LOADERS = {
 
 /**
  * Loads a downloaded file inside the caller's transaction, by the rules on {@link LoadResult}.
- * `call_details` has no file, and its loader opens its own transactions.
+ * Call details and project calls have no single file.
  */
 export function loadDownload(db: SqliteHandle, dataset: Dataset, filePath: string): LoadResult {
   const { id, kind, programme } = dataset;
   if (kind === 'calls') return loadCalls(db, filePath, brusselsDate());
-  if (kind === 'call_details' || programme === null) throw new Error(`${id} has no file to load.`);
+  if (kind === 'call_details' || kind === 'project_calls' || programme === null)
+    throw new Error(`${id} has no file to load.`);
   return BUNDLE_LOADERS[kind](db, filePath, programme);
 }

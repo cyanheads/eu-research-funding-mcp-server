@@ -33,7 +33,15 @@ interface Condition {
 
 /** What a search asks for, by filter. A filter that is not used is null. */
 type Conditions = Record<
-  'action_type' | 'call' | 'deadline' | 'expiry' | 'grant_size' | 'programmes' | 'query' | 'status',
+  | 'run_by'
+  | 'action_type'
+  | 'call'
+  | 'deadline'
+  | 'expiry'
+  | 'grant_size'
+  | 'programmes'
+  | 'query'
+  | 'status',
   Condition | null
 >;
 
@@ -168,30 +176,39 @@ function countMatches(db: SqliteHandle, conditions: Conditions): number {
 
 // --- Query ---
 
+type Index = 'call_fts' | 'project_call_fts';
+
 /**
  * The topics that match a query, by key. A topic whose own code the query is comes first, then the
  * topics whose title it is, then those of the call whose code it is, then the rest by `bm25`. The
  * codes are not in the full-text index, so the first and third would otherwise not be found at all.
  */
-function rankTopics(db: SqliteHandle, query: string, text: TextMatch): Map<number, Rank> {
+function rankTopics(
+  db: SqliteHandle,
+  query: string,
+  text: TextMatch,
+  indexes: Index[],
+): Map<number, Rank> {
   const ranks = new Map<number, Rank>();
-  const scored = db
-    .prepare<{ pk: number; score: number }>(
-      `SELECT rowid AS pk, bm25(call_fts, 8, 4, 4, 1) AS score
-       FROM call_fts WHERE call_fts MATCH ?`,
-    )
-    .all(text.expression);
-  for (const { pk, score } of scored) ranks.set(pk, { hasCode: false, score, tier: 3 });
+  for (const index of indexes) {
+    const scored = db
+      .prepare<{ pk: number; score: number }>(
+        `SELECT rowid AS pk, bm25(${index}, 8, 4, 4, 1) AS score
+       FROM ${index} WHERE ${index} MATCH ?`,
+      )
+      .all(text.expression);
+    for (const { pk, score } of scored) ranks.set(pk, { hasCode: false, score, tier: 3 });
 
-  const titled = db
-    .prepare<{ pk: number; title: string }>(
-      `SELECT t.pk, t.title FROM call_fts f JOIN call_topic t ON t.pk = f.rowid
-       WHERE call_fts MATCH ?`,
-    )
-    .all(text.titled);
-  for (const { pk, title } of titled) {
-    const rank = ranks.get(pk);
-    if (rank && text.isTitle(title)) rank.tier = 1;
+    const titled = db
+      .prepare<{ pk: number; title: string }>(
+        `SELECT t.pk, t.title FROM ${index} f JOIN call_topic t ON t.pk = f.rowid
+       WHERE ${index} MATCH ?`,
+      )
+      .all(text.titled);
+    for (const { pk, title } of titled) {
+      const rank = ranks.get(pk);
+      if (rank && text.isTitle(title)) rank.tier = 1;
+    }
   }
 
   const code = codeKey(query).toLowerCase();
@@ -217,14 +234,19 @@ function matchedFields(
   text: TextMatch,
   pks: readonly number[],
   ranks: ReadonlyMap<number, Rank>,
+  indexes: Index[],
 ): Map<number, CallTextField[]> {
-  const search = db.prepare<{ pk: number }>(
-    'SELECT rowid AS pk FROM call_fts WHERE call_fts MATCH ?',
+  const search = indexes.map((index) =>
+    db.prepare<{ pk: number }>(`SELECT rowid AS pk FROM ${index} WHERE ${index} MATCH ?`),
   );
   const holders = (expression: string) =>
     Object.entries(TEXT_COLUMNS).map(([field, column]) => ({
       field: field as CallTextField,
-      pks: new Set(search.all(`{${column}} : (${expression})`).map(({ pk }) => pk)),
+      pks: new Set(
+        search.flatMap((statement) =>
+          statement.all(`{${column}} : (${expression})`).map(({ pk }) => pk),
+        ),
+      ),
     }));
   const inFull = holders(text.expression);
   const inPart = holders(text.anyTerm);
@@ -328,13 +350,13 @@ function explainNoMatch(
   };
 }
 
-function countDetails(db: SqliteHandle): CallSearchValue['details_loaded'] {
+function countDetails(db: SqliteHandle, scope: string[]): CallSearchValue['details_loaded'] {
   const counts = db
     .prepare<{ loaded: number; topics: number }>(
       `SELECT COUNT(*) AS topics, COALESCE(SUM(detail_loaded), 0) AS loaded
-       FROM call_topic WHERE status IN ('open', 'upcoming')`,
+       FROM call_topic WHERE status IN ('open', 'upcoming') AND run_by IN (SELECT value FROM json_each(?))`,
     )
-    .get();
+    .get(JSON.stringify(scope));
   return { loaded: counts?.loaded ?? 0, of: counts?.topics ?? 0 };
 }
 
@@ -343,11 +365,19 @@ export function searchCalls(db: SqliteHandle, args: CallSearchArgs): CallSearchV
   const { limit, offset, query, sort, statuses, today } = args;
   const text = query === null ? null : matchText(query);
   const applied = {
-    programmes: args.programmes && resolveCallProgrammes(db, args.programmes),
+    programmes:
+      args.programmes &&
+      resolveCallProgrammes(db, args.programmes, args.run_by?.includes('projects') ?? false),
     action_types: args.action_type === null ? null : resolveActionTypes(db, args.action_type),
   };
-  const ranks = text && query !== null ? rankTopics(db, query, text) : null;
+  const scope = args.run_by ?? ['eu'];
+  const indexes: Index[] = scope.map((kind) =>
+    kind === 'projects' ? 'project_call_fts' : 'call_fts',
+  );
+  const rankedIndexes: Index[] = args.count_projects ? [...indexes, 'project_call_fts'] : indexes;
+  const ranks = text && query !== null ? rankTopics(db, query, text, rankedIndexes) : null;
   const conditions: Conditions = {
+    run_by: inList('t.run_by', scope),
     status: statusCondition(statuses, today),
     expiry: expiryCondition(statuses, today),
     query: ranks && inList('t.pk', [...ranks.keys()]),
@@ -355,7 +385,9 @@ export function searchCalls(db: SqliteHandle, args: CallSearchArgs): CallSearchV
     action_type: actionTypeCondition(applied.action_types),
     deadline: deadlineCondition(args),
     grant_size: grantSizeCondition(args),
-    call: codeCondition(args.call),
+    call: args.project_page
+      ? { sql: 't.project_page=?', params: [args.project_page] }
+      : codeCondition(args.call),
   };
 
   const compare = comparison(sort, ranks);
@@ -363,15 +395,25 @@ export function searchCalls(db: SqliteHandle, args: CallSearchArgs): CallSearchV
     (a, b) => compare(a, b) || compareText(a.topic, b.topic),
   );
   const pks = matches.slice(offset, offset + limit).map(({ pk }) => pk);
-  const fields = text && ranks ? matchedFields(db, text, pks, ranks) : new Map();
+  const fields = text && ranks ? matchedFields(db, text, pks, ranks, indexes) : new Map();
+  let project_matches: CallSearchValue['project_matches'];
+  if (args.count_projects) {
+    const { sql, params } = select('COUNT(*) AS calls, COUNT(DISTINCT project_id) AS projects', {
+      ...conditions,
+      run_by: { sql: "t.run_by='projects'", params: [] },
+      expiry: expiryCondition(['open', 'upcoming'], today),
+    });
+    project_matches = db.prepare<{ calls: number; projects: number }>(sql).get(...params);
+  }
   const expired = conditions.expiry
     ? countMatches(db, { ...conditions, expiry: isOver(today) })
     : 0;
   return {
     applied,
+    ...(project_matches && { project_matches }),
     calls: readPage(db, pks, fields, today),
     counts_by_programme: countByProgramme(matches),
-    details_loaded: countDetails(db),
+    details_loaded: countDetails(db, scope),
     expired,
     no_grant_size:
       conditions.grant_size === null

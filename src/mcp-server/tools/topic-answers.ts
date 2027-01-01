@@ -6,11 +6,12 @@
  */
 
 import { McpError } from '@cyanheads/mcp-ts-core/errors';
+import { withCallBudget } from '@/services/calls/topic-details.js';
 import type { LiveCall, StoredCall, StoredCallLookup } from '@/services/calls/types.js';
-import type { CallScope, LoadedDataset } from '@/services/mirror/types.js';
+import { type CallScope, DATASET_WAIT_MS, type LoadedDataset } from '@/services/mirror/types.js';
 import { getServices } from '@/services/services.js';
 import { brusselsDate } from '@/services/text/dates.js';
-import { readTopicCode } from '@/services/text/topic-code.js';
+import { isProjectCallKey, readCallKey } from '@/services/text/topic-code.js';
 import type { CallSource } from './call-output.js';
 import { mirrorAsOf } from './notices.js';
 import { readOptional } from './optional-read.js';
@@ -28,6 +29,7 @@ type CallRecord = CallSource &
     | 'grant_agreement_types'
     | 'keywords'
     | 'links'
+    | 'project_details'
     | 'support'
     | 'tags'
     | 'updates'
@@ -41,7 +43,7 @@ export type TopicAnswer = { requested: string } & (
       outcome: 'found';
       record: CallRecord;
       /** Where the record is from. `listed`: the portal lists the topic and has no details of it. */
-      source: 'live' | 'copy' | 'listed';
+      source: 'live' | 'copy' | 'listed' | 'unsupported' | 'unreadable' | 'project';
     }
   | { guidance: string; nearest: string[]; outcome: 'not_found' | 'unavailable' }
 );
@@ -61,7 +63,13 @@ async function readPortal(code: string, call: CallScope): Promise<PortalAnswer> 
   try {
     return { isRead: true, record: await getServices().portal.getTopic(code, call) };
   } catch (error) {
-    if (!(error instanceof McpError) || error.data?.reason !== 'portal_unavailable') throw error;
+    call.signal.throwIfAborted();
+    if (
+      !(error instanceof McpError) ||
+      (error.data?.reason !== 'portal_unavailable' &&
+        error.data?.reason !== 'unsupported_topic_format')
+    )
+      throw error;
     call.context.log.warning('A topic could not be read from the portal.', { topic: code });
     return { error, isRead: false };
   }
@@ -87,7 +95,11 @@ async function readCopy(
     );
     const listDate = mirrorAsOf(datasets).calls;
     if (listDate === undefined) return null;
-    const { lookups } = await reader.read('calls.get', { today, topics: [...codes] }, signal);
+    const { lookups } = await reader.read(
+      'calls.get',
+      { today, topics: [...codes], membership: true },
+      signal,
+    );
     return {
       datasets,
       listDate,
@@ -173,19 +185,46 @@ function answerTopic(
   const stored = lookup?.call ?? null;
   const nearest = withSameStart(code, lookup?.nearest ?? []);
   if (portal.isRead && portal.record) {
-    const record = completeRecord(portal.record, stored, today);
+    const live = stored
+      ? withCallBudget(portal.record, stored.call_code, lookup?.members ?? [])
+      : portal.record;
+    const record = completeRecord(live, stored, today);
     return { requested, outcome: 'found', record, source: 'live', as_of: today };
   }
+  const unsupported = !portal.isRead && portal.error.data?.reason === 'unsupported_topic_format';
+  const unreadable = !portal.isRead && portal.error.data?.retryable === false;
   if (stored && copy) {
     const { detail_fetched_at: fetchedAt } = stored;
     return {
       requested,
       outcome: 'found',
       record: stored,
-      source: portal.isRead ? 'listed' : 'copy',
+      source: portal.isRead
+        ? 'listed'
+        : unsupported
+          ? 'unsupported'
+          : unreadable
+            ? 'unreadable'
+            : 'copy',
       as_of: fetchedAt === null ? copy.listDate : brusselsDate(Date.parse(fetchedAt)),
     };
   }
+  if (unsupported)
+    return {
+      requested,
+      outcome: 'unavailable',
+      nearest,
+      guidance:
+        'The portal file uses an unsupported format. Read the topic on the EU Funding & Tenders Portal.',
+    };
+  if (unreadable)
+    return {
+      requested,
+      outcome: 'unavailable',
+      nearest,
+      guidance:
+        'The topic file cannot be read. Check the topic directly on the EU Funding & Tenders Portal.',
+    };
   return portal.isRead
     ? { requested, outcome: 'not_found', nearest, guidance: unknownTopic(code, nearest) }
     : { requested, outcome: 'unavailable', nearest, guidance: unreadTopic(copy, nearest) };
@@ -194,33 +233,83 @@ function answerTopic(
 /**
  * Reads the topics that the entries name, all at once, in the order given.
  *
- * Rejects with `ServiceUnavailable`, reason `portal_unavailable`, when no entry can be answered
- * because the portal failed for every one of them and the local copy has none.
+ * Rejects for a common failure across all topics, returning individual guidance for mixed failures.
  */
 export async function readTopics(
   entries: readonly string[],
   call: CallScope,
 ): Promise<TopicAnswers> {
   const today = brusselsDate();
-  const codes = entries.map(readTopicCode);
-  const [portal, copy] = await Promise.all([
-    Promise.all(codes.map((code) => (code === null ? null : readPortal(code, call)))),
-    readCopy(
-      codes.filter((code) => code !== null),
-      today,
-      call,
+  const codes = entries.map(readCallKey);
+  const projectKeys = codes.filter((key): key is string => !!key && isProjectCallKey(key));
+  const eu = codes.filter((key): key is string => !!key && !isProjectCallKey(key));
+  const [portal, copy, projects] = await Promise.all([
+    Promise.all(
+      codes.map((code) =>
+        code === null || isProjectCallKey(code) ? null : readPortal(code, call),
+      ),
     ),
+    eu.length ? readCopy(eu, today, call) : null,
+    projectKeys.length
+      ? readOptional(
+          'project calls',
+          eu.length ? COPY_LIMIT_MS : DATASET_WAIT_MS,
+          call,
+          async (signal) => {
+            const { mirror, reader } = getServices();
+            const { loaded } = await mirror.ensure({ all: ['project_calls'] }, { ...call, signal });
+            const { lookups } = await reader.read(
+              'calls.get',
+              { today, topics: projectKeys },
+              signal,
+            );
+            return { loaded, lookups, date: mirrorAsOf(loaded).project_calls };
+          },
+        )
+      : null,
   ]);
   const answers = entries.map((requested, index): TopicAnswer => {
     const code = codes[index];
     const answer = portal[index];
+    if (code && isProjectCallKey(code)) {
+      const lookup = projects?.lookups.find((entry) => entry.requested === code);
+      const date = projects?.date;
+      if (!lookup || !date)
+        return {
+          requested,
+          outcome: 'unavailable',
+          nearest: [],
+          guidance:
+            'The daily copy of project calls is unavailable. Check project_calls in euresearch_list_reference with topic coverage.',
+        };
+      if (lookup.call)
+        return { requested, outcome: 'found', record: lookup.call, as_of: date, source: 'project' };
+      const choices = lookup.choices?.map(({ topic, title }) => `${topic} (${title})`);
+      return {
+        requested,
+        outcome: 'not_found',
+        nearest: lookup.nearest,
+        guidance: choices?.length
+          ? `Several project calls share this page. Send a call number: ${choices.join('; ')}.`
+          : 'No such project call appears in the daily copy. Search with run_by set to projects.',
+      };
+    }
     return code && answer
       ? answerTopic(requested, code, answer, copy, today)
       : { requested, outcome: 'not_found', nearest: [], guidance: NO_CODE };
   });
-  const failure = portal.find((answer) => answer?.isRead === false);
-  if (failure?.isRead === false && answers.every(({ outcome }) => outcome === 'unavailable')) {
+  const [failure] = portal;
+  if (
+    failure?.isRead === false &&
+    portal.every(
+      (answer) =>
+        answer?.isRead === false &&
+        answer.error.data?.reason === failure.error.data?.reason &&
+        answer.error.data?.retryable === failure.error.data?.retryable,
+    ) &&
+    answers.every(({ outcome }) => outcome === 'unavailable')
+  ) {
     throw failure.error;
   }
-  return { answers, datasets: copy?.datasets ?? [] };
+  return { answers, datasets: [...(copy?.datasets ?? []), ...(projects?.loaded ?? [])] };
 }

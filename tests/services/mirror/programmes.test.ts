@@ -88,6 +88,7 @@ describe('the datasets', () => {
     expect(DATASETS.map(({ id }) => id)).toEqual([
       'calls',
       'call_details',
+      'project_calls',
       ...['HORIZON', 'H2020', 'FP7', 'FP6', 'FP5', 'FP4', 'FP3', 'FP2', 'FP1'].map(
         (code) => `projects:${code}`,
       ),

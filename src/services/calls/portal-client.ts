@@ -22,9 +22,23 @@ const RETRY_DELAY_MS = 500;
 
 function portalUnavailable(topic: string, problem: string, cause?: unknown): McpError {
   const status = cause instanceof McpError ? cause.data?.status : undefined;
+  const permanent =
+    (typeof status === 'number' &&
+      status >= 400 &&
+      status < 500 &&
+      ![408, 425, 429].includes(status)) ||
+    (cause instanceof McpError && cause.code === JsonRpcErrorCode.SerializationError);
   return serviceUnavailable(
     `The EU Funding & Tenders Portal could not be read for topic ${topic}: ${problem}.`,
-    { reason: 'portal_unavailable', topic, ...(status !== undefined && { status }) },
+    {
+      reason: 'portal_unavailable',
+      topic,
+      ...(status !== undefined && { status }),
+      ...(permanent && {
+        retryable: false,
+        recovery: { hint: 'Check the topic directly on the EU Funding & Tenders Portal.' },
+      }),
+    },
     { cause },
   );
 }
@@ -107,7 +121,11 @@ export function createPortalClient(): PortalClient {
       if (json === null) return null;
       const file = TopicFile.safeParse(json);
       if (!file.success) {
-        throw portalUnavailable(topic, 'its file for the topic has an unknown format', file.error);
+        throw serviceUnavailable(
+          `The portal file for ${topic} has an unknown format.`,
+          { reason: 'unsupported_topic_format', topic, retryable: false },
+          { cause: file.error },
+        );
       }
       return readTopicDetails(file.data.TopicDetails);
     },

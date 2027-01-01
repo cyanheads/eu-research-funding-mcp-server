@@ -7,6 +7,7 @@ import { tool, z } from '@cyanheads/mcp-ts-core';
 import { JsonRpcErrorCode } from '@cyanheads/mcp-ts-core/errors';
 import { escapeMarkdownInline } from '@cyanheads/mcp-ts-core/utils';
 import {
+  CALL_OPERATORS,
   CALL_SORTS,
   CALL_STATUSES,
   CALL_TEXT_FIELDS,
@@ -22,7 +23,7 @@ import { brusselsDate, parseDateRange } from '@/services/text/dates.js';
 import { parseQuery } from '@/services/text/fts-query.js';
 import { LinkText, MAX_LISTED_VALUES, ShortText } from '@/services/text/input-limits.js';
 import { assertSearchable } from '@/services/text/normalize.js';
-import { readCodeStart } from '@/services/text/topic-code.js';
+import { projectPage, readCodeStart } from '@/services/text/topic-code.js';
 import { CONTEXT_FIELDS, CONTEXT_TRAILER } from '../answer-context.js';
 import {
   CallFactsSchema,
@@ -52,12 +53,14 @@ const CallSchema = CallFactsSchema.extend({
     ),
   matched_in: z
     .array(z.enum(CALL_TEXT_FIELDS))
-    .describe('Fields the query matches in. call: title or code of the call. Empty without query.'),
+    .describe(
+      'Fields the query matches in. call: title or code of the call. description also covers administration and further information for project calls. Empty without query.',
+    ),
   funded_projects: z
     .number()
     .nullable()
     .describe(
-      'CORDIS projects funded under this topic so far. Null when CORDIS does not cover the programme or the local copy of its projects is not ready.',
+      'CORDIS projects funded under this topic so far. Null for project calls, programmes outside CORDIS or projects not loaded.',
     ),
 });
 
@@ -76,6 +79,7 @@ function describeFilters(
 ): AppliedFilters {
   const euros = (amount: number | null) => (amount === null ? null : String(amount));
   const applied = {
+    run_by: args.run_by ?? null,
     query: args.query,
     status: args.statuses,
     programmes,
@@ -84,7 +88,11 @@ function describeFilters(
     deadline_to: args.deadline_to,
     min_grant_eur: euros(args.min_grant_eur),
     max_grant_eur: euros(args.max_grant_eur),
-    call: args.call === null ? null : `codes that start with ${args.call}`,
+    call: args.project_page
+      ? `project calls on page ${args.project_page}`
+      : args.call === null
+        ? null
+        : `codes that start with ${args.call}`,
     sort: args.sort,
   };
   return Object.fromEntries(
@@ -112,6 +120,7 @@ function zeroHitNotice(
   { closed_matches, relax }: NonNullable<CallSearchValue['zero_hits']>,
   expired: number,
   args: CallSearchArgs,
+  projectMatches: number,
 ): string {
   const { call, query, statuses } = args;
   const without = relax && inputsOf(relax, args);
@@ -122,6 +131,7 @@ function zeroHitNotice(
     }
     if (without) return `Drop ${without} to get results.`;
     if (expired > 0) return '';
+    if (args.project_page && projectMatches) return '';
     if (query !== null) {
       return 'Calls are written in English and every word of a query is required, so send fewer words, or put OR between alternatives.';
     }
@@ -131,8 +141,11 @@ function zeroHitNotice(
   };
   const skipped = STILL_TO_APPLY.filter((status) => !statuses.includes(status));
   return [
-    `No ${expired > 0 ? 'other ' : ''}${searchedStatuses(args)} call matches.`,
+    projectMatches > 0
+      ? `No EU topic matches with status ${searchedStatuses(args)}.`
+      : `No ${expired > 0 ? 'other ' : ''}${searchedStatuses(args)} call matches.`,
     advice(),
+    args.offset > 0 && !projectMatches ? 'Start the new search at offset 0.' : '',
     skipped.length === 0
       ? ''
       : statuses.includes('closed')
@@ -175,9 +188,17 @@ const CLOSED_DETAILS_NOTICE =
 export const searchCalls = tool('euresearch_search_calls', {
   title: 'Search EU calls for proposals',
   description:
-    'Find EU calls for proposals to apply to, by subject, programme, deadline, type of action, or grant size. Covers every grant programme on the EU Funding & Tenders Portal, such as Horizon Europe, Erasmus+, LIFE, Creative Europe, Digital Europe, and the European Defence Fund, but not procurement tenders, national funders, or calls that EU-funded projects run for others. Searches open and upcoming calls unless status says otherwise, and returns the deadlines, budget, grant size, and start of the text of each. Read one in full, with its conditions, using euresearch_get_calls. For projects that already have a grant use euresearch_search_projects.',
+    'Find EU calls for proposals to apply to, by subject, programme, deadline, type of action, or grant size. Covers every grant programme on the EU Funding & Tenders Portal. Set run_by to ["projects"] for cascade funding offered by EU-funded projects. Excludes procurement tenders and national funders. Searches open and upcoming calls unless status says otherwise, and returns the deadlines, budget, grant size, and start of the text of each. Read one in full, with its conditions, using euresearch_get_calls. For projects that already have a grant use euresearch_search_projects.',
   annotations: { readOnlyHint: true, openWorldHint: false },
   input: z.object({
+    run_by: z
+      .array(z.enum(CALL_OPERATORS))
+      .min(1)
+      .max(MAX_LISTED_VALUES)
+      .optional()
+      .describe(
+        'Who runs the call. eu (default) for EU topics, projects for third-party funding, or both. Project calls publish a whole budget without grant sizes or action types.',
+      ),
     query: z
       .string()
       .optional()
@@ -221,7 +242,7 @@ export const searchCalls = tool('euresearch_search_calls', {
       'Start of a topic or call code with at least one letter or digit, such as HORIZON-CL5-2027, or the link to a call on the portal.',
     ),
     sort: blankAsUnset(z.enum(CALL_SORTS).optional()).describe(
-      'deadline: soonest first, those without a coming one last. relevance: best match for query first. newest: latest opening day first. Without a value: relevance with query, newest when status is closed alone, else deadline.',
+      'deadline: soonest first, those without a coming one last. relevance: best match for query first. newest: latest opening day first. Defaults to relevance with query. Without a query, relevance and the default both mean newest when status is closed alone, else deadline.',
     ),
     limit: z
       .number()
@@ -357,12 +378,19 @@ export const searchCalls = tool('euresearch_search_calls', {
     const query = input.query?.trim() || null;
     // A query that cannot be searched for fails here, before anything is waited for.
     if (query !== null) parseQuery(query);
-    const prefix = input.call?.trim() ? readCodeStart(input.call).replaceAll(' ', '-') : null;
+    const page = input.call && projectPage(input.call);
+    const prefix =
+      !page && input.call?.trim() ? readCodeStart(input.call).replaceAll(' ', '-') : null;
     if (prefix !== null)
       assertSearchable(prefix, 'call', 'Send a code with letters or digits, or leave call out.');
     const programmes = input.programmes?.filter((programme) => programme.trim() !== '') ?? [];
     const statuses = input.status.length > 0 ? [...new Set(input.status)] : [...STILL_TO_APPLY];
+    const runBy = [...new Set(input.run_by ?? (['eu'] as const))];
+    const eu = runBy.includes('eu');
+    const projects = runBy.includes('projects');
     const args: CallSearchArgs = {
+      ...(input.run_by && { run_by: runBy }),
+      ...(page && { project_page: page }),
       action_type: input.action_type?.trim() || null,
       // No code on the portal has a space in it.
       call: prefix,
@@ -374,23 +402,47 @@ export const searchCalls = tool('euresearch_search_calls', {
       offset: applyOffset(input.offset),
       programmes: programmes.length > 0 ? programmes : null,
       query,
-      sort: input.sort ?? defaultSort({ query, statuses }),
+      sort:
+        input.sort && input.sort !== 'relevance' ? input.sort : defaultSort({ query, statuses }),
       statuses,
       today: brusselsDate(),
     };
 
     const { mirror, reader } = getServices();
     const { loaded, pending } = await mirror.ensure(
-      { all: ['calls'], also: ['call_details'] },
+      {
+        all: [
+          ...(eu || args.action_type ? (['calls'] as const) : []),
+          ...(projects ? (['project_calls'] as const) : []),
+        ],
+        also: [
+          ...(eu ? (['call_details'] as const) : []),
+          ...(!projects ? (['project_calls'] as const) : []),
+        ],
+      },
       call,
     );
+    args.count_projects = !projects && !pending.includes('project_calls');
     const found = await reader.read('calls.search', args, call.signal);
-    const funded = await readFundedTopics(found.calls, 0, call);
+    const funded = await readFundedTopics(
+      found.calls.filter((hit) => hit.run_by !== 'projects'),
+      0,
+      call,
+    );
+    const other = found.project_matches;
+    const projectNotice = projects
+      ? null
+      : !other
+        ? 'The daily copy of project calls is unavailable, so matching calls from projects could not be counted.'
+        : other.calls > 0
+          ? `${countOf(other.calls, 'open or upcoming call', 'open or upcoming calls')} from ${countOf(other.projects, 'EU-funded project', 'EU-funded projects')} ${other.calls === 1 ? 'matches' : 'match'} the filters. Set run_by to ["projects"]${args.offset ? ' and offset to 0' : ''}.`
+          : null;
 
     const { calls, details_loaded, total, zero_hits } = found;
     ctx.enrich({
       notice: joinNotices({
         scope: [
+          projectNotice,
           pending.includes('call_details') ? detailsNotice(details_loaded) : null,
           calls.length > 0 ? funded.notice : null,
         ],
@@ -402,12 +454,15 @@ export const searchCalls = tool('euresearch_search_calls', {
           query !== null && statuses.includes('closed')
             ? 'Closed results can include expired open or upcoming calls. Search covers titles, tags, keywords, exact topic and call codes, and any description saved in the local copy.'
             : null,
-          calls.some(({ status, summary }) => status === 'closed' && summary === null)
+          calls.some(
+            ({ status, summary, run_by }) =>
+              run_by !== 'projects' && status === 'closed' && summary === null,
+          )
             ? CLOSED_DETAILS_NOTICE
             : null,
           calls.length > 0 ? DEADLINE_NOTICE : null,
         ],
-        zeroHits: zero_hits && zeroHitNotice(zero_hits, found.expired, args),
+        zeroHits: zero_hits && zeroHitNotice(zero_hits, found.expired, args, other?.calls ?? 0),
       }),
       source: funded.datasets.length > 0 ? ['portal', 'cordis_mirror'] : ['portal'],
       applied_filters: describeFilters(args, found.applied),
@@ -424,7 +479,8 @@ export const searchCalls = tool('euresearch_search_calls', {
         ...toCallFacts(hit),
         summary: hit.summary,
         matched_in: hit.matched_in,
-        funded_projects: funded.topics.get(hit.topic)?.projects ?? null,
+        funded_projects:
+          hit.run_by === 'projects' ? null : (funded.topics.get(hit.topic)?.projects ?? null),
       })),
     };
   },
@@ -442,7 +498,11 @@ export const searchCalls = tool('euresearch_search_calls', {
         `- Projects funded under it so far: ${funded_projects === null ? 'not counted' : formatCount(funded_projects)}`,
         ...(matched_in.length > 0 ? [`- Query found in: ${matched_in.join(', ')}`] : []),
         '',
-        summary === null ? 'No text in the local copy.' : quotePlainText(summary),
+        summary === null
+          ? call.run_by === 'projects'
+            ? 'No description. Read the other sections with euresearch_get_calls.'
+            : 'No text in the local copy.'
+          : quotePlainText(summary),
       ].join('\n');
     });
     return [

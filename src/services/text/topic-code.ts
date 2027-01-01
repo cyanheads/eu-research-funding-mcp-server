@@ -36,6 +36,9 @@ function portalAddress(text: string): URL | null {
 
 /** The code in the path, the query, or the `;name=value` parts of an address. */
 function codeInAddress(url: URL): string | null {
+  // Older project calls link to individual records by their Search API reference.
+  const individual = /\/topicDetails\/(\d+)COMPETITIVE_CALLen\/?$/i.exec(url.pathname)?.[1];
+  if (individual) return individual;
   const parts = `${url.pathname}/${url.search}/${url.hash}`.split(/[/;?&#=]/).map(decodePercent);
   const named = parts.find((_, at) => BEFORE_CODE.test(parts[at - 1] ?? ''));
   if (named && CODE.test(bareCode(named))) return bareCode(named);
@@ -61,6 +64,27 @@ export function readTopicCode(input: string): string | null {
   if (address) return codeInAddress(address);
   const code = bareCode(text);
   return CODE.test(code) ? code : codeInWords(text);
+}
+
+/** Project pages identify a group of calls. Their keys stay distinct from individual call numbers. */
+export function projectPage(input: string): string | null {
+  const address = portalAddress(input.trim());
+  if (!address) return null;
+  const parts = address.pathname.split(/[;/]/).map(decodePercent);
+  const at = parts.findIndex((part) => part.toLowerCase() === 'competitive-calls-cs');
+  const page = parts[at + 1];
+  return at >= 0 && page && /^\d+$/.test(page) ? page : null;
+}
+
+/** A lookup key for get_calls only. Other tools take EU topic codes. */
+export function readCallKey(input: string): string | null {
+  const page = projectPage(input);
+  return page ? `page:${page}` : readTopicCode(input);
+}
+
+/** True for both individual project call numbers and grouped portal pages. */
+export function isProjectCallKey(key: string): boolean {
+  return key.startsWith('page:') || /^\d+$/.test(key);
 }
 
 /**

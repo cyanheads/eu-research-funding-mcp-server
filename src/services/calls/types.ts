@@ -16,6 +16,7 @@ export const CALL_STAGES = ['single', 'two', 'multiple_cutoffs', 'continuous'] a
 export type CallStages = (typeof CALL_STAGES)[number];
 
 export const CALL_SORTS = ['deadline', 'relevance', 'newest'] as const;
+export const CALL_OPERATORS = ['eu', 'projects'] as const;
 export type CallSort = (typeof CALL_SORTS)[number];
 
 /** Columns of `call_fts`, as `matched_in` names them. */
@@ -67,6 +68,9 @@ export interface CallSummary {
   /** Portal code without a year suffix, such as `HORIZON` or `ERASMUS`. */
   programme: string;
   programme_name: string;
+  project?: { id: string; acronym: string; topic: string | null };
+  project_page?: string;
+  run_by?: (typeof CALL_OPERATORS)[number];
   /** Known from the list for topics before 2021, else null until the detail is loaded. */
   stages: CallStages | null;
   status: CallStatus;
@@ -93,6 +97,11 @@ export interface StoredCall extends CallSummary {
   grant_agreement_types: string[];
   keywords: string[];
   links: CallLink[];
+  project_details?: {
+    duration: string | null;
+    beneficiary_administration: string | null;
+    further_information: string | null;
+  };
   support: string | null;
   tags: string[];
   /** Newest first. */
@@ -102,6 +111,8 @@ export interface StoredCall extends CallSummary {
 /** The answer for one requested topic code, whether or not it is known. */
 export interface StoredCallLookup {
   call: StoredCall | null;
+  choices?: { topic: string; title: string }[];
+  members?: string[];
   /** For an unknown topic, up to five codes that share the longest start with it. Empty otherwise. */
   nearest: string[];
   /** The code as asked for. */
@@ -121,6 +132,8 @@ export interface LiveCall {
   budget_shared: boolean;
   call_code: string | null;
   call_title: string | null;
+  /** A sole object can name one topic while stating the total of the entire call. */
+  candidate_budget?: { topic: string; lines: BudgetLine[] };
   /** Markdown. */
   conditions: string | null;
   /** Portal wording, such as `two-stage`. */
@@ -158,7 +171,7 @@ export interface PortalClient {
    * does not know the topic.
    *
    * Rejects with `ServiceUnavailable`, reason `portal_unavailable`, once retries or the time left
-   * are used up, and with the signal's reason when the call is cancelled.
+   * are used up, `unsupported_topic_format` for an unrecognized file, and the signal's reason on cancellation.
    */
   getTopic(topic: string, request: LiveRequest): Promise<LiveCall | null>;
   /** Validators of a topic's file, for a change test. Null when it does not exist. Rejects as `getTopic` does. */
@@ -172,6 +185,7 @@ export interface CallSearchArgs {
   action_type: string | null;
   /** The caller's text: the start of a topic or call code. */
   call: string | null;
+  count_projects?: boolean;
   deadline_from: string | null;
   deadline_to: string | null;
   limit: number;
@@ -180,8 +194,10 @@ export interface CallSearchArgs {
   offset: number;
   /** The caller's text: portal programme codes or names, with or without a year. Null for all. */
   programmes: string[] | null;
+  project_page?: string;
   /** The caller's query, not an FTS5 expression. */
   query: string | null;
+  run_by?: (typeof CALL_OPERATORS)[number][];
   sort: CallSort;
   statuses: CallStatus[];
   /** Day in Brussels to compute `next_deadline` for. */
@@ -211,6 +227,7 @@ export interface CallSearchValue {
   expired: number;
   /** Topics left out only because they state no grant size. 0 without a grant size filter. */
   no_grant_size: number;
+  project_matches?: { calls: number; projects: number };
   total: number;
   /** Set only when `total` is 0. */
   zero_hits: {
@@ -224,7 +241,9 @@ export interface CallSearchValue {
 /** Reads over `calls.sqlite`. Synchronous: they run in a reader worker, inside its transaction. */
 export interface CallsStore {
   /** Topics by code, in any letter case. One entry per requested code, in the order asked. */
-  get(args: { today: string; topics: string[] }): { lookups: StoredCallLookup[] };
+  get(args: { today: string; topics: string[]; membership?: boolean }): {
+    lookups: StoredCallLookup[];
+  };
   loaded(): { datasets: LoadedDataset[] };
   /** Rows of the topics whose source is the call list. `count` is the number of open calls. */
   reference(args: ReferenceArgs<'action_types'> & { today: string }): ReferencePage;

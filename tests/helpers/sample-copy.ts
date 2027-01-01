@@ -601,10 +601,15 @@ export function recordLoaded(
 type IsWanted = (dataset: DatasetId) => boolean;
 
 async function fillCalls(db: SqliteHandle, directory: string, isWanted: IsWanted): Promise<void> {
+  db.exec(CALLS_DDL);
+  if (isWanted('calls')) await fillEuCalls(db, directory, isWanted);
+  if (isWanted('project_calls')) recordLoaded(db, 'project_calls', { rows: 0 }, NO_VERSION);
+}
+
+async function fillEuCalls(db: SqliteHandle, directory: string, isWanted: IsWanted): Promise<void> {
   const listPath = path.join(directory, 'grantsTenders.json');
   writeFileSync(listPath, callList(CALLS));
   db.transaction(() => {
-    db.exec(CALLS_DDL);
     const version = { ...NO_VERSION, etag: '"sample-list"' };
     recordLoaded(db, 'calls', loadCalls(db, listPath, SAMPLE_DAY), version);
   }, 'immediate');
@@ -626,7 +631,7 @@ async function fillCalls(db: SqliteHandle, directory: string, isWanted: IsWanted
 function fillCordis(db: SqliteHandle, directory: string, isWanted: IsWanted): void {
   const bundlePath = path.join(directory, 'bundle.zip');
   const load = (
-    dataset: Exclude<DatasetId, 'calls' | 'call_details'>,
+    dataset: Exclude<DatasetId, 'calls' | 'call_details' | 'project_calls'>,
     files: ArchiveFiles,
     loader: typeof loadProjects,
   ): void => {

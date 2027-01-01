@@ -133,7 +133,8 @@ describe('getTopic', () => {
     );
     const error = await failureOf(client.getTopic(TOPIC, callScope()));
     expect(error).toMatchObject({
-      ...UNAVAILABLE,
+      code: JsonRpcErrorCode.ServiceUnavailable,
+      data: { reason: 'unsupported_topic_format', topic: TOPIC, retryable: false },
       message: expect.stringContaining('unknown format'),
     });
     expect(allText(error)).not.toContain('A secret title');

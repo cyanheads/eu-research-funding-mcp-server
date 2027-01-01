@@ -23,7 +23,7 @@
  *   those datasets only, so counts are those of what is loaded. The manager is the real one, and only
  *   its waiting is left out: a call that needs a dataset that is not there fails at once. A test that
  *   needs other projects, organizations, or documents gives its own in `records`.
- * - **Network.** `portal`, `cordis`, and `openaire` say what each host answers. A request without an
+ * - **Network.** `portal`, `portalSearch`, `cordis`, and `openaire` set each host's answers. A request without an
  *   answer fails the test at its end. `requests()` lists what was sent.
  * - **Time.** It is `now`, by default ten in the morning of `SAMPLE_DAY`, and stands still except for
  *   the pauses between retries, which take no real time. With `staging` they do, since the canvas
@@ -142,6 +142,8 @@ export interface ServerSetup {
   openaire?: 'down' | ((request: Request) => Promise<Response> | Response);
   /** Files of topics by code. `{ file: null }` is a topic that the portal does not know. */
   portal?: 'down' | Readonly<Record<string, PortalTopic | 'down'>>;
+  /** Portal searches and facets, separate from topic files. */
+  portalSearch?: RequestResponder;
   /** Datasets that wait for their turn to load. */
   queued?: readonly DatasetId[];
   /**
@@ -198,6 +200,7 @@ function upstreamRoutes({
   cordisReports,
   openaire,
   portal = {},
+  portalSearch,
 }: ServerSetup): FetchMockRoute[] {
   const portalAnswer = (url: string) => {
     if (portal === 'down') return isDown;
@@ -223,6 +226,9 @@ function upstreamRoutes({
   const reports = cordisReports ?? (cordis === 'down' ? 'down' : {});
   return [
     hostRoutes(PORTAL, portalAnswer),
+    ...(portalSearch
+      ? [hostRoutes('https://api.tech.ec.europa.eu/search-api/', () => portalSearch)]
+      : []),
     hostRoutes(CORDIS, cordisJsonAnswer(cordis, cordisProjectUrl)),
     hostRoutes(CORDIS_RESULT, cordisJsonAnswer(reports, cordisResultUrl)),
     ...(openaire

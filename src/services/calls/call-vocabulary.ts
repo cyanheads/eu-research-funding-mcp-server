@@ -11,6 +11,7 @@ import {
 } from '@/services/reference/aliases.js';
 import { unknownCode } from '@/services/reference/suggestions.js';
 import { codeKey, holdsWords, nameKey } from '@/services/text/normalize.js';
+import { listOf } from './call-rows.js';
 
 /** Most values that an error suggests. */
 const MAX_SUGGESTIONS = 10;
@@ -25,9 +26,8 @@ const LUMP_SUM_PARTS = ['LS', 'LSP'];
 
 interface Programme {
   code: string;
-  /** Open and upcoming topics. */
-  live: number;
-  name: string;
+  /** The EU grant list and project-call facets can label the same programme differently. */
+  names: string[];
 }
 
 /** Key of a name, which is the same with and without the word programme and with `+` as `plus`. */
@@ -60,11 +60,13 @@ function findProgrammes(programmes: readonly Programme[], text: string): Program
     if (key === '') continue;
     const matches = [
       programmes.filter(({ code }) => codeKey(code) === codeKey(words)),
-      programmes.filter(({ name }) => nameKeys(name).includes(key)),
+      programmes.filter(({ names }) => names.some((name) => nameKeys(name).includes(key))),
       programmes.filter(({ code }) => nameKey(code) === key),
     ].find((found) => found.length > 0);
     if (matches) return matches;
-    const partly = programmes.filter(({ name }) => holdsWords(nameKey(name), key));
+    const partly = programmes.filter(({ names }) =>
+      names.some((name) => holdsWords(nameKey(name), key)),
+    );
     if (partly.length === 1) return partly;
   }
   return [];
@@ -74,19 +76,24 @@ function findProgrammes(programmes: readonly Programme[], text: string): Program
  * Codes of the programmes that the caller named, each once. Throws `ValidationError`, reason
  * `unknown_code`, for the first value that stands for none, or is a word that several names have.
  */
-export function resolveCallProgrammes(db: SqliteHandle, values: readonly string[]): string[] {
+export function resolveCallProgrammes(
+  db: SqliteHandle,
+  values: readonly string[],
+  includeProjects: boolean,
+): string[] {
   const programmes = db
-    .prepare<Programme>(
-      `SELECT programme AS code, programme_name AS name, SUM(status <> 'closed') AS live
-       FROM call_topic GROUP BY programme ORDER BY live DESC, COUNT(*) DESC, programme`,
+    .prepare<{ code: string; names: string }>(
+      `SELECT programme AS code, json_group_array(DISTINCT programme_name) AS names, SUM(status <> 'closed') AS live
+       FROM call_topic WHERE run_by='eu' OR ? GROUP BY programme ORDER BY live DESC, COUNT(*) DESC, programme`,
     )
-    .all();
+    .all(Number(includeProjects))
+    .map(({ code, names }) => ({ code, names: listOf<string>(names) }));
   const codes = values.flatMap((value, index) => {
     const found = findProgrammes(programmes, value);
     if (found.length > 0) return found.map(({ code }) => code);
     const words = nameKey(value).split(' ');
-    const similar = programmes.filter(({ name }) =>
-      words.some((word) => holdsWords(nameKey(name), word)),
+    const similar = programmes.filter(({ names }) =>
+      names.some((name) => words.some((word) => holdsWords(nameKey(name), word))),
     );
     const suggested = similar.length > 0 ? similar : programmes;
     throw unknownCode(

@@ -25,6 +25,11 @@ const DATASET_OF: ReadonlyMap<string | null, DatasetId> = new Map([
   ['H2020', 'projects:H2020'],
 ]);
 
+/** Only a known programme outside CORDIS uses the portal, even while a local dataset is loading. */
+export function usesPortalFunding(programme: string | null): boolean {
+  return programme !== null && !DATASET_OF.has(programme);
+}
+
 interface FundedTopics {
   /** Datasets that were counted. Empty when none was. */
   datasets: LoadedDataset[];

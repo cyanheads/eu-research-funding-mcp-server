@@ -42,7 +42,10 @@ const ACTIVITY_TYPES: Record<ActivityType, [label: string, meaning: string | nul
 };
 
 const MONEY_BASES: Record<MoneyBasis, [label: string, meaning: string]> = {
-  grant: ['Whole grant', 'The most the EU committed to the whole project (ecMaxContribution).'],
+  grant: [
+    'Whole grant',
+    'In CORDIS, the most the EU committed to the whole project (ecMaxContribution). On the portal, the EU contribution to the project (euContributionAmount).',
+  ],
   net: ['Own share', "The organization's own share (netEcContribution). H2020 and Horizon Europe."],
   gross: [
     'Booked share',
@@ -107,8 +110,8 @@ export const STATIC_LISTS: Record<StaticReferenceTopic, readonly ReferenceEntry[
     ),
     entry(
       'budget_eur',
-      'Budget of a call topic',
-      'What the call text sets. Topics can share one budget, and budget_shared says so.',
+      'Budget of a call or topic',
+      'What the call text sets. Topics can share one budget, and budget_shared says so. For project calls the budget covers the whole call.',
     ),
     entry('grant_size_eur', 'Size of a grant that a call expects', 'As the call text states it.'),
   ],
@@ -142,7 +145,7 @@ export const STATIC_LISTS: Record<StaticReferenceTopic, readonly ReferenceEntry[
     entry(
       'topic',
       'Topic code',
-      'Names a call topic, such as HORIZON-CL5-2024-D2-01-01. For funded projects, use topic for an exact match or call for a prefix.',
+      'Names an EU topic, such as HORIZON-CL5-2024-D2-01-01. For funded projects, use topic for an exact match or call for a prefix. On a project-run call, topic is the individual call number for euresearch_get_calls.',
     ),
     entry(
       'call',
@@ -159,14 +162,22 @@ export const STATIC_LISTS: Record<StaticReferenceTopic, readonly ReferenceEntry[
       'EuroSciVoc field',
       'Names a field of science, by its name or a code path such as /23/53.',
     ),
-    entry('orcid', 'ORCID iD', 'Names a researcher. Only outputs can be searched by it.'),
-    entry('doi', 'DOI', 'Names a publication, dataset, or software.'),
+    entry(
+      'orcid',
+      'ORCID iD',
+      'Names a researcher. Only outputs can be searched by it. Pass an iD from author_orcids to author_orcid in euresearch_search_outputs. Check pending associations.',
+    ),
+    entry(
+      'doi',
+      'DOI',
+      'Names a publication, dataset, or software. Search with query in euresearch_search_outputs and check the identifiers of each hit.',
+    ),
   ],
   sources: [
     entry(
       'portal',
       'EU Funding & Tenders Portal',
-      'Calls. https://ec.europa.eu/info/funding-tenders/opportunities/portal. © European Union, CC BY 4.0 unless marked otherwise.',
+      'EU and project calls, awards, Commission answers and partner announcements. https://ec.europa.eu/info/funding-tenders/opportunities/portal. © European Union, CC BY 4.0 unless marked otherwise.',
     ),
     entry(
       'cordis_mirror',
@@ -181,7 +192,7 @@ export const STATIC_LISTS: Record<StaticReferenceTopic, readonly ReferenceEntry[
     entry(
       'openaire',
       'OpenAIRE Graph',
-      'Publications, datasets, software, citations, and organization identifiers. https://graph.openaire.eu. CC BY.',
+      'Publications, datasets, software, citations, author and organization identifiers, and copy licences. https://graph.openaire.eu. CC BY.',
     ),
     entry('static', 'This server', 'Fixed lists that belong to no source.'),
   ],

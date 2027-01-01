@@ -43,6 +43,36 @@ async function topics(server: ToolServer, input: Partial<Input>): Promise<string
   return data.calls.map(({ topic }) => topic);
 }
 
+it.each<[Partial<Input>, string]>([
+  [{}, 'deadline'],
+  [{ query: '  ', status: ['closed', 'closed'] }, 'newest'],
+  [{ status: ['closed'] }, 'newest'],
+  [{ status: ['open', 'closed'] }, 'deadline'],
+  [{ call: 'horizon' }, 'deadline'],
+  [{ query: 'hydrogen' }, 'relevance'],
+])('resolves relevance and the omitted order alike for %o', async (input, expected) => {
+  const server = await servers.start();
+  const omitted = await server.answer(searchCalls, input);
+  expect(omitted.data.applied_filters.sort).toBe(expected);
+  const explicit = await server.answer(searchCalls, { ...input, sort: 'relevance' });
+  expect(explicit.text).toContain(`- sort: ${expected}`);
+  expect(explicit.data.calls).toEqual(omitted.data.calls);
+  expect(explicit.data.applied_filters).toEqual(omitted.data.applied_filters);
+});
+
+it('keeps explicit sorts and rejects a punctuation-only query under relevance', async () => {
+  const server = await servers.start();
+  const page = await server.answer(searchCalls, { status: ['closed'], sort: 'deadline' });
+  expect(page.data.calls.map((row) => row.topic)).toEqual([RECYCLING, CELLS]);
+  expect(page.data.applied_filters.sort).toBe('deadline');
+  expect((await server.answer(searchCalls, { sort: 'newest' })).data.applied_filters.sort).toBe(
+    'newest',
+  );
+  expect((await server.failure(searchCalls, { sort: 'relevance', query: '!!!' })).reason).toBe(
+    'empty_query',
+  );
+});
+
 describe('the calls to apply for', () => {
   it('come soonest deadline first, with every fact in both surfaces', async () => {
     const server = await servers.start();
@@ -59,6 +89,7 @@ describe('the calls to apply for', () => {
       calls: [
         {
           topic: SCHOOLS,
+          run_by: 'eu',
           title: 'Invented school teams',
           call_code: 'ERASMUS-INV-2026',
           call_title: 'Invented schools',
@@ -81,6 +112,7 @@ describe('the calls to apply for', () => {
         },
         {
           topic: BATTERIES,
+          run_by: 'eu',
           title: 'Invented batteries for grids',
           call_code: 'HORIZON-INV-2026-01',
           call_title: 'Invented energy',
@@ -103,6 +135,7 @@ describe('the calls to apply for', () => {
         },
         {
           topic: HYDROGEN,
+          run_by: 'eu',
           title: 'Invented hydrogen engines',
           call_code: 'HORIZON-INV-2026-01',
           call_title: 'Invented energy',
@@ -131,6 +164,7 @@ describe('the calls to apply for', () => {
       mirror_as_of: {
         calls: '2026-06-15',
         call_details: '2026-06-15',
+        project_calls: '2026-06-15',
         'projects:HORIZON': '2026-06-04',
       },
     });
@@ -144,6 +178,7 @@ describe('the calls to apply for', () => {
 - Budget: not given; grants expected: not given; EU contribution per grant: not given
 - Programme: ERASMUS, Erasmus+ (ERASMUS+); call: ERASMUS-INV-2026, Invented schools
 - Types of action: ERASMUS-LS
+- Run by: eu
 - [Portal page](<${PAGES}/ERASMUS-INV-2026-TEAM>)
 - Projects funded under it so far: not counted
 
@@ -154,6 +189,7 @@ No text in the local copy.
 - Budget: €10,000,000; grants expected: 4; EU contribution per grant: €2,000,000 to €3,000,000
 - Programme: HORIZON, Horizon Europe (HORIZON); call: HORIZON-INV-2026-01, Invented energy
 - Types of action: HORIZON-RIA
+- Run by: eu
 - [Portal page](<${PAGES}/HORIZON-INV-2026-01-01>)
 - Projects funded under it so far: 0
 
@@ -164,6 +200,7 @@ No text in the local copy.
 - Budget: €20,000,000 shared with other topics, so not to be added to theirs (budget_shared); grants expected: 5; EU contribution per grant: €4,000,000
 - Programme: HORIZON, Horizon Europe (HORIZON); call: HORIZON-INV-2026-01, Invented energy
 - Types of action: HORIZON-IA
+- Run by: eu
 - [Portal page](<${PAGES}/HORIZON-INV-2026-01-02>)
 - Projects funded under it so far: 0
 
@@ -177,7 +214,7 @@ No text in the local copy.
 - sort: deadline
 
 **Details loaded:** 3 of 4 open and upcoming calls
-**Data as of:** calls 2026-06-15, call_details 2026-06-15, projects:HORIZON 2026-06-04`);
+**Data as of:** calls 2026-06-15, call_details 2026-06-15, project_calls 2026-06-15, projects:HORIZON 2026-06-04`);
     expect(server.requests()).toEqual([]);
   });
 
@@ -353,7 +390,12 @@ describe('funded projects', () => {
       [CELLS, null],
       [RECYCLING, 1],
     ]);
-    expect(Object.keys(data.mirror_as_of)).toEqual(['calls', 'call_details', 'projects:H2020']);
+    expect(Object.keys(data.mirror_as_of)).toEqual([
+      'calls',
+      'call_details',
+      'project_calls',
+      'projects:H2020',
+    ]);
   });
 
   it('are said to be missing only for the programmes of calls that are over', async () => {
@@ -728,7 +770,7 @@ describe('while data loads', () => {
     expect(data.details_loaded).toEqual({ loaded: 0, of: 4 });
     expect(data.mirror_as_of).toEqual({ calls: '2026-06-15' });
     expect(data.notice).toBe(
-      `Details of 0 of 4 open and upcoming calls are loaded so far. The others show no budget, grant size, or summary, and query does not read their text yet. ${DEADLINES}`,
+      `The daily copy of project calls is unavailable, so matching calls from projects could not be counted. Details of 0 of 4 open and upcoming calls are loaded so far. The others show no budget, grant size, or summary, and query does not read their text yet. ${DEADLINES}`,
     );
     expect(text).toContain('**Details loaded:** 0 of 4 open and upcoming calls');
     expect(unsaid(data, text)).toEqual([]);
@@ -804,6 +846,7 @@ it('shows titles and texts of the portal as text, whatever they hold', () => {
       calls: [
         {
           topic: 'X-2026',
+          run_by: 'eu',
           title: '<b>Cells</b> | *now*',
           call_code: 'X',
           call_title: '`X`',

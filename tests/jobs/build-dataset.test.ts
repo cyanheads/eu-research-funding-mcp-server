@@ -28,6 +28,11 @@ import { mirrorPaths } from '@/services/mirror/paths.js';
 import { CALLS_DDL } from '@/services/mirror/schema.js';
 import type { DatasetId } from '@/services/mirror/types.js';
 import { callList, listedGrant, topicFile } from '../fixtures/portal.js';
+import {
+  projectFacetResponse,
+  projectHit,
+  projectPageResponse,
+} from '../fixtures/project-calls.js';
 import { allText } from '../helpers/captured-text.js';
 import { deliverableBundle, projectBundle } from '../helpers/cordis-bundle.js';
 import { portalRoutes } from '../helpers/fake-portal.js';
@@ -126,6 +131,51 @@ async function givenACopy(...content: string[]): Promise<void> {
   upstream.restore();
   log.records.length = 0;
 }
+
+it('replaces project calls with their index only after a complete read, independently of the grant list', async () => {
+  const page = projectPageResponse;
+  const facets = projectFacetResponse;
+  const one = projectHit('1', { description: ['oldcarbon'] });
+  const two = projectHit('2', { description: ['newcarbon'] });
+  answerRequests(
+    facets(),
+    page([one]),
+    facets(),
+    page([two], 2),
+    facets(),
+    page([two]),
+    facets(),
+    page([]),
+  );
+  const topics = () => rowsOf(paths.calls, 'SELECT topic FROM call_topic');
+  expect(await build('project_calls')).toBe('finished');
+  expect(await loadedRows('calls')).toMatchObject([
+    { dataset: 'project_calls', rows: 1, revision: 1 },
+  ]);
+  expect(await build('project_calls')).toBe('failed');
+  expect(await topics()).toEqual([{ topic: '1' }]);
+  expect(await loadedRows('calls')).toMatchObject([{ rows: 1, revision: 1 }]);
+  expect(await build('project_calls')).toBe('finished');
+  expect(await topics()).toEqual([{ topic: '2' }]);
+  expect(
+    await rowsOf(
+      paths.calls,
+      "SELECT rowid FROM project_call_fts WHERE project_call_fts MATCH 'oldcarbon'",
+    ),
+  ).toEqual([]);
+  expect(
+    await rowsOf(
+      paths.calls,
+      "SELECT rowid FROM project_call_fts WHERE project_call_fts MATCH 'newcarbon'",
+    ),
+  ).toHaveLength(1);
+  expect(await build('project_calls')).toBe('failed');
+  expect(await loadedRows('calls')).toMatchObject([{ rows: 1, revision: 2 }]);
+  expect(await topics()).toEqual([{ topic: '2' }]);
+  expect(await rowsOf(paths.calls, 'SELECT description FROM call_detail')).toEqual([
+    { description: 'newcarbon' },
+  ]);
+});
 
 describe('a build of a bundle', () => {
   it('loads the rows, says so in both files, and deletes the download', async () => {

@@ -10,7 +10,7 @@ import type { TopicFunding } from '@/services/cordis/types.js';
 import { startCall } from '@/services/services.js';
 import { centsToEuros } from '@/services/text/amounts.js';
 import { LinkText, MAX_LISTED_VALUES, MAX_NAMED_RECORDS } from '@/services/text/input-limits.js';
-import { readTopicCode } from '@/services/text/topic-code.js';
+import { readCallKey } from '@/services/text/topic-code.js';
 import { CONTEXT_FIELDS, CONTEXT_TRAILER } from '../answer-context.js';
 import {
   CallFactsSchema,
@@ -20,13 +20,15 @@ import {
   leftOpenNotice,
   toCallFacts,
 } from '../call-output.js';
-import { applyListLimit } from '../count-limit.js';
+import { applyCountLimit, applyListLimit, applyOffset } from '../count-limit.js';
 import { readFundedTopics } from '../funded-topics.js';
 import { FundingSchema, formatCount, formatEuros, formatFunding, toFunding } from '../money.js';
 import { joinNotices, listInWords, mirrorAsOf } from '../notices.js';
 import { formatList, formatText } from '../project-output.js';
 import { quoteMarkdown } from '../text-blocks.js';
 import { readTopics, type TopicAnswer } from '../topic-answers.js';
+import { readTopicExtras } from '../topic-extras.js';
+import { formatTopicSections, TopicSectionsSchema } from '../topic-sections.js';
 
 const MAX_TOPICS = 5;
 
@@ -34,7 +36,7 @@ const MAX_TOPICS = 5;
 const LARGEST_PROJECTS = 10;
 
 /** Parts of a call that are long and not always wanted. */
-const SECTIONS = ['conditions', 'support', 'updates'] as const;
+const SECTIONS = ['conditions', 'support', 'updates', 'questions', 'partner_search'] as const;
 type Section = (typeof SECTIONS)[number];
 
 type FoundAnswer = Extract<TopicAnswer, { outcome: 'found' }>;
@@ -42,13 +44,19 @@ type FoundAnswer = Extract<TopicAnswer, { outcome: 'found' }>;
 // --- Output ---
 
 const FundedSchema = z.object({
-  projects: z.number().describe('Projects that CORDIS files under this topic.'),
+  source: z
+    .enum(['cordis', 'portal'])
+    .describe('cordis for H2020, HORIZON and EURATOM. portal for other programmes.'),
+  projects: z.number().describe('Projects the source files under this topic.'),
   funding: FundingSchema.describe('Their whole grants together.'),
   largest: z
     .array(
       z
         .object({
-          id: z.string().describe('Grant number, which euresearch_get_projects takes.'),
+          id: z
+            .string()
+            .describe('Grant number. For CORDIS projects, use in euresearch_get_projects.'),
+          portal_url: z.string().optional().describe('Project page for grants from the portal.'),
           acronym: z.string().nullable().describe('Acronym.'),
           title: z.string().describe('Title.'),
           coordinator: z.string().nullable().describe('Organization that coordinates it.'),
@@ -61,12 +69,26 @@ const FundedSchema = z.object({
         .describe('A project.'),
     )
     .describe(
-      'The 10 largest grants. euresearch_search_projects with topic set to this code lists all.',
+      'The 10 largest grants. For CORDIS, euresearch_search_projects with topic set to this code lists all.',
     ),
 });
 
 /** What a call that was found has beside its outcome. */
 const FoundCallSchema = CallFactsSchema.extend({
+  ...TopicSectionsSchema.shape,
+  duration: z.string().nullable().optional().describe('For project calls, duration as published.'),
+  beneficiary_administration: z
+    .string()
+    .nullable()
+    .optional()
+    .describe('For project calls, how proposals are assessed and managed, in Markdown.'),
+  further_information: z
+    .string()
+    .nullable()
+    .optional()
+    .describe(
+      'For project calls, additional information and application instructions in Markdown.',
+    ),
   description: z
     .string()
     .nullable()
@@ -79,7 +101,9 @@ const FoundCallSchema = CallFactsSchema.extend({
         .object({
           year: z.string().nullable().describe('Budget year. Null when not stated.'),
           amount_eur: z.number().describe('Amount in euros.'),
-          action: z.string().describe('Topic code and types of action it is for.'),
+          action: z
+            .string()
+            .describe('Topic code and types of action, or the call code for a shared call total.'),
           shared_with: z
             .array(z.string())
             .describe(
@@ -88,7 +112,9 @@ const FoundCallSchema = CallFactsSchema.extend({
         })
         .describe('One amount of one year.'),
     )
-    .describe('Budget by year. Empty when none is stated.'),
+    .describe(
+      'Budget by year. Empty without a confirmed allocation and for project calls, whose whole budget is in budget_eur.',
+    ),
   grant_agreement_types: z
     .array(z.string())
     .describe('Model grant agreements, such as HORIZON-AG-LS for a lump sum.'),
@@ -128,7 +154,7 @@ const FoundCallSchema = CallFactsSchema.extend({
     .optional()
     .describe('Notices, newest first. Only when included.'),
   funded: FundedSchema.nullable().describe(
-    'Projects funded under this topic so far. Null when CORDIS does not cover the programme or the local copy of its projects is not ready.',
+    'Projects funded under this EU topic. Null for project calls, an unknown programme, a missing CORDIS copy, or a portal search without a complete, nonempty result.',
   ),
   served_from: z
     .enum(['live', 'daily_copy'])
@@ -143,19 +169,27 @@ const CallSchema = FoundCallSchema.partial().extend({
   outcome: z
     .enum(['found', 'not_found', 'unavailable'])
     .describe(
-      'found: the fields of the call are there. not_found: the entry is no topic code, or the portal has no such topic. unavailable: the portal could not be read and the local copy does not have the topic.',
+      'found: the fields of the call are there. not_found: the entry identifies no single call. For shared pages, guidance lists the choices. unavailable: no usable source for this call.',
     ),
   nearest: z
     .array(z.string())
     .optional()
-    .describe('Unless found: up to 5 topic codes that share the longest start with it.'),
+    .describe(
+      'Unless found: up to 5 similar topic codes, or every call number for a shared project link.',
+    ),
   guidance: z.string().optional().describe('Unless found: what is wrong and what to do next.'),
 });
 
 type CallEntry = z.infer<typeof CallSchema>;
 
-function toFunded({ funding, largest, projects }: TopicFunding): z.infer<typeof FundedSchema> {
+function toFunded({
+  funding,
+  largest,
+  projects,
+  source,
+}: TopicFunding & { source?: 'portal' }): z.infer<typeof FundedSchema> {
   return {
+    source: source ?? 'cordis',
     projects,
     funding: toFunding(funding),
     largest: largest.map(({ grant_cents, ...project }) => ({
@@ -167,12 +201,13 @@ function toFunded({ funding, largest, projects }: TopicFunding): z.infer<typeof 
 
 function toFoundCall(
   { as_of, record, source }: FoundAnswer,
-  funding: TopicFunding | undefined,
+  funding: (TopicFunding & { source?: 'portal' }) | undefined,
   include: ReadonlySet<Section>,
 ): FoundCall {
   const { conditions, support, updates } = record;
   return {
     ...toCallFacts(record),
+    ...(record.project_details ?? {}),
     description: record.description,
     budget: record.budget,
     grant_agreement_types: record.grant_agreement_types,
@@ -201,6 +236,16 @@ function copyNotices(found: readonly FoundAnswer[]): (string | null)[] {
   const copied = found.filter(({ source }) => source === 'copy');
   const listed = found.filter(({ source }) => source === 'listed');
   return [
+    say(
+      found.filter(({ source }) => source === 'unreadable'),
+      (topics) =>
+        `The topic files cannot be read for ${topics}. The local copy may lack details or recent changes. Check the portal page for the full call.`,
+    ),
+    say(
+      found.filter(({ source }) => source === 'unsupported'),
+      (topics) =>
+        `The portal uses an unsupported format for ${topics}. The local copy may lack details or recent changes. Check the portal page for the full call.`,
+    ),
     say(
       copied,
       (topics) =>
@@ -257,21 +302,24 @@ function formatBudget({ action, amount_eur, shared_with, year }: FoundCall['budg
 }
 
 function formatFunded(funded: FoundCall['funded']): string[] {
-  if (!funded)
-    return [
-      '- Funded projects: not counted. CORDIS does not cover the programme, or its copy is not ready',
-    ];
+  if (!funded) return ['- Funded projects: not counted'];
   const { funding, largest, projects } = funded;
   if (projects === 0) {
-    return [`- Funded projects: none published yet (money_basis: ${funding.money_basis})`];
+    return [
+      `- Funded projects: none published yet (money_basis: ${funding.money_basis}, source: ${funded.source})`,
+    ];
   }
   const which = projects > largest.length ? `the ${largest.length} largest` : 'largest first';
   return [
+    `- Grant source: ${funded.source}`,
     `- Funded projects: ${formatCount(projects)}, whole grants together ${formatFunding(funding)}; ${which}:`,
     ...largest.map((project) => {
       const { acronym, coordinator, country, id, max_eu_contribution_eur, title } = project;
       const name = acronym === null ? '' : ` ${escapeMarkdownInline(acronym)}`;
-      return `  - ${escapeMarkdownInline(id)}${name}: ${escapeMarkdownInline(title)}; ${formatEuros(max_eu_contribution_eur)}; coordinator ${formatText(coordinator)} (${formatText(country)})`;
+      const grant = project.portal_url
+        ? markdownLink(id, project.portal_url)
+        : escapeMarkdownInline(id);
+      return `  - ${grant}${name}: ${escapeMarkdownInline(title)}; ${formatEuros(max_eu_contribution_eur)}; coordinator ${formatText(coordinator)} (${formatText(country)})`;
     }),
   ];
 }
@@ -304,11 +352,15 @@ function formatFoundCall(call: FoundCall): string[] {
     `- Tags: ${formatList(call.tags, 'none')}; keywords: ${formatList(call.keywords, 'none')}`,
     `- Updates: ${formatCount(call.updates_count)}${latest}`,
     `- Read: ${origin}, as of ${call.as_of}`,
-    ...formatFunded(call.funded),
+    ...(call.duration === undefined ? [] : [`- Duration: ${formatText(call.duration)}`]),
+    ...(call.run_by === 'projects' ? [] : formatFunded(call.funded)),
     ...formatSection('Text of the call', call.description),
+    ...formatSection('Beneficiary administration', call.beneficiary_administration),
+    ...formatSection('Further information', call.further_information),
     ...formatSection('Conditions', call.conditions),
     ...formatSection('Support', call.support),
     ...formatUpdates(call.updates),
+    ...formatTopicSections(call),
   ];
 }
 
@@ -335,7 +387,7 @@ function formatEntry(entry: CallEntry): string {
 export const getCalls = tool('euresearch_get_calls', {
   title: 'Read EU calls for proposals',
   description:
-    "Read EU calls for proposals in full, by topic code or portal link: the call's own text, deadlines, budget by year, grant size, pages to submit on, and the projects already funded under the topic. Set include for the conditions (who can apply, page limits, funding rules), support documents, or updates such as evaluation results. Works for open, upcoming, and closed calls of every programme on the EU Funding & Tenders Portal. Conditions are quoted from the call, without a judgment on who is eligible. Find topic codes with euresearch_search_calls.",
+    'Read EU calls for proposals in full by topic code or portal link, including deadlines, budget by year, grant size, submission pages and projects funded under the topic. Set include for conditions (eligibility, page limits, funding rules), support documents, updates, Commission answers (questions) or organizations seeking partners (partner_search). For cascade funding, send the project call number or portal link to read its daily copy with duration, administration and application instructions. Find open, upcoming and closed calls with euresearch_search_calls.',
   annotations: { readOnlyHint: true, openWorldHint: true },
   input: z.object({
     topics: z
@@ -343,17 +395,35 @@ export const getCalls = tool('euresearch_get_calls', {
       .min(1)
       .max(MAX_NAMED_RECORDS)
       .describe(
-        'Topic codes in any letter case, such as HORIZON-CL5-2027-02-D2-06, or links to their pages on ec.europa.eu. The first 5 are read and the rest come back in deferred.',
+        'Topic codes in any letter case, such as HORIZON-CL5-2027-02-D2-06, project call numbers, or links to their pages on ec.europa.eu. A shared project link gives the call numbers to choose from. The first 5 are read and the rest come back in deferred.',
       ),
     include: z
       .array(z.enum(SECTIONS))
       .max(MAX_LISTED_VALUES)
       .default([])
       .describe(
-        'Longer parts to add. conditions: eligibility, page limits, evaluation, and funding rules. support: guides and contacts. updates: dated notices, such as changes and evaluation results.',
+        'Add conditions, support documents or dated updates such as evaluation results. For EU topics, questions adds all Commission answers and partner_search adds organization announcements with unverified text.',
       ),
+    partner_limit: z
+      .number()
+      .min(1)
+      .default(20)
+      .describe(
+        'Organization announcements per topic with partner_search. Default 20, at most 100.',
+      ),
+    partner_offset: z
+      .number()
+      .min(0)
+      .default(0)
+      .describe('Announcements to skip on each topic, from partner_search.next_offset.'),
   }),
   output: z.object({
+    has_more: z
+      .literal(true)
+      .optional()
+      .describe(
+        'At least one topic has more partner announcements. Pass its partner_search.next_offset as partner_offset. Independent of deferred topics.',
+      ),
     calls: z
       .array(CallSchema.describe('A topic with its outcome.'))
       .describe('One entry per topic read, in the order asked.'),
@@ -373,6 +443,14 @@ export const getCalls = tool('euresearch_get_calls', {
   },
   errors: [
     {
+      reason: 'unsupported_topic_format',
+      code: JsonRpcErrorCode.ServiceUnavailable,
+      when: 'The topic files use an unsupported format and there is no stored copy.',
+      retryable: false,
+      recovery: 'Read the topic on the EU Funding & Tenders Portal.',
+      thrownBy: 'service',
+    },
+    {
       reason: 'portal_unavailable',
       code: JsonRpcErrorCode.ServiceUnavailable,
       when: 'The portal gave no live answer for any topic and there is no stored copy of them.',
@@ -391,25 +469,57 @@ export const getCalls = tool('euresearch_get_calls', {
   async handler(input, ctx) {
     const call = startCall(ctx);
     // A topic that is named twice, in whatever form, is read once.
-    const byCode = Map.groupBy(input.topics, (entry) => readTopicCode(entry) ?? entry);
+    const byCode = Map.groupBy(input.topics, (entry) => readCallKey(entry) ?? entry);
     const entries = [...byCode.values()].flatMap(([entry]) => entry ?? []);
     const { deferred, notice, read } = applyListLimit(entries, MAX_TOPICS, 'topics');
+    const include = new Set(input.include);
+    const partners = include.has('partner_search')
+      ? applyCountLimit(input.partner_limit, 100, 'partner_limit')
+      : null;
     const { answers, datasets } = await readTopics(read, call);
 
     const found = answers.filter((answer) => answer.outcome === 'found');
     const records = found.map(({ record }) => record);
-    const funded = await readFundedTopics(records, LARGEST_PROJECTS, call);
-    const include = new Set(input.include);
+    const eu = records.filter((record) => record.run_by !== 'projects');
+    const questions = include.has('questions');
+    const [funded, extras] = await Promise.all([
+      readFundedTopics(eu, LARGEST_PROJECTS, call),
+      readTopicExtras(
+        eu,
+        {
+          largest: LARGEST_PROJECTS,
+          questions,
+          partners: partners && {
+            limit: partners.limit,
+            offset: applyOffset(input.partner_offset),
+          },
+        },
+        call,
+      ),
+    ]);
     const calls = answers.map((answer): CallEntry => {
       if (answer.outcome !== 'found') return answer;
       const { outcome, record, requested } = answer;
-      const funding = funded.topics.get(record.topic);
-      return { requested, outcome, ...toFoundCall(answer, funding, include) };
+      const extra = record.run_by === 'projects' ? undefined : extras.topics.get(record.topic);
+      const funding = extra ? (extra.funding ?? funded.topics.get(record.topic)) : undefined;
+      return { requested, outcome, ...toFoundCall(answer, funding, include), ...extra?.sections };
     });
     ctx.enrich({
       notice: joinNotices({
-        scope: [...copyNotices(found), funded.notice],
-        limits: notice,
+        scope: [
+          ...copyNotices(found),
+          funded.notice,
+          ...extras.notices,
+          eu.length !== records.length && (questions || partners)
+            ? 'Questions and partner search apply only to EU topics and are omitted for project calls.'
+            : null,
+        ],
+        limits: [
+          notice,
+          partners?.notice
+            ? `Partner search: at most ${partners.limit} announcements per topic were returned for the requested ${input.partner_limit}.`
+            : null,
+        ],
         filters: [
           leftOpenNotice(records),
           textlessNotice(found, include),
@@ -421,14 +531,18 @@ export const getCalls = tool('euresearch_get_calls', {
       mirror_as_of: mirrorAsOf([...datasets, ...funded.datasets]),
     });
     ctx.log.info('Read calls.', { asked: read.length, found: found.length });
-    return { calls, deferred };
+    const more = calls.some((entry) => entry.partner_search?.next_offset !== undefined);
+    return { calls, deferred, ...(more && { has_more: true as const }) };
   },
 
-  format: ({ calls, deferred }) => [
+  format: ({ calls, deferred, has_more }) => [
     {
       type: 'text',
       text: [
         ...calls.map(formatEntry),
+        ...(has_more
+          ? ['**has_more: true** — Continue each topic with its partner_search.next_offset.']
+          : []),
         ...(deferred.length > 0
           ? [`**Not read yet, in deferred:** ${formatList(deferred, 'none')}`]
           : []),

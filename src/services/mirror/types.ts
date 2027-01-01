@@ -39,7 +39,12 @@ export type ReportsDataset = `reports:${'HORIZON' | 'H2020' | 'FP7' | 'FP6'}`;
 
 /** One unit of download and loading. `DATASETS` in `programmes.ts` lists them in load order. */
 export type DatasetId =
-  'calls' | 'call_details' | ProjectsDataset | DeliverablesDataset | ReportsDataset;
+  | 'calls'
+  | 'call_details'
+  | 'project_calls'
+  | ProjectsDataset
+  | DeliverablesDataset
+  | ReportsDataset;
 
 // --- Time limits ---
 

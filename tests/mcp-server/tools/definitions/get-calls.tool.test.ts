@@ -19,6 +19,7 @@ import {
 import { stateOf } from '../../../helpers/mirror.js';
 import { everyDatasetBut, useToolServers } from '../../../helpers/tool-server.js';
 import { unsaid } from '../../../helpers/unsaid.js';
+import { htmlPage, installRoutes } from '../../../helpers/upstream.js';
 
 const servers = useToolServers();
 
@@ -156,6 +157,7 @@ describe('a call read from the portal', () => {
         {
           requested: HYDROGEN,
           outcome: 'found',
+          run_by: 'eu',
           topic: HYDROGEN,
           title: 'Invented hydrogen engines',
           call_code: 'HORIZON-INV-2026-01',
@@ -208,6 +210,7 @@ describe('a call read from the portal', () => {
             { date: '2026-02-03', text: 'The call is open.' },
           ],
           funded: {
+            source: 'cordis',
             projects: 0,
             funding: {
               eu_contribution_eur: null,
@@ -240,6 +243,7 @@ describe('a call read from the portal', () => {
 - Budget: €25,000,000.50 shared with other topics, so not to be added to theirs (budget_shared); grants expected: 5; EU contribution per grant: €4,000,000 to €6,000,000
 - Programme: HORIZON, Horizon Europe (HORIZON); call: HORIZON-INV-2026-01, Invented energy
 - Types of action: HORIZON-IA
+- Run by: eu
 - [Portal page](<${PAGES}/${HYDROGEN}>)
 - Budget 2026: €20,000,000 for ${HYDROGEN} - HORIZON-IA HORIZON Innovation Actions; the same amount is also for ${TRAINING}
 - Budget 2027: €5,000,000.50 for ${HYDROGEN} - HORIZON-IA HORIZON Innovation Actions; the same amount is also for ${TRAINING}
@@ -248,7 +252,7 @@ describe('a call read from the portal', () => {
 - Tags: Hydrogen; keywords: none
 - Updates: 2, latest 2026-04-20
 - Read: live from the portal, as of 2026-06-15
-- Funded projects: none published yet (money_basis: not_published)
+- Funded projects: none published yet (money_basis: not_published, source: cordis)
 
 ### Text of the call
 
@@ -609,16 +613,107 @@ describe('a topic that the portal does not know', () => {
   it('is still answered when the call list has it, without a claim to details', async () => {
     const server = await servers.start({
       portal: { [SCHOOLS]: { file: null }, [BATTERIES]: { file: null } },
+      portalSearch: () =>
+        Response.json({ pageNumber: 1, pageSize: 100, totalResults: 0, results: [] }),
     });
     const { data, text } = await server.answer(getCalls, { topics: [SCHOOLS, BATTERIES] });
     expect(data.calls).toMatchObject([
       { topic: SCHOOLS, outcome: 'found', served_from: 'daily_copy', budget: [], funded: null },
       { topic: BATTERIES, outcome: 'found', served_from: 'daily_copy', budget_eur: 10_000_000 },
     ]);
-    const notice = `The portal gives no details of these at present, so they come from the local copy: ${BATTERIES}. The portal lists ${SCHOOLS} without details, so there is no text, budget, or conditions to return. ${DEADLINES} ${nothingFunded(BATTERIES)}`;
+    const notice = `The portal gives no details of these at present, so they come from the local copy: ${BATTERIES}. The portal lists ${SCHOOLS} without details, so there is no text, budget, or conditions to return. The portal returned no matching projects for ${SCHOOLS}. ${DEADLINES} ${nothingFunded(BATTERIES)}`;
     expect(data.notice).toBe(notice);
     expect(text).toContain(notice);
     expect(text.match(/- Read: daily_copy, the local copy, as of 2026-06-15\n/g)).toHaveLength(2);
+  });
+});
+
+it('resolves sole action objects by listed call, without giving a sibling the named grants', async () => {
+  const budget = { 1: budgetAction(`${BATTERIES} - IA`) };
+  const server = await servers.start({
+    portal: {
+      [HYDROGEN]: { file: topicFile({ identifier: HYDROGEN, budget }) },
+      [BATTERIES]: { file: topicFile({ identifier: BATTERIES, budget }) },
+      [CELLS]: {
+        file: topicFile({
+          identifier: CELLS,
+          callIdentifier: 'HORIZON-INV-2021-01',
+          budget: { 1: budgetAction(`${CELLS} - RIA`) },
+        }),
+      },
+      [TRAINING]: { file: topicFile({ identifier: TRAINING, callIdentifier: 'WRONG', budget }) },
+    },
+  });
+  const { data, text } = await server.answer(getCalls, {
+    topics: [HYDROGEN, BATTERIES, CELLS, TRAINING],
+  });
+  expect(data.calls).toMatchObject([
+    {
+      budget_eur: 10_000_000,
+      budget_shared: true,
+      budget: [{ shared_with: [BATTERIES, TRAINING] }],
+      expected_grants: null,
+      grant_size_eur: { min: null, max: null },
+      stages: 'two',
+    },
+    {
+      budget_eur: 10_000_000,
+      budget_shared: true,
+      budget: [{ shared_with: [HYDROGEN, TRAINING] }],
+      expected_grants: 4,
+      stages: 'single',
+    },
+    { budget_eur: 10_000_000, budget_shared: false, budget: [{ shared_with: [] }] },
+    { budget_eur: null, budget_shared: false, budget: [] },
+  ]);
+  expect(text).toContain('call total');
+  expect(unsaid(data, text)).toEqual([]);
+});
+
+it('gives no retry advice when the portal refuses a topic request', async () => {
+  const server = await servers.start();
+  installRoutes({ match: /\.json$/, respond: () => htmlPage(403) });
+  const { data, text } = await server.answer(getCalls, { topics: [CELLS, 'EDF-9'] });
+  expect(data.calls).toMatchObject([
+    { outcome: 'found', served_from: 'daily_copy' },
+    { outcome: 'unavailable' },
+  ]);
+  expect(text).not.toMatch(/repeat|\bretry\b|try again/i);
+  const error = await server.failure(getCalls, { topics: ['EDF-9'] });
+  expect(error).toMatchObject({
+    reason: 'portal_unavailable',
+    data: { retryable: false, status: 403 },
+  });
+  expect(error.text).toContain(error.hint);
+  expect(error.text).not.toMatch(/repeat|\bretry\b|try again/i);
+});
+
+describe('an unsupported topic format', () => {
+  const file = { TopicDetails: { identifier: CELLS, actions: [{ types: [5] }] } };
+
+  it('distinguishes an unsupported file from an outage for each entry', async () => {
+    const server = await servers.start({
+      portal: { [CELLS]: { file }, 'EDF-1': { file }, 'EDF-2': 'down' },
+    });
+    const { data, text } = await server.answer(getCalls, { topics: [CELLS, 'EDF-1', 'EDF-2'] });
+    expect(data.calls[0]).toMatchObject({ outcome: 'found', served_from: 'daily_copy' });
+    expect(data.notice).toContain('unsupported format');
+    expect(data.notice).not.toMatch(/repeat|retry/i);
+    expect(data.calls[1]).toMatchObject({
+      outcome: 'unavailable',
+      guidance: expect.stringContaining('unsupported format'),
+    });
+    expect(data.calls[1]?.guidance).not.toMatch(/repeat|retry/i);
+    expect(data.calls[2]?.guidance).toContain('repeat');
+    expect(unsaid(data, text)).toEqual([]);
+  });
+
+  it('reports a non-retryable error without a copy', async () => {
+    const server = await servers.start({ loaded: [], portal: { [CELLS]: { file } } });
+    const error = await server.failure(getCalls, { topics: [CELLS] });
+    expect(error).toMatchObject({ reason: 'unsupported_topic_format', data: { retryable: false } });
+    expect(error.text).toContain(error.hint);
+    expect(error.text).not.toMatch(/repeat|\bretry\b|try again/i);
   });
 });
 
@@ -720,9 +815,7 @@ describe('without CORDIS', () => {
     expect(data.calls[0]?.funded).toBeNull();
     expect(data.source).toEqual(['portal']);
     expect(data.mirror_as_of).toEqual({ calls: '2026-06-15' });
-    expect(text).toContain(
-      '- Funded projects: not counted. CORDIS does not cover the programme, or its copy is not ready\n',
-    );
+    expect(text).toContain('- Funded projects: not counted\n');
     const notice =
       'The projects funded under topics of HORIZON are not counted, since the local copy does not have that programme yet. euresearch_search_projects with topic set to the code and programmes set to HORIZON loads it and lists them.';
     expect(data.notice).toContain(notice);

@@ -32,7 +32,14 @@ const Named = z.object({ abbreviation: Text, description: Text });
 
 const Action = z.object({
   status: Named.nullish(),
-  types: z.array(z.object({ typeOfAction: Text })).nullish(),
+  types: z
+    .array(
+      z.union([
+        z.object({ typeOfAction: Text }),
+        Line.transform((typeOfAction) => ({ typeOfAction })),
+      ]),
+    )
+    .nullish(),
   plannedOpeningDate: DateValue.nullish(),
   submissionProcedure: Named.nullish(),
   deadlineDates: z.array(DateValue).nullish(),
@@ -69,7 +76,11 @@ export const TopicFile = z.object({
     actions: z.array(Action).nullish(),
     latestInfos: z.array(Notice).nullish(),
     budgetOverviewJSONItem: z
-      .object({ budgetTopicActionMap: z.record(z.string(), z.array(BudgetAction)).nullish() })
+      .object({
+        budgetTopicActionMap: z
+          .record(z.string(), z.union([z.array(BudgetAction), BudgetAction]))
+          .nullish(),
+      })
       .nullish(),
     description: Html,
     conditions: Html,
@@ -201,15 +212,49 @@ function notices({ latestInfos, callDetailsJSONItem }: TopicDetails): Notice[] |
   return [...new Map(all.map((notice) => [JSON.stringify(notice), notice])).values()];
 }
 
+/** Resolve a sole object only against the exact call from the grant list. The action's own terms stay with its named topic. */
+export function withCallBudget(
+  live: LiveCall,
+  listedCode: string,
+  members: readonly string[],
+): LiveCall {
+  const candidate = live.candidate_budget;
+  if (!candidate || !listedCode || listedCode.toLowerCase() !== live.call_code?.toLowerCase())
+    return live;
+  const codes = new Map(members.map((topic) => [topic.toLowerCase(), topic]));
+  const key = live.topic.toLowerCase();
+  if (!codes.has(key) || !codes.has(candidate.topic.toLowerCase())) return live;
+  codes.delete(key);
+  const shared_with = [...codes.values()];
+  const budget = candidate.lines.map((line) => ({
+    ...line,
+    shared_with,
+    action: shared_with.length ? `${listedCode} (call total)` : line.action,
+  }));
+  return {
+    ...live,
+    budget,
+    budget_eur: sum(budget.map((line) => line.amount_eur)),
+    budget_shared: budget.length > 0 && shared_with.length > 0,
+  };
+}
+
 /** The topic as the portal's file gives it. */
 export function readTopicDetails(topic: TopicDetails): LiveCall {
   const { actions, links, topicMGAs, keywords, tags } = topic;
   const statuses = actions?.map(statusOf).filter((status) => status !== null) ?? [];
   const status = leadingStatus(statuses);
   const callBudget = Object.values(topic.budgetOverviewJSONItem?.budgetTopicActionMap ?? {});
-  const entries = topicEntries(topic.identifier, callBudget);
+  const single =
+    callBudget.length === 1 && !Array.isArray(callBudget[0]) ? callBudget[0] : undefined;
+  const named = single?.action.split(' - ')[0];
+  const entries = topicEntries(
+    topic.identifier,
+    callBudget.map((entry) => (Array.isArray(entry) ? entry : [entry])),
+  );
   const own = entries.flatMap((entry) => entry.own);
-  const budget = callBudget.length === 0 ? null : budgetLines(topic.identifier, entries);
+  const budget =
+    callBudget.length === 0 ? null : budgetLines(topic.identifier, single ? [] : entries);
   const updates = notices(topic);
   const deadlineModel = sharedDeadlineModel(
     own.length > 0
@@ -240,6 +285,14 @@ export function readTopicDetails(topic: TopicDetails): LiveCall {
       ? distinctTexts(topicMGAs.map(({ abbreviation }) => abbreviation))
       : null,
     budget,
+    ...(single &&
+      named &&
+      single.action.includes(' - ') && {
+        candidate_budget: {
+          topic: named,
+          lines: budgetLines(named, [{ own: [single], sharedWith: [] }]),
+        },
+      }),
     budget_eur: sum(budget?.map((line) => line.amount_eur) ?? []),
     budget_shared: budget?.some((line) => line.shared_with.length > 0) ?? false,
     expected_grants: sum(own.map((action) => stated(action.expectedGrants))),

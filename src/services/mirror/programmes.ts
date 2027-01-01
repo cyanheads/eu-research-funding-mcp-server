@@ -193,19 +193,20 @@ export function shareBasis(
 // --- Datasets ---
 
 const PORTAL_DATA = 'https://ec.europa.eu/info/funding-tenders/opportunities/data';
-const PORTAL_SCREEN =
-  'https://ec.europa.eu/info/funding-tenders/opportunities/portal/screen/opportunities';
+/** Shared root for Funding & Tenders Portal pages and checks on links from its search API. */
+export const PORTAL_SCREEN =
+  'https://ec.europa.eu/info/funding-tenders/opportunities/portal/screen';
 const CORDIS = 'https://cordis.europa.eu';
 
 export interface Dataset {
   file: MirrorFile;
   id: DatasetId;
-  kind: 'calls' | 'call_details' | 'projects' | 'deliverables' | 'reports';
+  kind: 'calls' | 'call_details' | 'project_calls' | 'projects' | 'deliverables' | 'reports';
   /** Largest file that is loaded, in bytes. Null when there is no one file. */
   maxBytes: number | null;
-  /** Null for the two call datasets, which cover every programme. */
+  /** Null for call datasets, which cover every programme. */
   programme: ProgrammeCode | null;
-  /** Address of the one file to download. Null for `call_details`, which reads one address per topic. */
+  /** Address of the one file to download. Null for datasets built from multiple requests. */
   url: string | null;
 }
 
@@ -234,6 +235,14 @@ export const DATASETS: readonly Dataset[] = [
   {
     id: 'call_details',
     kind: 'call_details',
+    file: 'calls',
+    programme: null,
+    maxBytes: null,
+    url: null,
+  },
+  {
+    id: 'project_calls',
+    kind: 'project_calls',
     file: 'calls',
     programme: null,
     maxBytes: null,
@@ -310,7 +319,12 @@ export function topicDetailsUrl(topic: string): string {
 
 /** Portal page of a topic. */
 export function portalTopicUrl(topic: string): string {
-  return `${PORTAL_SCREEN}/topic-details/${encodeURIComponent(topic)}`;
+  return `${PORTAL_SCREEN}/opportunities/topic-details/${encodeURIComponent(topic)}`;
+}
+
+/** Page shared by all project calls under the same portal identifier. */
+export function projectCallUrl(page: string): string {
+  return `${PORTAL_SCREEN}/opportunities/competitive-calls-cs/${encodeURIComponent(page)}`;
 }
 
 /** CORDIS page of a project. Add `?format=json` for its live record. */

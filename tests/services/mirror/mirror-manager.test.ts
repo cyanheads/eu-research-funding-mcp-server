@@ -571,7 +571,7 @@ describe('a directory that cannot be used', () => {
       expect(await manager.loaded(callScope().signal)).toEqual([]);
       const status = await manager.status(callScope().signal);
       expect(status.unavailable).toEqual(message);
-      expect(status.datasets).toHaveLength(17);
+      expect(status.datasets).toHaveLength(18);
       expect(status.datasets.every(({ build, loaded }) => !build && !loaded)).toBe(true);
       expect(log.records.at(-1)).toMatchObject({ level: 'error', data: { problem: message } });
       expect(allText(status)).not.toContain(paths.root);

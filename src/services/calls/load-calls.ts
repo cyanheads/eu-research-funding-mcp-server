@@ -12,7 +12,9 @@ import type { CallUpdate } from './types.js';
 /** Deletes the topics that the list no longer holds, with their details. */
 function deleteOtherTopics(db: SqliteHandle, listed: ReadonlyMap<string, ListedTopic>): void {
   const stored = db
-    .prepare<{ pk: number; topic_key: string }>('SELECT pk, topic_key FROM call_topic')
+    .prepare<{ pk: number; topic_key: string }>(
+      "SELECT pk, topic_key FROM call_topic WHERE run_by='eu'",
+    )
     .all();
   const deleteTopic = db.prepare('DELETE FROM call_topic WHERE pk = ?');
   const deleteDetail = db.prepare('DELETE FROM call_detail WHERE pk = ?');
@@ -33,7 +35,7 @@ function topicWriter(db: SqliteHandle, today: string): (key: string, topic: List
       topic, topic_key, title, call_code, call_title, programme, programme_name, status, opens,
       next_deadline, deadlines, deadline_model, action_types, mga, tags, keywords, parts
     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-    ON CONFLICT (topic_key) DO UPDATE SET
+    ON CONFLICT (run_by,topic_key) DO UPDATE SET
       topic = excluded.topic,
       title = excluded.title,
       call_code = excluded.call_code,
@@ -109,7 +111,7 @@ function storeActionTypes(db: SqliteHandle, labels: ReadonlyMap<string, string>)
 function storedDescriptions(db: SqliteHandle): Map<number, string> {
   const rows = db
     .prepare<{ description: string; pk: number }>(
-      'SELECT pk, description FROM call_detail WHERE description IS NOT NULL',
+      "SELECT pk, description FROM call_detail JOIN call_topic USING(pk) WHERE run_by='eu' AND description IS NOT NULL",
     )
     .all();
   return new Map(rows.map(({ pk, description }) => [pk, description]));

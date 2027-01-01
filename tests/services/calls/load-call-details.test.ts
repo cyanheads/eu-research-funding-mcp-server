@@ -77,6 +77,58 @@ const found = (word: string) =>
     .map(({ topic }) => topic);
 
 describe('a detail', () => {
+  it('stores the total once per member but grants and stages only on the named topic', async () => {
+    file.loadList([
+      listedGrant({ identifier: 'AA' }),
+      listedGrant({ identifier: 'Bb', callIdentifier: 'horizon-inv-2026-01' }),
+      listedGrant({ identifier: 'CC', callIdentifier: 'OTHER' }),
+    ]);
+    const budget = { 1: budgetAction('aa - IA') };
+    installRoutes(
+      portalRoutes({
+        AA: about('AA', 'One', { budget }),
+        Bb: about('Bb', 'Two', { budget }),
+        CC: about('CC', 'Three', { budget, callIdentifier: 'OTHER' }),
+      }),
+    );
+    expect(await settle(file.loadDetails())).toEqual({ rows: 3 });
+    expect(
+      file.rows(
+        'SELECT topic, budget_eur, budget_shared, expected_grants, min_grant_eur, deadline_model FROM call_topic ORDER BY topic',
+      ),
+    ).toEqual([
+      {
+        topic: 'AA',
+        budget_eur: 10_000_000,
+        budget_shared: 1,
+        expected_grants: 4,
+        min_grant_eur: 2_000_000,
+        deadline_model: 'single-stage',
+      },
+      {
+        topic: 'Bb',
+        budget_eur: 10_000_000,
+        budget_shared: 1,
+        expected_grants: null,
+        min_grant_eur: null,
+        deadline_model: null,
+      },
+      {
+        topic: 'CC',
+        budget_eur: null,
+        budget_shared: 0,
+        expected_grants: null,
+        min_grant_eur: null,
+        deadline_model: null,
+      },
+    ]);
+    expect(
+      file.rows(
+        "SELECT json_extract(budget,'$[0].shared_with') AS siblings FROM call_detail ORDER BY pk",
+      ),
+    ).toEqual([{ siblings: '["Bb"]' }, { siblings: '["AA"]' }, { siblings: null }]);
+  });
+
   it('has each value of the topic file in its place', async () => {
     file.loadList([listedGrant({ identifier: 'A' })]);
     const [ria, other] = ['A - HORIZON-RIA Research', 'B - HORIZON-IA Innovation'];
@@ -319,7 +371,10 @@ describe('a topic that cannot be read', () => {
     installRoutes(portalRoutes(topics));
     await settle(file.loadDetails());
     topics.A = { etag: '"new"', file: { TopicDetails: { identifier: null } } };
-    expect(await failureOf(file.loadDetails())).toMatchObject(UNAVAILABLE);
+    expect(await failureOf(file.loadDetails())).toMatchObject({
+      code: JsonRpcErrorCode.ServiceUnavailable,
+      data: { reason: 'unsupported_topic_format', retryable: false },
+    });
     expect(details()).toEqual({ A: 'On salt.' });
   });
 });

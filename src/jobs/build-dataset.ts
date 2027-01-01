@@ -10,9 +10,11 @@ import { inspect } from 'node:util';
 import { isMainThread, type MessagePort, parentPort, workerData } from 'node:worker_threads';
 import { McpError, serviceUnavailable } from '@cyanheads/mcp-ts-core/errors';
 import { openSqliteHandle, type SqliteHandle } from '@cyanheads/mcp-ts-core/mirror';
+import { requestContextService } from '@cyanheads/mcp-ts-core/utils';
 import { getServerConfig } from '@/config/server-config.js';
 import { loadCallDetails } from '@/services/calls/load-call-details.js';
 import { createPortalClient } from '@/services/calls/portal-client.js';
+import { loadProjectCalls, readProjectCalls } from '@/services/calls/project-calls.js';
 import { describeFailure } from '@/services/mirror/build-failure.js';
 import {
   EXIT_CODES,
@@ -27,7 +29,7 @@ import {
 import { acquireBuildLock, type BuildLock } from '@/services/mirror/build-lock.js';
 import type { BuildExit } from '@/services/mirror/build-runner.js';
 import { loadDownload } from '@/services/mirror/dataset-loaders.js';
-import { type Download, downloadSource, removeDownload } from '@/services/mirror/download.js';
+import { downloadSource, removeDownload } from '@/services/mirror/download.js';
 import { removeOldVersions } from '@/services/mirror/mirror-directory.js';
 import { type MirrorPaths, mirrorPaths } from '@/services/mirror/paths.js';
 import { type Dataset, findDataset } from '@/services/mirror/programmes.js';
@@ -37,6 +39,7 @@ import type {
   BuildLog,
   BuildStep,
   DatasetId,
+  LoadResult,
   MirrorFile,
   SourceVersion,
 } from '@/services/mirror/types.js';
@@ -122,7 +125,11 @@ function tidy(db: SqliteHandle): void {
  * Replaces the dataset's rows with those of the file. Readers see the old ones until it commits. A
  * load that fails gives back the space of what it wrote, which on a full disk is what filled it.
  */
-async function loadFile(build: Build, { path, version }: Download): Promise<number> {
+async function replaceDataset(
+  build: Build,
+  version: SourceVersion,
+  load: (db: SqliteHandle) => LoadResult,
+): Promise<number> {
   const { dataset, setStep, signal } = build;
   await setStep('load');
   signal.throwIfAborted();
@@ -131,7 +138,7 @@ async function loadFile(build: Build, { path, version }: Download): Promise<numb
     try {
       rows = db.transaction(() => {
         db.exec(DDL[dataset.file]);
-        const result = loadDownload(db, dataset, path);
+        const result = load(db);
         recordLoaded(db, dataset, version, result.rows);
         return result.rows;
       }, 'immediate');
@@ -156,7 +163,9 @@ async function buildFromFile(build: Build): Promise<number | null> {
     signal,
   });
   if (!download) return null;
-  const rows = await loadFile(build, download);
+  const rows = await replaceDataset(build, download.version, (db) =>
+    loadDownload(db, dataset, download.path),
+  );
   await setStep('remove');
   await removeDownload(dataset, directory);
   return rows;
@@ -178,6 +187,17 @@ async function buildCallDetails(build: Build): Promise<number> {
     tidy(db);
     return rows;
   });
+}
+
+/** Unlike a topic file, Search API pages have no validators. Read a complete set every day. */
+async function buildProjectCalls(build: Build): Promise<number> {
+  await build.setStep('download');
+  const calls = await readProjectCalls({
+    context: requestContextService.createRequestContext({ operation: 'loadProjectCalls' }),
+    signal: build.signal,
+    deadlineAt: Date.now() + 5 * 60_000,
+  });
+  return replaceDataset(build, NO_VERSION, (db) => loadProjectCalls(db, calls));
 }
 
 // --- Failures ---
@@ -212,7 +232,11 @@ async function runSteps(
     await setStep('check');
     const build: Build = { dataset, log, paths, setStep, signal };
     const rows =
-      dataset.kind === 'call_details' ? await buildCallDetails(build) : await buildFromFile(build);
+      dataset.kind === 'call_details'
+        ? await buildCallDetails(build)
+        : dataset.kind === 'project_calls'
+          ? await buildProjectCalls(build)
+          : await buildFromFile(build);
     if (rows !== null) await removeOldVersions(paths, log);
     await withStateStore(paths.state, (state) => state.finish(id));
     const facts = { dataset: id, duration_ms: Date.now() - startedAt };

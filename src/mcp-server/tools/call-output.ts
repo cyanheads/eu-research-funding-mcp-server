@@ -6,14 +6,35 @@
 
 import { z } from '@cyanheads/mcp-ts-core';
 import { escapeMarkdownInline, markdownLink } from '@cyanheads/mcp-ts-core/utils';
-import { CALL_STAGES, CALL_STATUSES, type CallSummary } from '@/services/calls/types.js';
-import { portalTopicUrl } from '@/services/mirror/programmes.js';
+import {
+  CALL_OPERATORS,
+  CALL_STAGES,
+  CALL_STATUSES,
+  type CallSummary,
+} from '@/services/calls/types.js';
+import { portalTopicUrl, projectCallUrl } from '@/services/mirror/programmes.js';
 import { countOf, formatCount, formatEuros } from './money.js';
 import { formatList, formatText } from './project-output.js';
 
 /** Fields that every call a tool returns has. A tool adds its own with `.extend()`. */
 export const CallFactsSchema = z.object({
-  topic: z.string().describe('Topic code, which euresearch_get_calls takes in topics.'),
+  topic: z
+    .string()
+    .describe('EU topic code or project call number, accepted by euresearch_get_calls.'),
+  run_by: z
+    .enum(CALL_OPERATORS)
+    .describe('eu for an EU topic, projects for a call run by an EU-funded project.'),
+  project: z
+    .object({
+      id: z.string().describe('Grant number of the project running the call.'),
+      acronym: z.string().describe('Acronym of the project.'),
+      topic: z
+        .string()
+        .nullable()
+        .describe('Original topic under which the project was funded, where published.'),
+    })
+    .optional()
+    .describe('The project running a cascade funding call.'),
   title: z.string().nullable().describe('Title.'),
   call_code: z.string().nullable().describe('Code of the call that the topic belongs to.'),
   call_title: z.string().nullable().describe('Title of that call.'),
@@ -51,7 +72,7 @@ export const CallFactsSchema = z.object({
     .number()
     .nullable()
     .describe(
-      'Budget in euros over all its years, as the call states it. Null when it states none, or when the local copy has no details of the call, as for most closed ones.',
+      'Budget in euros over all years. For project calls this covers the whole call. Null when missing, when the copy has no details or when the topics sharing an amount cannot be confirmed.',
     ),
   budget_shared: z
     .boolean()
@@ -61,13 +82,15 @@ export const CallFactsSchema = z.object({
   expected_grants: z
     .number()
     .nullable()
-    .describe('Grants the call expects to award. Null as budget_eur is.'),
+    .describe('Grants the call expects to award. Null for project calls and when not stated.'),
   grant_size_eur: z
     .object({
       min: z.number().nullable().describe('Smallest, in euros.'),
       max: z.number().nullable().describe('Largest, in euros.'),
     })
-    .describe('EU contribution that the call expects for one grant. Null as budget_eur is.'),
+    .describe(
+      'EU contribution expected for one grant. Both bounds are null for project calls and when not stated.',
+    ),
   portal_url: z.string().describe('Page of the topic on the EU Funding & Tenders Portal.'),
 });
 
@@ -98,6 +121,8 @@ export function leftOpenNotice(calls: readonly CallSource[]): string | null {
 export function toCallFacts(call: CallSource): CallFacts {
   return {
     topic: call.topic,
+    run_by: call.run_by ?? 'eu',
+    ...(call.project && { project: call.project }),
     title: call.title,
     call_code: call.call_code,
     call_title: call.call_title,
@@ -113,7 +138,7 @@ export function toCallFacts(call: CallSource): CallFacts {
     budget_shared: call.budget_shared,
     expected_grants: call.expected_grants,
     grant_size_eur: { min: call.min_grant_eur, max: call.max_grant_eur },
-    portal_url: portalTopicUrl(call.topic),
+    portal_url: call.project_page ? projectCallUrl(call.project_page) : portalTopicUrl(call.topic),
   };
 }
 
@@ -157,6 +182,7 @@ export function formatCallFacts(call: CallFacts): string[] {
     `- Budget: ${formatEuros(call.budget_eur, 'not given')}${shared}; grants expected: ${grants}; EU contribution per grant: ${formatGrantSize(call.grant_size_eur)}`,
     `- Programme: ${formatNamed(call.programme, call.programme_name)}; call: ${formatNamed(call.call_code, call.call_title)}`,
     `- Types of action: ${formatList(call.action_types, 'none listed')}`,
+    `- Run by: ${call.run_by}${call.project ? `; ${formatText(call.project.acronym)} (${formatText(call.project.id)}), funded under topic ${formatText(call.project.topic)}` : ''}`,
     `- ${markdownLink('Portal page', call.portal_url)}`,
   ];
 }

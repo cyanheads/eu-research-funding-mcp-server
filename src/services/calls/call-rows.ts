@@ -16,6 +16,7 @@ import type {
 /** Columns of `call_topic`, with the alias `t`, that {@link toCallSummary} reads. */
 export const CALL_SUMMARY_COLUMNS = `
   t.pk, t.topic, t.title, t.call_code, t.call_title, t.programme, t.programme_name, t.status,
+  t.project_page, t.project_id, t.project_acronym, t.project_topic,
   t.opens, t.deadlines, t.deadline_model, t.action_types, t.budget_eur, t.budget_shared,
   t.expected_grants, t.min_grant_eur, t.max_grant_eur, t.summary`;
 
@@ -34,6 +35,10 @@ export interface CallSummaryRow {
   pk: number;
   programme: string;
   programme_name: string;
+  project_acronym: string | null;
+  project_id: string | null;
+  project_page: string | null;
+  project_topic: string | null;
   status: CallStatus;
   summary: string | null;
   title: string;
@@ -46,13 +51,17 @@ export interface CallSummaryRow {
  */
 export const STORED_CALL_COLUMNS = `
   ${CALL_SUMMARY_COLUMNS}, t.mga, t.tags, t.keywords,
-  d.description, d.conditions, d.support, d.budget, d.links, d.fetched_at`;
+  d.description, d.conditions, d.support, d.budget, d.links, d.fetched_at,
+  t.duration,t.beneficiary_administration,t.further_information`;
 
 export interface StoredCallRow extends CallSummaryRow {
+  beneficiary_administration: string | null;
   budget: string | null;
   conditions: string | null;
   description: string | null;
+  duration: string | null;
   fetched_at: string | null;
+  further_information: string | null;
   keywords: string;
   links: string | null;
   mga: string;
@@ -73,6 +82,13 @@ export function nextDeadline(deadlines: string, today: string): string | null {
 export function toCallSummary(row: CallSummaryRow, today: string): CallSummary {
   return {
     topic: row.topic,
+    ...(row.project_page &&
+      row.project_id &&
+      row.project_acronym && {
+        run_by: 'projects' as const,
+        project_page: row.project_page,
+        project: { id: row.project_id, acronym: row.project_acronym, topic: row.project_topic },
+      }),
     title: row.title,
     call_code: row.call_code,
     call_title: row.call_title,
@@ -96,6 +112,13 @@ export function toCallSummary(row: CallSummaryRow, today: string): CallSummary {
 export function toStoredCall(row: StoredCallRow, updates: CallUpdate[], today: string): StoredCall {
   return {
     ...toCallSummary(row, today),
+    ...(row.project_page && {
+      project_details: {
+        duration: row.duration,
+        beneficiary_administration: row.beneficiary_administration,
+        further_information: row.further_information,
+      },
+    }),
     description: row.description,
     conditions: row.conditions,
     support: row.support,

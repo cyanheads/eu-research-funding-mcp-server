@@ -26,6 +26,7 @@ const PASSING_CAUSES: ReadonlySet<string> = new Set([
   'calls_not_loaded',
   'disk_full',
   'portal_unavailable',
+  'portal_search_unavailable',
   'source_unreachable',
   'storage_error',
 ]);

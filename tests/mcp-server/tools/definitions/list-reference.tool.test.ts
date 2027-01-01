@@ -236,6 +236,13 @@ describe('every topic', () => {
 describe('fixed lists', () => {
   it.each([
     ['identifiers', 'topic', ['topic for an exact match', 'call for a prefix']],
+    ['identifiers', 'orcid', ['Only outputs', 'author_orcid', 'pending']],
+    [
+      'money_fields',
+      'grant',
+      ['most the EU committed', 'ecMaxContribution', 'euContributionAmount'],
+    ],
+    ['money_fields', 'budget_eur', ['budget_shared', 'whole call']],
     [
       'sources',
       'cordis_live',
@@ -437,6 +444,7 @@ describe('coverage', () => {
     expect(datasets.map(({ code, count, status }) => [code, status, count])).toEqual([
       ['calls', 'loaded', 6],
       ['call_details', 'loaded', 3],
+      ['project_calls', 'loaded', 0],
       ['projects:HORIZON', 'loaded', 2],
       ['projects:H2020', 'loaded', 2],
       ['projects:FP7', 'loaded', 2],
@@ -465,10 +473,10 @@ describe('coverage', () => {
     const server = await servers.start({ loaded: [] });
     const { data, text } = await server.answer(listReference, { topic: 'coverage' });
     expect(new Set(Object.values(await states(server)))).toEqual(new Set(['not_loaded']));
-    expect(data).toMatchObject({ total: 28, mirror_as_of: {} });
-    expect(data.notice).toBe('Loaded: 0 of 17 datasets.');
+    expect(data).toMatchObject({ total: 29, mirror_as_of: {} });
+    expect(data.notice).toBe('Loaded: 0 of 18 datasets.');
     expect(text).toContain(
-      '- **calls**: List of all calls for proposals; status not_loaded. Loads when a call first needs it.\n',
+      '- **calls**: List of EU calls for proposals; status not_loaded. Loads when a call first needs it.\n',
     );
     expect(text).toContain('**Data as of:** no local copy used');
   });
@@ -490,7 +498,7 @@ describe('coverage', () => {
       'projects:FP6': 'not_loaded',
     });
     expect(data.notice).toBe(
-      'Loaded: 1 of 17 datasets. Failed, with no older copy to use (the row of each gives the cause and the next attempt): projects:FP7. Loading now: projects:HORIZON. Waiting to load: call_details and projects:H2020.',
+      'Loaded: 1 of 18 datasets. Failed, with no older copy to use (the row of each gives the cause and the next attempt): projects:FP7. Loading now: projects:HORIZON. Waiting to load: call_details and projects:H2020.',
     );
     expect(text).toContain(
       '- **projects:HORIZON**: Projects, participants, and money of Horizon Europe; status building. Loading is at step load.\n',
@@ -520,7 +528,7 @@ describe('coverage', () => {
   it('names the tools that work when no local copy can be kept', async () => {
     const server = await servers.start({ loaded: [], unusable: true });
     const { data, text } = await server.answer(listReference, { topic: 'coverage' });
-    expect(Object.values(await states(server))).toEqual(Array(17).fill('unavailable'));
+    expect(Object.values(await states(server))).toEqual(Array(18).fill('unavailable'));
     expect(data.notice).toBe(
       'No local copy can be kept here. The mirror directory cannot be used (ENOTDIR). Calls and projects can still be read by code with euresearch_get_calls and euresearch_get_projects, and outputs with euresearch_search_outputs.',
     );

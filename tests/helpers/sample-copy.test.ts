@@ -34,6 +34,7 @@ it('holds every dataset, each with its own revision', () => {
   expect(calls('SELECT dataset, rows, revision FROM loaded ORDER BY revision')).toEqual([
     { dataset: 'calls', rows: 6, revision: 1 },
     { dataset: 'call_details', rows: 3, revision: 2 },
+    { dataset: 'project_calls', rows: 0, revision: 3 },
   ]);
 });
 
