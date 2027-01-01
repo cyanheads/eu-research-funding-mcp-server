@@ -36,6 +36,8 @@ export interface FilterInput {
   fixed: Pick<
     ResolvedCohort,
     | 'active_on'
+    | 'end_from'
+    | 'end_to'
     | 'max_grant_cents'
     | 'min_grant_cents'
     | 'policy_priority'
@@ -111,6 +113,10 @@ export function readFilterInput(filters: CohortFilters, options: ResolveOptions)
     { field: 'start_from', value: filters.start_from },
     { field: 'start_to', value: filters.start_to },
   );
+  const end = parseDateRange(
+    { field: 'end_from', value: filters.end_from },
+    { field: 'end_to', value: filters.end_to },
+  );
   const signed = parseDateRange(
     { field: 'signed_from', value: filters.signed_from },
     { field: 'signed_to', value: filters.signed_to },
@@ -137,6 +143,8 @@ export function readFilterInput(filters: CohortFilters, options: ResolveOptions)
     fixed: {
       active_on: readDay(filters.active_on),
       country: country && readCountry(country, 'country', null),
+      end_from: end.from,
+      end_to: end.to,
       max_grant_cents: toCents(filters.max_eu_contribution_eur),
       min_grant_cents: toCents(filters.min_eu_contribution_eur),
       policy_priority: filters.policy_priority ?? null,

@@ -107,6 +107,31 @@ describe('an exact topic', () => {
 });
 
 describe('the same arguments', () => {
+  it('uses the same effective end for projects, rankings and totals', async () => {
+    const server = await servers.start();
+    const { list, ranking, funding, all } = await askAll(server, {
+      end_from: '2025',
+      end_to: '2025-08',
+      active_on: '2025-08-31',
+      signed_from: '2022',
+    });
+    expect(list.data.projects.map(({ id }) => id)).toEqual(['101000001']);
+    expect(ranking.data.organizations).toHaveLength(2);
+    expect(funding.data.total).toMatchObject({
+      projects: 1,
+      funding: { eu_contribution_eur: 5_000_000.5 },
+    });
+    for (const { data, text } of all) {
+      expect(data.applied_filters).toMatchObject({ end_from: '2025-01-01', end_to: '2025-08-31' });
+      expect(text).toContain('end_from: 2025-01-01');
+      expect(text).toContain('end_to: 2025-08-31');
+    }
+    const blank = await server.answer(searchProjects, { end_from: ' ', end_to: '' });
+    expect(blank.data.total).toBe(15);
+    expect(blank.data.applied_filters).not.toHaveProperty('end_from');
+    expect(blank.data.applied_filters).not.toHaveProperty('end_to');
+  });
+
   // Projects, then the shares by basis, and whole grants where no filter is on participants.
   it.each<[string, Filters, string[], gross: number | null, net: number | null, number | null]>([
     [
@@ -400,6 +425,8 @@ describe('what an answer leaves out', () => {
         'active_on',
         'start_from',
         'start_to',
+        'end_from',
+        'end_to',
         'signed_from',
         'signed_to',
       ] as const) {
@@ -423,6 +450,16 @@ describe('what an answer leaves out', () => {
       'start_from when total is 0',
       { programmes: EVERY, start_from: '2099' },
       '5 projects lack a published date required by start_from and are left out.',
+    ],
+    [
+      'both end bounds at zero results',
+      { programmes: EVERY, end_from: '2099', end_to: '2099' },
+      '8 projects lack a published date required by end_from and end_to and are left out.',
+    ],
+    [
+      'end dates intersected with a topic',
+      { programmes: EVERY, topic: '1.1', end_to: '2000' },
+      '2 projects lack a published date required by end_to and are left out.',
     ],
     [
       'active_on missing start or end/termination date',
@@ -457,6 +494,8 @@ describe('what an answer leaves out', () => {
       { programmes: EVERY },
       { programmes: ['HORIZON'], start_from: '2020' },
       { programmes: EVERY, signed_from: '2015' },
+      { programmes: EVERY, end_to: '2020', active_on: '2021-01-01' },
+      { programmes: EVERY, end_from: '2018', signed_from: '2015' },
       { programmes: EVERY, start_from: '1900', signed_from: '2015' },
     ];
     for (const input of cleanCases) {
@@ -711,6 +750,9 @@ describe('an input that cannot be used', () => {
     it.each<[Filters, string, string, string]>([
       [{ start_from: '2020-02-30' }, 'invalid_date', 'start_from', DATES],
       [{ active_on: '2020' }, 'invalid_date', 'active_on', DATES],
+      [{ end_from: '2025-02-29' }, 'invalid_date', 'end_from', DATES],
+      [{ end_to: '2025-13' }, 'invalid_date', 'end_to', DATES],
+      [{ end_from: '2025-03', end_to: '2025-02' }, 'invalid_date', 'end_to', DATES],
       [{ signed_from: '2021', signed_to: '2020' }, 'invalid_date', 'signed_to', DATES],
       [
         { min_eu_contribution_eur: 2, max_eu_contribution_eur: 1.99 },

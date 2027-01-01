@@ -160,6 +160,8 @@ describe('joinedByNameNotice', () => {
 describe('undatedProjectsNotice', () => {
   const noDates = {
     active_on: null,
+    end_from: null,
+    end_to: null,
     start_from: null,
     start_to: null,
     signed_from: null,

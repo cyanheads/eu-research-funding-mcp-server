@@ -24,6 +24,16 @@ const sample = useSampleAnswers();
 const { signal } = new AbortController();
 
 describe('a row', () => {
+  it('filters both tables by the earlier termination and keeps the planned end', async () => {
+    const cohort = await sample.answers.resolve({ end_from: '2020', end_to: '2020-01' });
+    expect(await sample.answers.stagedProjects(cohort)).toMatchObject([
+      { project_id: '800002', end_date: '2022-01-31', termination_date: '2020-01-15' },
+    ]);
+    expect(await sample.answers.stagedParticipations(cohort)).toMatchObject([
+      { project_id: '800002' },
+    ]);
+  });
+
   it('stages projects and participations selected by a secondary topic', async () => {
     const cohort = await sample.answers.resolve({ topic: 'ENERGY.1' });
     expect(await sample.answers.stagedProjects(cohort)).toMatchObject([{ project_id: '700001' }]);

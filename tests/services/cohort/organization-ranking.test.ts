@@ -383,6 +383,12 @@ it('says how many projects are found only through records joined by name', async
 it('counts undated projects matching participant, partner_of, and name filters without re-querying org_fts', async () => {
   expect((await sample.answers.rank({})).undated_projects).toBe(0);
   expect((await sample.answers.rank({ start_from: '1900' })).undated_projects).toBe(5);
+  expect((await sample.answers.rank({ end_to: '2030' }, { name: 'motors' })).undated_projects).toBe(
+    0,
+  );
+  expect(
+    (await sample.answers.rank({ end_to: '2030' }, { name: 'example' })).undated_projects,
+  ).toBe(7);
   expect((await sample.answers.rank({ country: 'DE', start_from: '1900' })).undated_projects).toBe(
     1,
   );

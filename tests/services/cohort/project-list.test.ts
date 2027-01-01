@@ -289,6 +289,11 @@ describe('dates', () => {
     [{ start_from: '2024-02-29', start_to: '2024-02-29' }, ['leap']],
     [{ start_from: '2024-03-01' }, ['new-year']],
     [{ start_from: '2025' }, []],
+    [{ end_from: '2024-06-30', end_to: '2024-06' }, SINCE_2023],
+    [{ end_from: '2024-07' }, ['leap', 'new-year']],
+    [{ end_to: '2024-06-29' }, []],
+    [{ end_to: '2024', active_on: '2024-06-30' }, SINCE_2023],
+    [{ end_to: '2025-02', start_from: '2024', signed_to: '2024-02-29' }, ['leap']],
     [{ signed_from: '2024-02-29', signed_to: '2024-12-30' }, ['leap']],
     [{ signed_to: '2024' }, ['leap', 'left-early', 'left-late', 'new-year', 'no-end', 'only-left']],
   ])('of %j', async (filters, ids) => {
@@ -296,6 +301,25 @@ describe('dates', () => {
   });
 
   describe('undated_projects count', () => {
+    it('uses whichever end is available and checks every known bound before counting', async () => {
+      const { answers } = await answersOf({
+        HORIZON: [
+          dated('only-termination', '', '', '2024-03-01'),
+          dated('early', '', '2024-03-01', '2023-12-31'),
+          dated('late', '', '2024-04-01'),
+          dated('no-end', '2024-01-01'),
+          dated('no-dates', ''),
+        ],
+      });
+      const range = { end_from: '2024', end_to: '2024-03' };
+      const page = await answers.list(range);
+      expect(idsOf(page)).toEqual(['only-termination']);
+      expect(page.undated_projects).toBe(2);
+      expect((await answers.list({ ...range, active_on: '2024-03-01' })).undated_projects).toBe(3);
+      expect((await answers.list({ ...range, active_on: '2024-04-01' })).undated_projects).toBe(0);
+      expect((await answers.list({ ...range, signed_from: '2024-02' })).undated_projects).toBe(2);
+    });
+
     it('is 0 when no date filter is active, and counts missing required dates accurately on sample copy', async () => {
       expect((await sample.answers.list({})).undated_projects).toBe(0);
       expect((await sample.answers.list({ start_from: '1900' })).undated_projects).toBe(5);

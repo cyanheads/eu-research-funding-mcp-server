@@ -95,12 +95,24 @@ function callCondition(call: CallFilter, programmes: readonly ProgrammeCode[]): 
 }
 
 /** Earlier of `end_date` and `termination_date`, or whichever one is published. Null when neither is. */
-export const EFFECTIVE_END_DATE =
+const EFFECTIVE_END_DATE =
   'COALESCE(MIN(p.end_date, p.termination_date), p.end_date, p.termination_date)';
 
-/** The earlier of the end and the termination counts, and the first and last days are in. */
-function activeOn(date: string): Condition {
-  return condition(`p.start_date <= ? AND ${EFFECTIVE_END_DATE} >= ?`, date, date);
+/** Inclusive date predicates for both selection and the count of rows missing a date. */
+function dateConditions(cohort: ResolvedCohort): Condition[] {
+  const dates: Condition[] = [];
+  const bound = (column: string, operator: '<=' | '>=', day: string | null) => {
+    if (day !== null) dates.push(condition(`${column} ${operator} ?`, day));
+  };
+  bound('p.start_date', '<=', cohort.active_on);
+  bound(EFFECTIVE_END_DATE, '>=', cohort.active_on);
+  bound('p.start_date', '>=', cohort.start_from);
+  bound('p.start_date', '<=', cohort.start_to);
+  bound(EFFECTIVE_END_DATE, '>=', cohort.end_from);
+  bound(EFFECTIVE_END_DATE, '<=', cohort.end_to);
+  bound('p.signed_date', '>=', cohort.signed_from);
+  bound('p.signed_date', '<=', cohort.signed_to);
+  return dates;
 }
 
 /** Conditions over the project alone, with the alias `p`. */
@@ -140,12 +152,7 @@ function projectConditions(cohort: ResolvedCohort, match: string | null): Condit
     ),
   );
   add(cohort.schemes, (schemes) => inList('p.scheme', schemes));
-  add(cohort.active_on, activeOn);
   compare('p.status', '=', cohort.status);
-  compare('p.start_date', '>=', cohort.start_from);
-  compare('p.start_date', '<=', cohort.start_to);
-  compare('p.signed_date', '>=', cohort.signed_from);
-  compare('p.signed_date', '<=', cohort.signed_to);
   compare('p.grant_cents', '>=', cohort.min_grant_cents);
   compare('p.grant_cents', '<=', cohort.max_grant_cents);
   return conditions;
@@ -220,7 +227,11 @@ function hasCounted({ params, sql }: Condition, areOrganizationsNamed: boolean):
 
 // --- Cohort ---
 
-function compile(cohort: ResolvedCohort, name: NameFilter | null): CompiledCohort {
+function compile(
+  cohort: ResolvedCohort,
+  name: NameFilter | null,
+  dates = dateConditions(cohort),
+): CompiledCohort {
   const { applied_filters, participant, programmes, query } = cohort;
   const match = query && queryExpression(query);
   const required = participationConditions(cohort, name);
@@ -228,6 +239,7 @@ function compile(cohort: ResolvedCohort, name: NameFilter | null): CompiledCohor
   const areOrganizationsNamed = name !== null || Boolean(participant?.org_ids);
   const projects = allOf([
     ...projectConditions(cohort, match),
+    ...dates,
     ...partnerConditions(cohort),
     ...(counted ? [hasCounted(counted, areOrganizationsNamed)] : []),
   ]);
@@ -253,6 +265,26 @@ function compile(cohort: ResolvedCohort, name: NameFilter | null): CompiledCohor
  */
 export function compileCohort(cohort: ResolvedCohort): CompiledCohort {
   return compile(cohort, null);
+}
+
+/**
+ * In SQL an AND of comparisons is NULL exactly when at least one date is missing and
+ * no known date fails a bound. Contradictory bounds cannot be satisfied even by filling a gap.
+ */
+export function compileUndatedProjects(
+  cohort: ResolvedCohort,
+  name: NameFilter | null,
+): CompiledCohort | null {
+  const { active_on, start_from, end_to } = cohort;
+  if (
+    active_on !== null &&
+    ((start_from !== null && start_from > active_on) || (end_to !== null && end_to < active_on))
+  )
+    return null;
+  const dates = dateConditions(cohort);
+  if (dates.length === 0) return null;
+  const { sql, params } = allOf(dates);
+  return compile(cohort, name, [condition(`(${sql}) IS NULL`, ...params)]);
 }
 
 /**

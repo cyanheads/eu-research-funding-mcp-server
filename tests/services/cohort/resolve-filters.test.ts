@@ -109,6 +109,8 @@ describe('filters that are left out', () => {
       active_on: null,
       applied_filters: { programmes: LOADED },
       call: null,
+      end_from: null,
+      end_to: null,
       field_ids: null,
       joined_org_ids: [],
       loaded: LOADED.toReversed().map((programme) =>
@@ -147,7 +149,7 @@ describe('filters that are left out', () => {
       .filter(([, schema]) => schema.safeParse('  ').success)
       .map(([input]) => [input, '  ']);
     const lists = ['programmes', 'organizations', 'with_countries', 'with_organizations'];
-    expect(texts).toHaveLength(18);
+    expect(texts).toHaveLength(20);
     const blank = Object.fromEntries([...texts, ...lists.map((input) => [input, ['', ' ']])]);
     expect(await resolver.resolve(blank, { partnerOf: ' ' })).toEqual(await resolver.resolve({}));
   });

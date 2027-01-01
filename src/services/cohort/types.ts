@@ -110,6 +110,12 @@ export const CohortFiltersSchema = z.object({
   start_to: text(
     'Latest start date, as YYYY-MM-DD, YYYY-MM, or YYYY. Projects without a start date never match.',
   ),
+  end_from: text(
+    'Earliest project end, inclusive, as YYYY-MM-DD, YYYY-MM, or YYYY. Uses the earlier of the planned end and termination, or the one published. Projects missing both never match.',
+  ),
+  end_to: text(
+    'Latest project end, inclusive, as YYYY-MM-DD, YYYY-MM, or YYYY. Uses the earlier of the planned end and termination, or the one published. Projects missing both never match.',
+  ),
   signed_from: text(
     'Earliest date the grant was signed, as YYYY-MM-DD, YYYY-MM, or YYYY. Projects without a signature date never match.',
   ),
@@ -223,6 +229,8 @@ export interface ResolvedCohort {
   active_on: string | null;
   applied_filters: AppliedFilters;
   call: CallFilter | null;
+  end_from: string | null;
+  end_to: string | null;
   /** Keys of the field and its sub-fields. */
   field_ids: number[] | null;
   /**

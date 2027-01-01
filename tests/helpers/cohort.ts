@@ -12,6 +12,8 @@ export function wholeProgrammes(revision: number, ...programmes: ProgrammeCode[]
     active_on: null,
     applied_filters: {} as ResolvedCohort['applied_filters'],
     call: null,
+    end_from: null,
+    end_to: null,
     field_ids: null,
     joined_org_ids: [],
     loaded: [],

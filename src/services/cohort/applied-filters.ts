@@ -101,6 +101,8 @@ export function describeFilters(
     active_on: fixed.active_on,
     start_from: fixed.start_from,
     start_to: fixed.start_to,
+    end_from: fixed.end_from,
+    end_to: fixed.end_to,
     signed_from: fixed.signed_from,
     signed_to: fixed.signed_to,
     min_eu_contribution_eur: euros(fixed.min_grant_cents),

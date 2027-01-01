@@ -140,17 +140,22 @@ export function joinedByNameNotice(projects: number): string | null {
 }
 
 /** Cohort date filters, in schema order. */
-const DATE_INPUTS = ['active_on', 'start_from', 'start_to', 'signed_from', 'signed_to'] as const;
+const DATE_INPUTS = [
+  'active_on',
+  'start_from',
+  'start_to',
+  'end_from',
+  'end_to',
+  'signed_from',
+  'signed_to',
+] as const;
 
 /**
  * Says how many projects meeting the other filters were left out for lacking a required date.
  * Null when none was left out or no date filter is set.
  */
 export function undatedProjectsNotice(
-  cohort: Pick<
-    ResolvedCohort,
-    'active_on' | 'signed_from' | 'signed_to' | 'start_from' | 'start_to' | 'unpublished'
-  >,
+  cohort: Pick<ResolvedCohort, (typeof DATE_INPUTS)[number] | 'unpublished'>,
   projects: number,
 ): string | null {
   if (projects === 0) return null;
