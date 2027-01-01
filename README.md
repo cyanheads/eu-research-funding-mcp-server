@@ -35,14 +35,14 @@ Find EU grants to apply for, see who won earlier ones, and add up what a country
 
 | Tool | Description |
 |:---|:---|
-| `euresearch_search_calls` | Find calls for proposals by subject, programme, deadline, type of action, or grant size |
-| `euresearch_get_calls` | Read calls in full: text, deadlines, budget, conditions, updates, and the projects they funded |
+| `euresearch_search_calls` | Find EU and project-run calls by subject, programme, deadline, type of action, or grant size |
+| `euresearch_get_calls` | Read call texts, deadlines, budgets, conditions, updates, Commission answers, partner announcements and awards |
 | `euresearch_search_projects` | Find funded projects by subject, programme, call, country, organization, date, or grant size |
 | `euresearch_get_projects` | Read a project's objective, consortium, money, deliverables, report, articles, publications, and intellectual property records |
 | `euresearch_search_organizations` | Rank the organizations in a field, list an organization's partners, or find an organization's ID |
 | `euresearch_get_organization` | Read one organization's record: money, roles, latest projects, and most frequent partners |
 | `euresearch_analyze_funding` | Add up what the EU committed, by country, programme, field, year, or type of participant |
-| `euresearch_search_outputs` | List the publications, datasets, and software linked to EU projects, with citations |
+| `euresearch_search_outputs` | Find publications, datasets and software linked to EU projects, with citations, author ORCID iDs and licences |
 | `euresearch_search_reports` | Search what projects reported: deliverable descriptions and report summaries |
 | `euresearch_list_reference` | Look up codes, and see which data is loaded and how recent it is |
 | `euresearch_dataframe_describe` | List the tables that `euresearch_analyze_funding` staged for SQL |
@@ -57,6 +57,8 @@ Ships with an agent skill, [`eu-research-funding-guide`](./skills/eu-research-fu
 
 - "Which open Horizon Europe calls on battery recycling close in the next six months, and how large are the grants?"
 - "What are the eligibility conditions and page limits of HORIZON-CL5-2027-02-D2-06?"
+- "Which EU-funded projects have open calls for small teams, and how do we apply?"
+- "Who is looking for partners on this topic, and what has the Commission said about eligibility?"
 - "How much was Portugal awarded from Horizon Europe, year by year?"
 - "Which universities has TU Delft worked with most on hydrogen?"
 - "List the open-access papers from project 955768, most cited first."
@@ -65,18 +67,24 @@ Ships with an agent skill, [`eu-research-funding-guide`](./skills/eu-research-fu
 
 ### `euresearch_search_calls` <sub>tool</sub>
 
+- `run_by` defaults to `["eu"]`. Use `["projects"]` for cascade funding offered by EU-funded projects, or `["eu", "projects"]` for both. A project call's `topic` is its own number. `project.id` and `project.topic` identify the parent grant and its funding topic when known
 - Search by `query`, `programmes`, `action_type`, `deadline_from`/`deadline_to`, `min_grant_eur`/`max_grant_eur`, or `call` (a code, the start of one, or a portal link); up to 200 calls per page
 - `status` defaults to `open` and `upcoming`. Add `closed` for earlier calls, including topics past their last deadline in Brussels even if the portal still lists them as open or upcoming
 - Search covers titles, tags, keywords, exact call and topic codes, and any indexed description. Many closed calls lack a description in the local copy
 - Returns deadlines, budget, grant size, and the start of each text, with `counts_by_programme` over all matches
+- With no query, `relevance` uses the default order for the selected statuses. Closed calls alone use `newest`, other selections use `deadline`
 
 ---
 
 ### `euresearch_get_calls` <sub>tool</sub>
 
-- `topics` takes topic codes or portal links, 5 per call; the rest return in `deferred`. `include` adds `conditions`, `support`, or `updates`
+- `topics` takes EU topic codes, project call numbers or portal links, five per call. The rest return in `deferred`. If a project page lists several calls, use a number from `nearest` to read one
+- For EU topics, `include` accepts `conditions`, `support`, `updates`, `questions` (Commission answers, including archived entries) and `partner_search` (organization announcements, requests first)
+- `partner_limit` defaults to 20 per topic and goes up to 100. When `has_more` is true, send the topic and its `partner_search.next_offset` as `partner_offset`. Announcements can include contact details published by the organization. Their claims are unverified
+- Project calls include `duration`, `description`, `beneficiary_administration` and `further_information` when published. The budget covers the entire call
 - Each entry has an `outcome` of `found`, `not_found`, or `unavailable`. Conditions are quoted, without a judgment on who is eligible
-- `funded` lists the projects under a Horizon Europe, Euratom, or Horizon 2020 topic, once that programme is in the [local copy](#the-local-copy)
+- `funded.source` identifies the source of awards. Horizon Europe, Euratom and Horizon 2020 use the [local CORDIS copy](#the-local-copy). Other EU programmes use the portal. Follow `portal_url` for those winners. A null `funded` value gives no count
+- `budget_shared` flags amounts shared across topics. Check `shared_with` before adding budgets or quoting a topic allocation
 
 ---
 
@@ -85,7 +93,8 @@ Ships with an agent skill, [`eu-research-funding-guide`](./skills/eu-research-fu
 - Subject: `query`, `field_of_science`, `policy_priority`. `match: "focus"` (default) reads titles, acronyms, keywords, topics, and fields; `"any"` adds the objective
 - Filter by `programmes`, `programme_part`, `funding_scheme`, or grant numbers in `projects`
 - Use `topic` for one exact topic code or portal topic link. For example, `ERC-SG-PE1` selects mathematics without including `ERC-SG-PE10`. Use `call` for a code prefix or, if no code matches, words from a topic title. Set both to take the intersection
-- Time and size: `status`, `active_on`, `start_from`/`start_to`, `signed_from`/`signed_to` (undated projects never match and are counted in `notice`), `min_eu_contribution_eur`/`max_eu_contribution_eur` (the whole grant)
+- Filter by `status`, `active_on`, `start_from`/`start_to`, `end_from`/`end_to` or `signed_from`/`signed_to`. End filters count the earlier of the planned end and termination, or whichever is published. Bounds include the whole day, month or year. A missing required date excludes a project and `notice` reports omissions
+- `min_eu_contribution_eur` and `max_eu_contribution_eur` filter on the whole grant
 - Participant: `organizations`, `country`, `place`, `activity_type`, `role`, `sme`. `with_countries` and `with_organizations` name partners that must all take part
 - Returns dates, status, whole grant, coordinator, and countries, and with a participant filter the EU contribution to each match; up to 200 projects per page
 
@@ -96,7 +105,7 @@ Ships with an agent skill, [`eu-research-funding-guide`](./skills/eu-research-fu
 - `projects` takes grant numbers, grant DOIs, CORDIS links, or whole acronyms such as `HYFLEET:CUTE`, 10 per call; the rest return in `deferred`
 - `include` adds `deliverables`, `report`, `articles` (CORDIS editorial summaries, news, and Results Packs), `cordis_results`, `outputs`, or `links`. The server checks the local copy for a report first. If the copy and the CORDIS record disagree about a report or deliverables, the response identifies the source that has them and dates the copy
 - Request `"report_window": {}` for an outline with section lengths. To read part of a report, send `"report_window": {"section":"summary","limit":2000}` and continue with `report.window.next_offset` as `report_window.offset`. Lengths and offsets count Unicode code points. The other sections are `work_performed` and `final_results`
-- `cordis_results` lists publications and intellectual property records in CORDIS order. Each grant has its own page of 20 by default, up to 200 with `results_limit`. Pass its `next_offset` as `results_offset` with that grant to continue. If the record or its result details cannot be read, follow the CORDIS link in the notice
+- `cordis_results` covers Horizon 2020 and Horizon Europe. It lists publications and intellectual property records in CORDIS order. Each grant has its own page of 20 by default, up to 200 with `results_limit`. Pass its `next_offset` as `results_offset` with that grant to continue. If the record or its result details cannot be read, follow the CORDIS link in the notice
 - `has_more: true` means at least one grant offers another results page or report slice. Check each grant’s `next_offset` separately. `deferred` lists grant requests still to read
 - `outputs` gives OpenAIRE totals, including `project_deliverables`, and up to five `most_cited` entries with their `resource_types`. The ranking compares readable records from the first ten hits by displayed citation count. Check `notice` for partial comparisons
 - Each entry has an `outcome` of `found`, `ambiguous`, `not_found`, `loading`, or `unavailable`
@@ -140,6 +149,9 @@ Ships with an agent skill, [`eu-research-funding-guide`](./skills/eu-research-fu
 ### `euresearch_search_outputs` <sub>tool</sub>
 
 - Needs `projects` (5 per call), `organization` (where an author works), `author_orcid`, or `query`; up to 100 outputs per page, continued with `cursor`
+- To find the grants linked to a paper, try its DOI, PMID or arXiv identifier in `query`. Check `doi` and `pids` on each hit. A text search can find other records and miss a link
+- `author_orcids` relates iDs to the authors shown. Request `include: ["authors"]` for the complete list in OpenAIRE. A pending association needs independent confirmation
+- `licences` collects distinct terms across copies. Check the copy you intend to reuse. A link can cover text mining alone
 - Filter by `type`, `project_deliverables`, `resource_type`, `programmes`, `published_from`/`published_to` (undated outputs never match), `open_access`, `peer_reviewed`, `citation_class`, or `sdg`
 - Use `"resource_type": "Article"` to find publications with an article copy. Add `"project_deliverables": false` to exclude any record with a deliverable copy. Each match keeps all its `resource_types`
 - `citation_class` filters the OpenAIRE index. A notice counts records on this page whose class differs or is missing. `mirror_as_of` dates the CORDIS lookups used to resolve projects and affiliations
@@ -204,12 +216,13 @@ Agent-friendly output:
 
 | Data | Published for |
 |:---|:---|
-| Calls for proposals | Every grant programme on the portal, such as Horizon Europe, Erasmus+, LIFE, and Digital Europe |
+| Calls for proposals | Calls run by EU-funded projects and every grant programme on the portal, such as Horizon Europe, Erasmus+, LIFE, and Digital Europe |
+| Winners on a topic outside CORDIS | Projects listed by the portal in `euresearch_get_calls` |
 | Projects and participants | The research framework programmes, FP1 (1984) to Horizon Europe |
 | Whole grant of a project | FP5 onwards, and a minority of FP2 to FP4 projects |
 | EU contribution per participant | FP7 onwards, and about 2% of FP6 projects |
 | OpenAIRE publications, datasets, software | FP7 onwards |
-| CORDIS publications and intellectual property records | FP7 onwards |
+| CORDIS publications and intellectual property records | Horizon 2020 and Horizon Europe |
 | Reports | FP6 onwards |
 | Deliverables | Horizon 2020 and Horizon Europe |
 | CORDIS editorial articles | FP1 to Horizon Europe (individual project records) |
@@ -254,23 +267,24 @@ For Docker or a source build, see [Running the server](#running-the-server).
 
 ## The local copy
 
-The server downloads the official open-data files and keeps them in SQLite. Over stdio it fetches only what a question needs:
+The server keeps the official data in SQLite. On the first run with schema `v2`, it loads a new copy beside `v1` so that project calls and decoded report text are searchable. Over stdio, datasets load on demand.
 
 | Data | Download |
 |:---|:---|
-| Calls | 18 MB, then about 5 MB of budgets and texts |
+| EU calls | 18 MB, then about 5 MB of budgets and texts |
+| Project calls | Separate daily search of the portal |
 | Horizon Europe projects | 39 MB |
 | Projects of all programmes | 179 MB |
 | All reports and deliverables | 410 MB |
-| Everything | 610 MB, and 2 GB on disk |
+| Everything | About 2 GB on disk, plus space for the previous copy during an upgrade |
 
 Over HTTP it loads everything at startup and answers from each part once it is loaded. See [Docker](#docker) for the disk and memory this needs.
 
 - **While data loads:** a question waits up to 40 seconds, then fails with `mirror_building`. The download goes on, so ask again. If the question names no programme, the answer covers those already loaded and says which are missing
-- **Available before the copy loads** — a call by topic code, a project by grant number (including deliverables, report, editorial articles, and CORDIS results), and the publications of a project. The server reuses up to ten CORDIS project records for ten minutes to serve subsequent pages
+- **Available before the copy loads** — an EU call by topic code, a project by grant number (including deliverables, report, editorial articles, and CORDIS results), and the publications of a project. The server reuses up to ten CORDIS project records for ten minutes to serve subsequent pages
 - **Updates:** checked for once a day
 - **Location:** `EURESEARCH_MIRROR_DIR`, or by default `~/Library/Caches/eu-research-funding-mcp-server` on macOS, `~/.cache/eu-research-funding-mcp-server` on Linux, and `%LOCALAPPDATA%\eu-research-funding-mcp-server\Cache` on Windows
-- **Removal:** stop the server and delete the `v1` and `downloads` folders in that directory
+- **Removal** — stop the server and delete its `v2` and `downloads` folders, plus `v1` if still present
 
 ## Configuration
 
@@ -387,7 +401,7 @@ bun run test
 
 | Source | What it gives | Credit and terms |
 |:---|:---|:---|
-| [EU Funding & Tenders Portal](https://ec.europa.eu/info/funding-tenders/opportunities/portal) | Calls | © European Union. CC BY 4.0 unless marked otherwise; reuse under Commission Decision 2011/833/EU |
+| [EU Funding & Tenders Portal](https://ec.europa.eu/info/funding-tenders/opportunities/portal) | EU and project calls, topic awards, Commission answers and partner announcements | © European Union. CC BY 4.0 unless marked otherwise; reuse under Commission Decision 2011/833/EU |
 | [CORDIS](https://cordis.europa.eu) | Projects, participants, money, deliverables, reports, editorial articles, publications, intellectual property records | © European Union. Reuse with credit under Commission Decision 2011/833/EU |
 | [OpenAIRE Graph](https://graph.openaire.eu) | Publications, datasets, software, citations, organization identifiers | OpenAIRE, CC BY |
 

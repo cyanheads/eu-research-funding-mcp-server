@@ -1,6 +1,6 @@
 # eu-research-funding-mcp-server - Directory Structure
 
-Generated on: 2026-12-28 13:54:01
+Generated on: 2027-01-01 04:56:30
 
 ```text
 eu-research-funding-mcp-server/
@@ -173,7 +173,6 @@ eu-research-funding-mcp-server/
 │   │   │   ├── money.ts
 │   │   │   ├── notices.ts
 │   │   │   ├── optional-read.ts
-│   │   │   ├── orcid.ts
 │   │   │   ├── organization-links.ts
 │   │   │   ├── page-output.ts
 │   │   │   ├── plain-text.ts
@@ -186,7 +185,9 @@ eu-research-funding-mcp-server/
 │   │   │   ├── project-output.ts
 │   │   │   ├── project-parts.ts
 │   │   │   ├── text-blocks.ts
-│   │   │   └── topic-answers.ts
+│   │   │   ├── topic-answers.ts
+│   │   │   ├── topic-extras.ts
+│   │   │   └── topic-sections.ts
 │   │   └── instructions.ts
 │   ├── services/
 │   │   ├── calls/
@@ -202,6 +203,9 @@ eu-research-funding-mcp-server/
 │   │   │   ├── load-calls.ts
 │   │   │   ├── portal-client.ts
 │   │   │   ├── portal-fields.ts
+│   │   │   ├── portal-search.ts
+│   │   │   ├── portal-topic-data.ts
+│   │   │   ├── project-calls.ts
 │   │   │   ├── source-html.ts
 │   │   │   ├── topic-details.ts
 │   │   │   └── types.ts
@@ -321,9 +325,11 @@ eu-research-funding-mcp-server/
 │   │   │   ├── amounts.ts
 │   │   │   ├── city-names.ts
 │   │   │   ├── dates.ts
+│   │   │   ├── decode-entities.ts
 │   │   │   ├── fts-query.ts
 │   │   │   ├── input-limits.ts
 │   │   │   ├── normalize.ts
+│   │   │   ├── orcid.ts
 │   │   │   ├── porter-stem.ts
 │   │   │   ├── script-digits.ts
 │   │   │   ├── snippet.ts
@@ -340,6 +346,7 @@ eu-research-funding-mcp-server/
 │   │   ├── job-parent.ts
 │   │   ├── openaire.ts
 │   │   ├── portal.ts
+│   │   ├── project-calls.ts
 │   │   ├── redirect-fetch.ts
 │   │   └── redirected-job.ts
 │   ├── fuzz/
@@ -387,11 +394,13 @@ eu-research-funding-mcp-server/
 │   │       │   ├── analyze-funding.tool.test.ts
 │   │       │   ├── cohort-tools.test.ts
 │   │       │   ├── dataframe-tools.test.ts
+│   │       │   ├── get-calls-extras.test.ts
 │   │       │   ├── get-calls.tool.test.ts
 │   │       │   ├── get-organization.tool.test.ts
 │   │       │   ├── get-projects.tool.test.ts
 │   │       │   ├── index.test.ts
 │   │       │   ├── list-reference.tool.test.ts
+│   │       │   ├── project-calls.test.ts
 │   │       │   ├── search-calls.tool.test.ts
 │   │       │   ├── search-organizations.tool.test.ts
 │   │       │   ├── search-outputs.tool.test.ts
@@ -403,7 +412,6 @@ eu-research-funding-mcp-server/
 │   │       ├── markdown-table.test.ts
 │   │       ├── money.test.ts
 │   │       ├── notices.test.ts
-│   │       ├── orcid.test.ts
 │   │       ├── plain-text.test.ts
 │   │       ├── project-output.test.ts
 │   │       └── text-blocks.test.ts
@@ -417,6 +425,9 @@ eu-research-funding-mcp-server/
 │       │   ├── load-call-details.test.ts
 │       │   ├── load-calls.test.ts
 │       │   ├── portal-client.test.ts
+│       │   ├── portal-search.test.ts
+│       │   ├── portal-topic-data.test.ts
+│       │   ├── project-calls.test.ts
 │       │   └── topic-details.test.ts
 │       ├── canvas/
 │       │   └── sql-query.test.ts
@@ -488,6 +499,7 @@ eu-research-funding-mcp-server/
 │       │   ├── dates.test.ts
 │       │   ├── fts-query.test.ts
 │       │   ├── normalize.test.ts
+│       │   ├── orcid.test.ts
 │       │   ├── porter-stem.test.ts
 │       │   ├── snippet.test.ts
 │       │   └── topic-code.test.ts
