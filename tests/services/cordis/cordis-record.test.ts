@@ -893,6 +893,25 @@ describe('articles in a live record', () => {
 });
 
 describe('mapCordisReport', () => {
+  it('decodes the report title and each prose section', () => {
+    expect(
+      mapCordisReport(
+        {
+          title: 'Meeting&nbsp;notes',
+          summary: '10 &nbsp;to 11 July',
+          workPerformed: 'Counted &alpha;\n&beta;',
+          finalResults: '&ldquo;Water&rdquo;',
+        },
+        '1',
+      ),
+    ).toMatchObject({
+      title: 'Meeting notes',
+      summary: '10  to 11 July',
+      work_performed: 'Counted α\nβ',
+      final_results: '“Water”',
+    });
+  });
+
   it('maps a full H2020/HORIZON report with periods and all prose sections', () => {
     expect(mapCordisReport(reportRecord(), '101136257')).toEqual({
       title: 'Periodic Reporting for period 1 - INVENT1 (Invented cells in the field)',

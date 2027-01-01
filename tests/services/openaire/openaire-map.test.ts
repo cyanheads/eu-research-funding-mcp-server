@@ -12,11 +12,33 @@ import { organizationRecord, productRecord } from '../../fixtures/openaire.js';
 const UNKNOWN_FORM = expect.objectContaining({ code: JsonRpcErrorCode.SerializationError });
 
 describe('mapProduct', () => {
+  it('keeps names and access even when no iD or licence is usable', () => {
+    const authors = [
+      null,
+      false,
+      { id: null },
+      { id: { scheme: 'orcid', value: 42 } },
+      { id: { scheme: 'orcid', value: '0000-0002-1825-0098' } },
+      { id: { scheme: 'other', value: '0000-0002-1825-0097' } },
+    ].map((pid) => ({ fullName: 'A', pid }));
+    const instances = [null, [], 1, ' ', ' Unspecified ', undefined].map((license) => ({
+      license,
+    }));
+    expect(mapProduct(productRecord({ authors, instances }))).toMatchObject({
+      authors: ['A', 'A', 'A', 'A', 'A', 'A'],
+      author_orcids: [],
+      access_right: 'Open Access',
+      licences: [],
+    });
+  });
+
   it('keeps the facts of a full record and nothing else', () => {
     expect(mapProduct(productRecord())).toEqual({
       abstract: 'We measured invented cells.',
       access_right: 'Open Access',
       authors: ['A. Example', 'B. Sample'],
+      author_orcids: [{ position: 2, scheme: 'orcid', orcid: '0000-0000-0000-0028' }],
+      licences: ['CC BY'],
       citation_class: 'top_10',
       citation_count: 12,
       doi: '10.5555/invented.1',
@@ -48,6 +70,8 @@ describe('mapProduct', () => {
       abstract: null,
       access_right: null,
       authors: [],
+      author_orcids: [],
+      licences: [],
       citation_class: null,
       citation_count: null,
       doi: null,

@@ -6,6 +6,7 @@
 
 import { PROGRAMMES } from '@/services/mirror/programmes.js';
 import { parseQuery, type QueryNode } from '@/services/text/fts-query.js';
+import { matchingPosition } from './openaire-cursor.js';
 import {
   type CitationClass,
   type OpenAireOrganizationQuery,
@@ -115,6 +116,27 @@ function toSearch(node: QueryNode): string {
   return `${required} NOT ${node.excluded.length === 1 ? excluded : `(${excluded})`}`;
 }
 
+const DOI_RESOLVER = /^(?:https?:\/\/)?(?:(?:www|dx)\.)?doi\.org\//i;
+
+/** Only a whole identifier can lose a prefix. Query strings and escapes belong to URLs alone. */
+export function productIdentifier(text: string): string | null {
+  const pmid = /^(?:pmid(?:\s*:)?\s*)?(\d+)$/i.exec(text);
+  if (pmid) return pmid[1] ?? null;
+  if (/["“”„«»\\]/u.test(text)) return null;
+  let doi = text.replace(/^doi(?!\.)(?:\s*:)?\s*/i, '');
+  if (DOI_RESOLVER.test(doi)) {
+    if (/\s/.test(doi)) return null;
+    const path = doi.replace(DOI_RESOLVER, '').split(/[?#]/, 1)[0] ?? '';
+    try {
+      doi = decodeURIComponent(path);
+    } catch (error) {
+      if (!(error instanceof URIError)) throw error;
+      return null;
+    }
+  }
+  return /^10\.\d+\/[^\s\p{Cc}"“”„«»\\]+$/u.test(doi) ? doi : null;
+}
+
 /** A ROR ID as the URL that OpenAIRE stores. The bare ID matches nothing there. */
 function rorUrl(ror: string): string {
   return `https://ror.org/${ror.trim().toLowerCase().split('/').at(-1)}`;
@@ -127,6 +149,30 @@ function rorUrl(ror: string): string {
  * `parseQuery()` refuses.
  */
 export function productParams(query: ProductQuery): OpenAireParams {
+  return literalParams(resolveProductQuery(query));
+}
+
+/** OpenAIRE reads `solid-state` as `solid state`, but not with another dash. */
+export function foldWordDashes(text: string): string {
+  return text.replace(/(?<=[\p{L}\p{N}])[\p{Pd}\u2212](?=[\p{L}\p{N}])/gu, '-');
+}
+
+/** Continue a cursor in its original order even if it predates identifier normalization. */
+export function resolveProductQuery(query: ProductQuery): ProductQuery {
+  if (!query.query) return query;
+  const id = productIdentifier(query.query);
+  if (!id) return query;
+  if (id !== query.query) parseQuery(query.query);
+  if (query.cursor) {
+    // Before identifier search, even DOI suffixes and URLs had their dashes folded.
+    const legacy = { ...query, query: foldWordDashes(query.query) };
+    const key = new URLSearchParams(literalParams(legacy)).toString();
+    if (matchingPosition(query.cursor, key)) return legacy;
+  }
+  return id === query.query ? query : { ...query, query: id };
+}
+
+function literalParams(query: ProductQuery): OpenAireParams {
   const { author_orcid: orcid, organization } = query;
   const streams = query.programmes.flatMap((code) => PROGRAMMES[code].openAireStream ?? []);
   const instances: string[] = [];

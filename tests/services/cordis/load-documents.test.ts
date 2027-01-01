@@ -56,6 +56,24 @@ it('stores titles on one line, and no address with white space inside', () => {
   expect(file.rows('SELECT summary FROM doc_text')).toEqual([{ summary: 'a\nb' }]);
 });
 
+it('indexes decoded prose and keeps real NBSP acronyms searchable', () => {
+  file.loadReports('FP7', [
+    { projectId: '1', title: 'Meeting&nbsp;notes', summary: '10 &nbsp;to 11 July' },
+    { projectId: '2', title: 'Prescribing', summary: 'Trial (NBSP)' },
+  ]);
+  file.loadDeliverables('HORIZON', [
+    { projectID: '3', description: 'Plan&nbsp;for &ldquo;water&rdquo;' },
+    { projectID: '4', description: 'NBSP protocol' },
+  ]);
+  expect(found('nbsp').sort()).toEqual(['NBSP protocol', 'Prescribing']);
+  expect(found('water')).toEqual(['Plan for “water”']);
+  expect(found('meeting')).toEqual(['Meeting notes']);
+  expect(file.rows('SELECT summary FROM doc_text ORDER BY pk')).toEqual([
+    { summary: '10  to 11 July' },
+    { summary: 'Trial (NBSP)' },
+  ]);
+});
+
 describe('a deliverable', () => {
   it('has its type, description, and link', () => {
     const loaded = file.loadDeliverables('H2020', [

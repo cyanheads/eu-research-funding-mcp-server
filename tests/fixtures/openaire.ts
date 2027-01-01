@@ -65,7 +65,14 @@ export function productRecord(overrides: Json = {}): Json {
     ...UNUSED_PRODUCT_FIELDS,
     authors: [
       { fullName: 'A. Example', id: null, name: 'A.', pid: null, rank: 1, surname: 'Example' },
-      { fullName: 'B. Sample', id: null, name: 'B.', pid: null, rank: 2, surname: 'Sample' },
+      {
+        fullName: 'B. Sample',
+        id: null,
+        name: 'B.',
+        pid: { id: { scheme: 'orcid', value: '0000-0000-0000-0028' } },
+        rank: 2,
+        surname: 'Sample',
+      },
     ],
     bestAccessRight: { code: 'c_abf2', label: 'OPEN', scheme: 'http://example.org/access' },
     container: {
@@ -97,6 +104,7 @@ export function productRecord(overrides: Json = {}): Json {
           scheme: 'http://example.org/access',
         },
         hostedBy: { key: 'example', value: 'Journal of Invented Results' },
+        license: 'CC BY',
         pids: [{ scheme: 'doi', value: '10.5555/invented.1' }],
         publicationDate: '2025-03-01',
         refereed: 'peerReviewed',

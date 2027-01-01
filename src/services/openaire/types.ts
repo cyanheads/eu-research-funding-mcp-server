@@ -93,15 +93,21 @@ export interface ProductOrganization {
   ror: string | null;
 }
 
+/** OpenAIRE distinguishes pending author associations from checked ones. */
+export const ORCID_SCHEMES = ['orcid', 'orcid_pending'] as const;
+
 export interface Product {
   abstract: string | null;
   access_right: string | null;
+  /** One-based positions in authors, independent of duplicate names and missing iDs. */
+  author_orcids: { position: number; scheme: (typeof ORCID_SCHEMES)[number]; orcid: string }[];
   /** Every author name, in order. */
   authors: string[];
   citation_class: CitationClass | null;
   citation_count: number | null;
   doi: string | null;
   embargo_end_date: string | null;
+  licences: string[];
   open_access_colour: string | null;
   openaire_id: string;
   organizations: ProductOrganization[];

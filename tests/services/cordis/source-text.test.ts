@@ -52,6 +52,7 @@ describe('publishedProse', () => {
     ['R&amp;D, R&amp;amp;D, and R&D', 'R&D, R&D, and R&D'],
     ['a &lt; b &gt; c, &quot;x&quot;, it&apos;s', 'a < b > c, "x", it\'s'],
     ['written as &amp;lt; in XML', 'written as &lt; in XML'],
+    ['NBSP &nbsp; &alpha;\n&ldquo;β&rdquo; &#0; &foo;', 'NBSP   α\n“β” &#0; &foo;'],
     ['below <5 % and above >7 %', 'below <5 % and above >7 %'],
   ])('reads %j', (value, text) => {
     expect(publishedProse(value)).toBe(text);

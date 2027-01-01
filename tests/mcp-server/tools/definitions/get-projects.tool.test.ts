@@ -898,6 +898,126 @@ describe('CORDIS result pages', () => {
     },
   });
 
+  it('decodes publication metadata and live deliverables on both surfaces', async () => {
+    const associations = [
+      NEW_PART,
+      result('deliverable', {
+        title: 'R&amp;D plan',
+        description: 'Plan&nbsp;for &ldquo;water&rdquo;',
+      }),
+      result('publication', {
+        title: 'Mass <msup><mn>10</mn><mn>5</mn></msup>',
+        details:
+          '<authors>A.&amp;nbsp;Example</authors><journalTitle>Ice &amp;amp; Water</journalTitle>',
+      }),
+    ];
+    const server = await servers.start({
+      cordis: { [NEW_PROJECT]: newRecord({ relations: { associations } }) },
+    });
+    const { data, text } = await server.answer(getProjects, {
+      projects: [NEW_PROJECT],
+      include: ['cordis_results', 'deliverables'],
+    });
+    expect(only(data)).toMatchObject({
+      cordis_results: {
+        items: [{ title: 'Mass 10⁵', authors: 'A. Example', venue: 'Ice & Water' }],
+      },
+      deliverables: { items: [{ title: 'R&D plan', description: 'Plan for “water”' }] },
+    });
+    expect(notInText(data, text)).toEqual([]);
+  });
+
+  it('removes lowercase missing names without rewriting author punctuation', async () => {
+    const names = [
+      'null null, A. Null, null, B. Example',
+      'A; null Team',
+      'Null, Jr.; NULL; Nullman, Ann null; null null',
+      'null; null null',
+      'null A.&amp;nbsp;Null; null B. Example, Jr.',
+      '',
+    ];
+    const associations = [
+      NEW_PART,
+      ...names.map((name, index) =>
+        result('publication', {
+          id: String(index),
+          details: name ? `<authors>${name}</authors>` : '',
+        }),
+      ),
+    ];
+    const server = await servers.start({
+      cordis: { [NEW_PROJECT]: newRecord({ relations: { associations } }) },
+    });
+    const { data, text } = await server.answer(getProjects, {
+      projects: [NEW_PROJECT],
+      include: ['cordis_results'],
+    });
+    expect(only(data).cordis_results).toMatchObject({
+      total: 6,
+      items: [
+        { authors: 'A. Null, B. Example' },
+        { authors: 'A; Team' },
+        { authors: 'Null, Jr.; NULL; Nullman, Ann null' },
+        { authors: null },
+        { authors: 'A. Null; B. Example, Jr.' },
+        { authors: null },
+      ],
+    });
+    expect(text).toContain('authors A. Null, B. Example, venue');
+    expect(text).toContain('authors A; Team, venue');
+    expect(notInText(data, text)).toEqual([]);
+  });
+
+  it('keeps FP7 OpenAIRE coverage without fetching CORDIS results through FP7', async () => {
+    const server = await servers.start({
+      cordis: 'down',
+      openaire: searchOver([
+        {
+          id: 'x',
+          date: null,
+          record: { mainTitle: 'Flux &alpha;', container: { name: 'A &amp; B' } },
+        },
+      ]),
+    });
+    const { data, text } = await server.answer(getProjects, {
+      projects: ['6001', '700002'],
+      include: ['cordis_results', 'outputs'],
+      results_offset: 37,
+    });
+    const page = { status: 'not_covered', total: null, offset: 37, items: [] };
+    expect(data.results).toMatchObject([
+      { cordis_results: page, outputs: { status: 'not_covered' } },
+      {
+        cordis_results: page,
+        outputs: { status: 'ok', total: 1, most_cited: [{ title: 'Flux α', venue: 'A & B' }] },
+      },
+    ]);
+    expect(data).not.toHaveProperty('has_more');
+    expect(data.source).toEqual(['cordis_mirror', 'openaire']);
+    expect(server.requests()).toHaveLength(1);
+    expect(text.match(/CORDIS results, status not_covered/g)).toHaveLength(2);
+    expect(notInText(data, text)).toEqual([]);
+  });
+
+  it('uses the live FP7 record for lookup and articles only', async () => {
+    const associations = [programmePart('FP7', 'FP7-ENERGY', 'Energy', true), article()];
+    const server = await servers.start({
+      cordis: { '709999': projectRecord({ id: '709999', relations: { associations } }) },
+    });
+    const { data, text } = await server.answer(getProjects, {
+      projects: ['709999'],
+      include: ['articles', 'cordis_results'],
+    });
+    expect(only(data)).toMatchObject({
+      programme: 'FP7',
+      source: 'cordis_live',
+      articles: { status: 'ok' },
+      cordis_results: { status: 'not_covered', offset: 0, total: null, items: [] },
+    });
+    expect(server.requests()).toEqual([liveRequest('709999')]);
+    expect(notInText(data, text)).toEqual([]);
+  });
+
   it('shares one request across included parts, mixed grants and subsequent pages', async () => {
     const server = await servers.start({
       cordis: { [NEW_PROJECT]: record, '101000002': projectRecord({ id: '101000002' }) },

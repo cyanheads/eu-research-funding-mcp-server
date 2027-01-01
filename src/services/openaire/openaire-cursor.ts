@@ -26,14 +26,20 @@ export function encodeCursor(position: CursorPosition, queryKey: string): string
   return `${position.offset}.${position.postponed}.${digest(position, queryKey)}`;
 }
 
+/** Returns the position only for a cursor bound to this exact search. */
+export function matchingPosition(cursor: string, queryKey: string): CursorPosition | null {
+  const match = /^(\d{1,9})\.(\d{1,9})\.([\w-]{22})$/.exec(cursor.trim());
+  const position = { offset: Number(match?.[1]), postponed: Number(match?.[2]) };
+  return match?.[3] === digest(position, queryKey) ? position : null;
+}
+
 /**
  * Reads a cursor. Throws `ValidationError`, reason `invalid_cursor`, for one that is damaged or
  * belongs to another query.
  */
 export function decodeCursor(cursor: string, queryKey: string): CursorPosition {
-  const match = /^(\d{1,9})\.(\d{1,9})\.([\w-]{22})$/.exec(cursor.trim());
-  const position = { offset: Number(match?.[1]), postponed: Number(match?.[2]) };
-  if (match?.[3] !== digest(position, queryKey)) {
+  const position = matchingPosition(cursor, queryKey);
+  if (!position) {
     throw validationError('The cursor is damaged or belongs to a search with other filters.', {
       reason: 'invalid_cursor',
     });

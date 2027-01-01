@@ -59,11 +59,60 @@ describe('toPlainText', () => {
     expect(toPlainText(text)).toBe(text);
   });
 
+  it.each([
+    ['<a:msup> <a:mn>10</a:mn> <a:mrow><a:mo>−</a:mo> <a:mn>8</a:mn></a:mrow> </a:msup>', '10⁻⁸'],
+    ['<msub><mi>H</mi><mn>2</mn></msub>O', 'H₂O'],
+    ['<msubsup><mi>x</mi><mn>2</mn><mn>+3</mn></msubsup>', 'x₂⁺³'],
+    ['<mml:mfrac><mml:mn>1</mml:mn><mml:mn>2</mml:mn></mml:mfrac>', '1/2'],
+    ['<msqrt><mi>s</mi></msqrt>', '√s'],
+    [
+      '<mmultiscripts><mi>Te</mi><mprescripts/><none/><mrow><mn>117</mn><mo>,</mo><mn>119</mn></mrow></mmultiscripts>',
+      'Te 117,119',
+    ],
+    ['<c:mn>2</c:mn><c:mtext> </c:mtext><c:mi>Hz</c:mi>', '2 Hz'],
+    ['<mn>1</mn><mn>2</mn>', '1 2'],
+    ['<math><mn>1</mn><mfrac><mn>1</mn><mn>2</mn></mfrac></math>', '1 1/2'],
+    ['<msup><mn>10</mn><mn>1.5</mn></msup>', '10^(1.5)'],
+    [
+      '<g:msubsup><g:mn>9</g:mn><g:mrow><g:mo>−</g:mo><g:mn>0.04</g:mn></g:mrow><g:mrow><g:mo>+</g:mo><g:mn>0.03</g:mn></g:mrow></g:msubsup>',
+      '9_(−0.04)^(+0.03)',
+    ],
+    ['A <none> flag', 'A <none> flag'],
+    ['Set <NONE  > or <none> twice', 'Set <NONE > or <none> twice'],
+    ['<none></none><mml:none/><none />x', 'x'],
+    ['<math><none> </none><mi>y</mi></math>', 'y'],
+    ['<msub><mi>x</mi><mn>−1.2</mn></msub>', 'x_(−1.2)'],
+    ['<mml:msup><mi>a</mi><mi>b</mi></mml:msup>', 'a^(b)'],
+    ['<msup><mi>e</mi><mrow><mi>x</mi><mo>+</mo><mn>1</mn></mrow></msup>', 'e^(x+1)'],
+    ['<msup><mn>2</mn><msup><mi>x</mi><mn>2</mn></msup></msup>', '2^(x²)'],
+    ['<msup><mn>2</mn><mn>3</mn>', '2³'],
+    ['<msup><mn>2</mn><mn>3.5', '2^(3.5)'],
+    ['<mi>x</mi> and <mn>2</mn> <LOQ> $x^2$ &foo;', 'x and 2 <LOQ> $x^2$ &foo;'],
+  ])('renders the MathML fragment %j', (published, expected) => {
+    expect(toPlainText(published)).toBe(expected);
+  });
+
   it('puts paragraphs on lines of their own, and drops the line breaks of the file', () => {
     const published =
       '<jats:title>Aim</jats:title>\n   <jats:p>We test\n   cells.</jats:p>\n   <jats:p>They last.</jats:p>';
     expect(toPlainText(published)).toBe('Aim\n\nWe test cells.\n\nThey last.');
     expect(toPlainText('One<br/>two<br>three')).toBe('One\ntwo\nthree');
+  });
+
+  it('drops the alternate SVG formula only when the MathML is present', () => {
+    const image = '<svg:svg class="svg-formula"><svg:image xlink:href="x.svg"/></svg:svg>';
+    const formula = '<math><mi>x</mi></math>';
+    expect(toPlainText(`${formula}<span>${image}</span> is positive`)).toBe('x is positive');
+    expect(toPlainText(`<m:math><m:mi>y</m:mi></m:math> ${image}`)).toBe('y');
+    expect(toPlainText(image)).toBe(image);
+    expect(toPlainText(`<math><mi/></math>${image}`)).toBe(image);
+    expect(toPlainText(`${formula} ${image}only`)).toBe('x only');
+    const annotated = '<svg:svg class="svg-formula"><svg:image alt="units"/></svg:svg>';
+    expect(toPlainText(`${formula}${annotated}`)).toBe(`x${annotated}`);
+    const labelled = '<svg:svg class="svg-formula"><svg:text>y</svg:text></svg:svg>';
+    expect(toPlainText(`${formula}${labelled}`)).toBe(`x${labelled}`);
+    const chart = '<svg:svg class="chart"><svg:image xlink:href="x.svg"/></svg:svg>';
+    expect(toPlainText(`${formula}${chart}`)).toBe(`x${chart}`);
   });
 
   it('keeps the line breaks of a text without markup', () => {

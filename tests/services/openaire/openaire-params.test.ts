@@ -150,6 +150,21 @@ describe('productParams', () => {
 
 describe('the search text sent to OpenAIRE', () => {
   it.each([
+    ['DOI 10.1111/A.B;C(1)', '"10.1111/A.B;C(1)"'],
+    ['Doi10.123/a', '"10.123/a"'],
+    ['doi.org/10.1/x', '"10.1/x"'],
+    ['doi: www.doi.org/10.1/x', '"10.1/x"'],
+    ['http://dx.doi.org/10.1/x', '"10.1/x"'],
+    ['DOI: https://www.doi.org/10.1/a%28b%29?x=1#part', '"10.1/a(b)"'],
+    ['doi:10.1/a?x#b', '"10.1/a?x#b"'],
+    ['PMID123', '123'],
+    ['pmid : 123', '123'],
+    ['pmid 123', '123'],
+  ])('searches the whole identifier in %s', (query, search) => {
+    expect(paramsFor({ query }).search).toBe(search);
+  });
+
+  it.each([
     ['plain words', 'lithium battery recycling', 'lithium battery recycling'],
     ['a phrase', '"fuel cell" bus', '"fuel cell" bus'],
     ['a phrase in curly quotes', '“fuel cell” bus', '"fuel cell" bus'],

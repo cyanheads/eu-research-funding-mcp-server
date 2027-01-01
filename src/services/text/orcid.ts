@@ -1,6 +1,6 @@
 /**
  * @fileoverview Reads an ORCID iD in the ways people write one.
- * @module mcp-server/tools/orcid
+ * @module services/text/orcid
  */
 
 /** The word before an iD, the address, or one after the other, as in `ORCID: https://orcid.org/...`. */
@@ -21,6 +21,11 @@ function checkCharacter(digits: string): string {
 export function parseOrcid(text: string): string | null {
   // The rest of an address after the iD goes, but not a second line.
   const [, written = ''] = /^([^/?#]*)(?:[/?#].*)?$/.exec(text.trim().replace(PREFIX, '')) ?? [];
+  return canonicalOrcid(written);
+}
+
+/** Checks the bare iD on an author record without accepting trailing URL components. */
+export function canonicalOrcid(written: string): string | null {
   const id = written.replace(/[\s\p{Pd}\u2212]/gu, '').toUpperCase();
   if (!/^\d{15}[\dX]$/.test(id) || checkCharacter(id.slice(0, 15)) !== id.at(-1)) return null;
   return id.replace(/.{4}(?=.)/g, '$&-');

@@ -4,6 +4,7 @@
  * @module services/cordis/source-text
  */
 
+import { decodeEntities } from '@/services/text/decode-entities.js';
 import { nameKey, oneLineText } from '@/services/text/normalize.js';
 
 /** Name of a participant that CORDIS publishes without one. The words are the ones it uses most. */
@@ -27,14 +28,6 @@ const VAT_DIGITS = 8;
 
 /** Texts that say no value is published, by {@link nameKey}. */
 const NOT_PUBLISHED = new Set(['n a', 'not available']);
-
-/** The five escapes of XML. A text from an XML export can keep them. */
-const XML_ESCAPES: Readonly<Record<string, string>> = {
-  apos: "'",
-  gt: '>',
-  lt: '<',
-  quot: '"',
-};
 
 /** The values that are published, sorted, each once. */
 export function sortedUnique(values: readonly (string | null)[]): string[] {
@@ -65,16 +58,14 @@ export function publishedText(value: string): string | null {
 
 /**
  * A long text with its own line breaks, or null as from {@link publishedText}. `<br/>` and `<p>` are
- * line breaks too, and XML escapes are decoded. Other markup is left as published, since the texts
+ * line breaks too, and HTML entities are decoded. Other markup is left as published, since the texts
  * also hold angle brackets of their own.
  */
 export function publishedProse(value: string): string | null {
-  const text = value
-    .replace(/<(?:br|p) ?\/?>/gi, '\n')
-    .replace(/&(apos|gt|lt|quot);/g, (_, name: string) => XML_ESCAPES[name] ?? '')
-    // Escaped twice in places: `R&amp;amp;D`.
-    .replace(/&(?:amp;)+/g, '&')
-    .trim();
+  // Undo repeated ampersand escapes without decoding a second layer of markup.
+  const text = decodeEntities(
+    value.replace(/<(?:br|p) ?\/?>/gi, '\n').replace(/&(?:amp;){2,}/g, '&amp;'),
+  ).trim();
   return isPublished(text) ? text : null;
 }
 

@@ -144,6 +144,58 @@ const idsOf = ({ outputs }: { outputs: { openaire_id: string }[] }) =>
 // --- Answers ---
 
 describe('an output', () => {
+  it('pairs iDs with displayed author positions even when cleaned names repeat', async () => {
+    const confirmed = { id: { scheme: 'orcid', value: '0000000218250097' } };
+    const pending = { id: { scheme: 'orcid_pending', value: '0000-0000-0000-001x' } };
+    const authors = [
+      { pid: confirmed },
+      { fullName: 'A. Example' },
+      { fullName: 'A.&nbsp;Example', pid: pending },
+      ...Array.from({ length: 8 }, () => ({ fullName: 'C' })),
+      { fullName: 'Last', pid: confirmed },
+    ];
+    const server = await servers.start({ openaire: graph([{ id: 'p', record: { authors } }]) });
+    const first = await server.answer(searchOutputs, { query: 'cells' });
+    const second = {
+      position: 2,
+      name: 'A. Example',
+      orcid: '0000-0000-0000-001X',
+      scheme: 'orcid_pending',
+    };
+    expect(first.data.outputs[0]).toMatchObject({ author_count: 11, author_orcids: [second] });
+    expect(first.text).toContain('A. Example; A. Example (2, orcid_pending: 0000-0000-0000-001X)');
+    expect(first.text).not.toContain('0000-0002-1825-0097');
+    const all = await server.answer(searchOutputs, { query: 'cells', include: ['authors'] });
+    expect(all.data.outputs[0]?.author_orcids).toEqual([
+      second,
+      { position: 11, name: 'Last', orcid: '0000-0002-1825-0097', scheme: 'orcid' },
+    ]);
+    expect(all.text).toContain('Last (11, orcid: 0000-0002-1825-0097)');
+    expect(unsaid(all.data, all.text)).toEqual([]);
+  });
+
+  it('shows the licences of all copies even when only one copy matches', async () => {
+    const instances = [
+      { type: 'Article', license: 'CC BY', urls: ['https://doi.org/10.5555/invented.1'] },
+      { type: 'Other', license: 'A *label*' },
+      { type: 'Other', license: 'https://example.org/terms' },
+      { type: 'Article', license: 'CC BY' },
+    ];
+    const server = await servers.start({ openaire: graph([{ id: 'p', record: { instances } }]) });
+    const { data, text } = await server.answer(searchOutputs, {
+      query: 'cells',
+      resource_type: 'Article',
+    });
+    expect(data.outputs[0]).toMatchObject({
+      resource_types: ['Article', 'Other'],
+      licences: ['CC BY', 'A *label*', 'https://example.org/terms'],
+    });
+    expect(text).toContain(
+      '- Licences: CC BY; A \\*label\\*; [https://example.org/terms](<https://example.org/terms>)',
+    );
+    expect(unsaid(data, text)).toEqual([]);
+  });
+
   const FULL: Item = {
     id: 'full',
     projects: ['101000001', '800001'],
@@ -206,6 +258,10 @@ describe('an output', () => {
           citation_count: 12,
           citation_class: 'top_10',
           authors: ['A. Example', 'B. Sample'],
+          author_orcids: [
+            { position: 2, name: 'B. Sample', scheme: 'orcid', orcid: '0000-0000-0000-0028' },
+          ],
+          licences: ['CC BY'],
           author_count: 2,
           projects: [
             { id: '101000001', acronym: 'SEACELL' },
@@ -232,6 +288,8 @@ describe('an output', () => {
           citation_count: null,
           citation_class: null,
           authors: [],
+          author_orcids: [],
+          licences: [],
           author_count: 0,
           projects: [],
           url: null,
@@ -257,7 +315,8 @@ describe('an output', () => {
 - Citations: 12; class: top_10; peer reviewed: yes
 - Access: Open Access; colour at the publisher: gold
 - Version: Version 1.0 \\*test\\*; recorded embargo end: 2027-03-29
-- Authors (2): A. Example; B. Sample
+- Licences: CC BY
+- Authors (2): A. Example; B. Sample (2, orcid: 0000-0000-0000-0028)
 - EU projects: 101000001 (SEACELL), 800001 (RECELL)
 - DOI: 10.5555/invented.1; pmid: 90000001; OpenAIRE: full
 - Institutions: Example University (https://ror.org/00example1)
@@ -271,6 +330,7 @@ describe('an output', () => {
 - Citations: not stated; class: not stated; peer reviewed: unknown
 - Access: not published; colour at the publisher: none
 - Version: not published; recorded embargo end: not published
+- Licences: not published
 - Authors (0): none published
 - EU projects: none published
 - DOI: not published; OpenAIRE: bare
@@ -288,6 +348,28 @@ describe('an output', () => {
 - programmes: FP7, H2020, HORIZON
 - sort: citations
 `);
+  });
+
+  it('decodes publication fields in the preview and the full author list', async () => {
+    const record = {
+      mainTitle: 'A &beta; decay',
+      authors: [{ fullName: 'A.&nbsp;Example' }],
+      container: { name: '&ldquo;Physics&rdquo;' },
+      descriptions: ['At &alpha; = 2'],
+    };
+    const server = await servers.start({ openaire: graph([{ id: 'p', record }]) });
+    for (const include of [['abstract' as const], ['abstract' as const, 'authors' as const]]) {
+      const { data, text } = await server.answer(searchOutputs, { query: 'cells', include });
+      expect(data.outputs[0]).toMatchObject({
+        title: 'A β decay',
+        authors: ['A. Example'],
+        venue: '“Physics”',
+        abstract: 'At α = 2',
+      });
+      for (const value of ['A β decay', 'A. Example', '“Physics”', 'At α = 2']) {
+        expect(text).toContain(value);
+      }
+    }
   });
 
   it('has the longer parts only when they are asked for, and says how many authors there are', async () => {
@@ -847,6 +929,85 @@ it('rejects punctuation in organization before looking up projects or ruling out
 
 describe('words', () => {
   it.each([
+    ['10.1/A(II)-x:2', 'DOI : hTtPs://DX.DOI.ORG/10.1/A(II)-x:2', '"10.1/A(II)-x:2"'],
+    ['38339756', 'pMiD: 38339756', '38339756'],
+    ['10.1/a–b', 'doi:10.1/a–b', '"10.1/a–b"'],
+  ])('shares filters, requests and pages for %s and %s', async (bare, query, search) => {
+    const server = await servers.start({ openaire: graph(items(2)) });
+    const first = await server.answer(searchOutputs, { query, limit: 1 });
+    expect(first.data.applied_filters.query).toBe(bare);
+    expect(first.text).toContain(`- query: ${bare}`);
+    expect(lastSearch(server).search).toBe(search);
+    const repeated = await server.answer(searchOutputs, { query: bare, limit: 1 });
+    expect(repeated.data).toEqual(first.data);
+    expect(server.requests()).toHaveLength(1);
+    const next = await server.answer(searchOutputs, {
+      query: bare,
+      limit: 1,
+      cursor: first.data.next_cursor,
+    });
+    expect(idsOf(next.data)).toEqual(['p1']);
+    expect(next.data.next_cursor).toBeUndefined();
+    expect(lastSearch(server).search).toBe(search);
+  });
+
+  it.each([
+    ['https://doi.org/10.1/a', 'https://doi.org/10.1/a'],
+    ['10.1/a–b', '10.1/a-b'],
+    ['https://doi.org/10.1/a−b', 'https://doi.org/10.1/a-b'],
+  ])('continues an existing cursor for %s in the original search order', async (query, legacy) => {
+    const server = await servers.start({ openaire: graph(items(3)) });
+    const key = new URLSearchParams({
+      relFundingLevel0Id:
+        '"ec__________::EC::FP7" OR "ec__________::EC::H2020" OR "ec__________::EC::HE"',
+      search: `"${legacy}"`,
+      sortBy: 'relevance DESC,citationCount DESC,popularity DESC',
+    });
+    const cursor = encodeCursor({ offset: 1, postponed: 0 }, key.toString());
+    const page = await server.answer(searchOutputs, { query, cursor, limit: 1 });
+    expect(lastSearch(server).search).toBe(`"${legacy}"`);
+    expect(idsOf(page.data)).toEqual(['p1']);
+    expect(page.data.applied_filters.query).toBe(legacy);
+    expect(page.text).toContain(`- query: ${legacy}`);
+    expect(page.data.next_cursor).toBe(encodeCursor({ offset: 2, postponed: 0 }, key.toString()));
+  });
+
+  it.each(['doi:10.1/a', 'PMID38339756', 'PMC4750478'])(
+    'keeps a project link possible after no hits for %s',
+    async (query) => {
+      const server = await servers.start({ openaire: graph([]) });
+      const { data, text } = await server.answer(searchOutputs, { query });
+      expect(data.notice).toContain('does not rule out a project link');
+      expect(text).toContain('does not rule out a project link');
+    },
+  );
+
+  it.each([
+    ['arXiv:1206.4325', '"arXiv:1206.4325"'],
+    ['PMC4750478', 'PMC4750478'],
+    ['doi:climate', '"doi:climate"'],
+    ['pmid:123A', '"pmid:123A"'],
+    ['doi:10.a/f', '"doi:10.a/f"'],
+    ['doi:10.77/', '"doi:10.77/"'],
+    ['doi:10.77/x"word"', '"doi:10.77/x" word'],
+    ['doi:10.77/x NOT(cell)', '"doi:10.77/x" NOT cell'],
+    ['doi.org/10.1/a%ZZ', '"doi.org/10.1/a%ZZ"'],
+    ['doi.org/10.1/a%20b', '"doi.org/10.1/a%20b"'],
+    ['doi.org/10.1/a?part=1 OR test', '"doi.org/10.1/a?part=1" OR test'],
+    ['http://example.org/10.1/a', '"http://example.org/10.1/a"'],
+    ['doi:10.77/x OR cells', '"doi:10.77/x" OR cells'],
+    ['"doi:10.77/x"', '"doi:10.77/x"'],
+    ['PMID 12345 cells', 'PMID 12345 cells'],
+    ['10.77/A(II)-x:2', '"10.77/A(II)-x:2"'],
+    ['10.77/x(2)', '"10.77/x(2)"'],
+  ])('retains the query and search syntax of %j', async (query, search) => {
+    const server = await servers.start({ openaire: graph(items(1)) });
+    const { data } = await server.answer(searchOutputs, { query });
+    expect(data.applied_filters.query).toBe(query);
+    expect(lastSearch(server).search).toBe(search);
+  });
+
+  it.each([
     ['solid-state “fuel cells”', 'solid-state "fuel cells"'],
     ['solid\u2013state „fuel cells”', 'solid-state "fuel cells"'],
     ['solid\u2212state cells', 'solid-state cells'],
@@ -864,6 +1025,8 @@ describe('words', () => {
     ['empty_query', 'NOT hydrogen'],
     ['query_too_long', 'cell '.repeat(33)],
     ['query_too_long', 'c'.repeat(501)],
+    ['query_too_long', `doi:10.1/${'a'.repeat(492)}`],
+    ['query_too_long', `PMID ${'1'.repeat(496)}`],
   ])('fail with %s for %j, before anything is asked', async (reason, query) => {
     const server = await servers.start();
     expect(await server.failure(searchOutputs, { query })).toMatchObject({

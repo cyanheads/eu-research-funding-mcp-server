@@ -8,6 +8,11 @@ import { tool, z } from '@cyanheads/mcp-ts-core';
 import { JsonRpcErrorCode } from '@cyanheads/mcp-ts-core/errors';
 import { escapeMarkdownInline } from '@cyanheads/mcp-ts-core/utils';
 import { type AppliedFilters, blankAsUnset } from '@/services/cohort/types.js';
+import {
+  foldWordDashes,
+  productIdentifier,
+  resolveProductQuery,
+} from '@/services/openaire/openaire-params.js';
 import { resolveResourceType } from '@/services/openaire/resource-type.js';
 import {
   CITATION_CLASSES,
@@ -29,11 +34,11 @@ import {
   MAX_NAMED_RECORDS,
   ShortText,
 } from '@/services/text/input-limits.js';
+import { parseOrcid } from '@/services/text/orcid.js';
 import { CONTEXT_FIELDS, CONTEXT_TRAILER, type Source } from '../answer-context.js';
 import { applyCountLimit, applyListLimit } from '../count-limit.js';
 import { countOf } from '../money.js';
 import { joinNotices, mirrorAsOf, SHARED_OUTPUT_NOTICE } from '../notices.js';
-import { parseOrcid } from '../orcid.js';
 import { type Affiliation, resolveAffiliation } from '../product-affiliation.js';
 import {
   affiliationNotice,
@@ -63,9 +68,6 @@ import {
   findProjects,
   isCovered,
 } from '../product-projects.js';
-
-/** OpenAIRE reads `solid-state` as `solid state`, but not with another dash. */
-const DASH_IN_WORD = /(?<=[\p{L}\p{N}])[\p{Pd}\u2212](?=[\p{L}\p{N}])/gu;
 
 function appliedFilters(
   query: ProductQuery,
@@ -104,7 +106,7 @@ function appliedFilters(
 export const searchOutputs = tool('euresearch_search_outputs', {
   title: 'Search outputs of EU projects',
   description:
-    'List the publications (which include project deliverables; use project_deliverables to keep or exclude them), datasets, software, and other outputs that OpenAIRE links to EU projects of FP7, Horizon 2020, and Horizon Europe, with citations, open access, and counts by type over the whole search. Search by projects, by organization (where an author works, which need not be the organization that got the grant), by author_orcid, or by words in query; at least one is needed, and together they all have to match. Only outputs linked to an EU project are found, not everything a person or institution published. For what projects reported themselves, including deliverables that never became a paper, use euresearch_search_reports. To find projects by subject or participant, use euresearch_search_projects.',
+    'List the publications (which include project deliverables; use project_deliverables to keep or exclude them), datasets, software, and other outputs that OpenAIRE links to EU projects of FP7, Horizon 2020, and Horizon Europe, with citations, open access, and counts by type over the whole search. Search by projects, by organization (where an author works, which need not be the organization that got the grant), by author_orcid, or by words in query; at least one is needed, and together they all have to match. To find projects linked to a paper, send its DOI or PMID in query and check doi and pids on each hit. Only outputs linked to an EU project are found, not everything a person or institution published. For what projects reported themselves, including deliverables that never became a paper, use euresearch_search_reports. To find projects by subject or participant, use euresearch_search_projects.',
   annotations: { readOnlyHint: true, openWorldHint: true },
   input: z.object({
     projects: z
@@ -118,13 +120,13 @@ export const searchOutputs = tool('euresearch_search_outputs', {
       "Institution that an author works at, by legal name, PIC, or ROR ID. A name needs a letter or digit. It need not have taken part in the project: for the outputs of an organization's projects, find those with euresearch_search_projects and send their numbers in projects.",
     ),
     author_orcid: LinkText.optional().describe(
-      'ORCID iD of an author, such as 0000-0002-1825-0097, or its URL.',
+      'ORCID iD of an author, such as 0000-0002-1825-0097, or its URL. Both schemes in author_orcids are searchable.',
     ),
     query: z
       .string()
       .optional()
       .describe(
-        'Words to find in the record of an output, such as its title, abstract, or authors. All are required, except small words such as "of" or "the"; "..." is a phrase, OR separates alternatives, NOT excludes.',
+        'Words to find in the record of an output, such as its title, abstract, or authors. All are required, except small words such as "of" or "the"; "..." is a phrase, OR separates alternatives, NOT excludes. To find linked projects, send a DOI (bare, doi: or doi.org URL) or PMID (digits or pmid:) alone. This is a text search. Check doi and pids because other records can match and a miss does not rule out a project link. PMC IDs are unreliable.',
       ),
     type: blankAsUnset(z.enum(PRODUCT_TYPES).optional()).describe(
       'Type of output. All when left out unless resource_type selects publications.',
@@ -355,15 +357,16 @@ export const searchOutputs = tool('euresearch_search_outputs', {
     const organization = input.organization?.trim() || null;
     if (organization !== null) assertOrganizationInput(organization, 'organization');
     const orcidText = input.author_orcid?.trim() || null;
-    const text = input.query?.trim().replace(DASH_IN_WORD, '-') || null;
-    if (values.length === 0 && !organization && !orcidText && !text) {
+    const written = input.query?.trim() || null;
+    if (values.length === 0 && !organization && !orcidText && !written) {
       throw ctx.fail('missing_scope', 'Nothing says whose outputs, or outputs on what.');
     }
     const orcid = orcidText === null ? null : parseOrcid(orcidText);
     if (orcidText !== null && orcid === null) {
       throw ctx.fail('invalid_orcid', 'The value of author_orcid is not an ORCID iD.');
     }
-    if (text !== null) parseQuery(text);
+    if (written !== null) parseQuery(written);
+    const text = written && !productIdentifier(written) ? foldWordDashes(written) : written;
     const resourceType = resolveResourceType(input.resource_type);
     if (resourceType && input.type && input.type !== 'publication') {
       throw ctx.fail(
@@ -418,7 +421,7 @@ export const searchOutputs = tool('euresearch_search_outputs', {
 
     const affiliation = organization === null ? null : await resolveAffiliation(organization, call);
     const cursor = input.cursor?.trim() || null;
-    const query: ProductQuery = {
+    const query = resolveProductQuery({
       author_orcid: orcid,
       citation_class: input.citation_class ?? null,
       cursor,
@@ -437,7 +440,7 @@ export const searchOutputs = tool('euresearch_search_outputs', {
       // Without words there is nothing to be relevant to.
       sort: text === null && input.sort !== 'newest' ? 'citations' : (input.sort ?? 'relevance'),
       type: resourceType ? 'publication' : (input.type ?? null),
-    };
+    });
     const page = await getServices().openaire.searchProducts(query, call);
     const { counts_by_type, next_cursor, products, total, total_citations } = page;
 

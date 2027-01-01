@@ -8,6 +8,7 @@ import { z } from '@cyanheads/mcp-ts-core';
 import { escapeMarkdownInline, markdownLink } from '@cyanheads/mcp-ts-core/utils';
 import {
   CITATION_CLASSES,
+  ORCID_SCHEMES,
   PRODUCT_TYPES,
   type Product,
   type ProductType,
@@ -82,6 +83,11 @@ export const OutputSchema = z
       .describe(
         'Access to the most open copy: Open Access, Open Source, Embargo, Restricted, Closed Access, or Unknown.',
       ),
+    licences: z
+      .array(z.string())
+      .describe(
+        'Distinct licence labels and URLs across all copies, empty when none is stated. Copies can differ and links may describe text-mining terms. This list establishes neither the licence of the linked copy nor permission to reuse it.',
+      ),
     open_access_colour: z
       .string()
       .nullable()
@@ -108,6 +114,20 @@ export const OutputSchema = z
     author_count: z
       .number()
       .describe('Authors in the record. OpenAIRE lists 200 at most, so 200 means 200 or more.'),
+    author_orcids: z
+      .array(
+        z
+          .object({
+            position: z.number().int().describe('Position in authors, starting at 1.'),
+            name: z.string().describe('Name at that position.'),
+            orcid: z.string().describe('ORCID iD for author_orcid.'),
+            scheme: z
+              .enum(ORCID_SCHEMES)
+              .describe('orcid_pending means OpenAIRE has not verified the link to this author.'),
+          })
+          .describe('One author association.'),
+      )
+      .describe('ORCID iDs for the displayed authors in order. Empty when none is available.'),
     projects: z
       .array(
         z
@@ -152,12 +172,19 @@ function toAbstract(published: string | null): string | null {
 
 /** A record as the tool returns it. `include` names the parts asked for. */
 export function toOutput(product: Product, include: ReadonlySet<OutputPart>): Output {
-  const { abstract, authors, organizations, title, venue, ...facts } = product;
+  const { abstract, author_orcids, authors, organizations, title, venue, ...facts } = product;
+  const names = (include.has('authors') ? authors : authors.slice(0, FIRST_AUTHORS)).map(
+    toPlainLine,
+  );
   return {
     ...facts,
     title: toPlainLine(title),
     venue: venue === null ? null : toPlainLine(venue),
-    authors: include.has('authors') ? authors : authors.slice(0, FIRST_AUTHORS),
+    authors: names,
+    author_orcids: author_orcids.flatMap((entry) => {
+      const name = names[entry.position - 1];
+      return name ? [{ ...entry, name }] : [];
+    }),
     author_count: authors.length,
     ...(include.has('abstract') && { abstract: toAbstract(abstract) }),
     ...(include.has('organizations') && {
@@ -197,9 +224,15 @@ function listOrNone(entries: readonly string[], separator: string): string {
   return entries.join(separator) || 'none published';
 }
 
-function formatAuthors({ author_count, authors }: Output): string {
+function formatAuthors({ author_count, author_orcids, authors }: Output): string {
   const count = `${formatCount(author_count)}${author_count >= MAX_LISTED_AUTHORS ? ' or more' : ''}`;
-  const names = listOrNone(authors.map(escapeMarkdownInline), '; ');
+  const displayed = authors.map(escapeMarkdownInline);
+  for (const { position, name, orcid, scheme } of author_orcids) {
+    const linked = `${escapeMarkdownInline(name)} (${position}, ${scheme}: ${orcid})`;
+    if (authors[position - 1] === name) displayed[position - 1] = linked;
+    else displayed.push(linked);
+  }
+  const names = listOrNone(displayed, '; ');
   const cut = authors.length < author_count ? `, the first ${authors.length}` : '';
   return `- Authors (${count}${cut}): ${names}`;
 }
@@ -230,6 +263,7 @@ export function formatOutput(output: Output): string {
     `- Citations: ${cited}; class: ${citation_class ?? 'not stated'}; peer reviewed: ${formatFlag(output.peer_reviewed)}`,
     `- Access: ${formatText(output.access_right)}; colour at the publisher: ${output.open_access_colour === null ? 'none' : escapeMarkdownInline(output.open_access_colour)}`,
     `- Version: ${formatText(output.version)}; recorded embargo end: ${formatText(output.embargo_end_date)}`,
+    `- Licences: ${output.licences.map((value) => (/^https?:\/\/\S+$/i.test(value) ? markdownLink(value, value) : escapeMarkdownInline(value))).join('; ') || 'not published'}`,
     formatAuthors(output),
     `- EU projects: ${listOrNone(
       projects.map(({ acronym, id }) => withNote(id, acronym)),

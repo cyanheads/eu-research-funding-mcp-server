@@ -7,10 +7,12 @@ import { z } from '@cyanheads/mcp-ts-core';
 import { serializationError } from '@cyanheads/mcp-ts-core/errors';
 import { isCalendarDate } from '@/services/text/dates.js';
 import { oneLineText } from '@/services/text/normalize.js';
+import { canonicalOrcid } from '@/services/text/orcid.js';
 import { CITATION_CLASS_CODES } from './openaire-params.js';
 import {
   CITATION_CLASSES,
   type OpenAireOrganization,
+  ORCID_SCHEMES,
   PRODUCT_TYPES,
   type Product,
   type ProductOrganization,
@@ -31,8 +33,12 @@ const OrganizationSchema = z.object({
   pids: Pids,
 });
 
+const AuthorPid = z.object({
+  id: z.object({ scheme: z.enum(ORCID_SCHEMES), value: z.string() }),
+});
+
 const ProductSchema = z.object({
-  authors: list(z.object({ fullName: Text })),
+  authors: list(z.object({ fullName: Text, pid: z.unknown().optional() })),
   bestAccessRight: z.object({ label: Text }).nullish(),
   container: z.object({ name: Text }).nullish(),
   descriptions: list(z.string()),
@@ -49,6 +55,7 @@ const ProductSchema = z.object({
     z.object({
       accessRight: z.object({ label: Text }).nullish(),
       alternateIdentifiers: Pids,
+      license: z.unknown().optional(),
       refereed: Text,
       type: Text,
       urls: list(Line),
@@ -137,19 +144,39 @@ export function mapProduct(record: unknown): Product {
   const date = product.publicationDate ?? '';
   const embargo = product.embargoEndDate;
   const alternates = instances.flatMap((instance) => instance.alternateIdentifiers ?? []);
+  const authors: string[] = [];
+  const author_orcids: Product['author_orcids'] = [];
+  for (const { fullName, pid } of product.authors ?? []) {
+    if (!fullName) continue;
+    authors.push(fullName);
+    if (!pid) continue;
+    const parsedPid = AuthorPid.safeParse(pid);
+    if (!parsedPid.success) continue;
+    const { scheme, value } = parsedPid.data.id;
+    const orcid = canonicalOrcid(value);
+    if (orcid) author_orcids.push({ position: authors.length, scheme, orcid });
+  }
+  const licences = new Set<string>();
+  for (const { license } of instances) {
+    if (typeof license !== 'string') continue;
+    const label = oneLineText(license);
+    if (label && label.toLowerCase() !== 'unspecified') licences.add(label);
+  }
   return {
     // The longest description comes first. Zenodo stores a reference list as one of them.
     abstract:
       product.descriptions?.find((text) => text.trim() && !text.startsWith('{"references"')) ??
       null,
     access_right: access ? (ACCESS_RIGHTS.get(access) ?? access) : null,
-    authors: (product.authors ?? []).flatMap(({ fullName }) => published(fullName) ?? []),
+    author_orcids,
+    authors,
     citation_class:
       CITATION_CLASSES.find((name) => CITATION_CLASS_CODES[name] === impact?.citationClass) ?? null,
     citation_count: impact?.citationCount ?? null,
     // A DOI that only a repository reports is an alternate identifier, on a fifth of all products.
     doi: valuesOf(product.pids, 'doi')[0] ?? valuesOf(alternates, 'doi')[0] ?? null,
     embargo_end_date: typeof embargo === 'string' && isCalendarDate(embargo) ? embargo : null,
+    licences: [...licences],
     open_access_colour: published(product.openAccessColor),
     openaire_id: product.id,
     organizations: (product.organizations ?? []).flatMap(

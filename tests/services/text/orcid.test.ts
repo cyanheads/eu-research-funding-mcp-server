@@ -1,10 +1,10 @@
 /**
  * @fileoverview Tests for reading an ORCID iD in the ways people write and paste one.
- * @module tests/mcp-server/tools/orcid.test
+ * @module tests/services/text/orcid.test
  */
 
 import { describe, expect, it } from 'vitest';
-import { parseOrcid } from '@/mcp-server/tools/orcid.js';
+import { parseOrcid } from '@/services/text/orcid.js';
 
 describe('parseOrcid', () => {
   it.each([

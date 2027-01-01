@@ -6,6 +6,7 @@
 
 import type { CallScope } from '@/services/mirror/types.js';
 import { reachableProducts } from '@/services/openaire/openaire-client.js';
+import { productIdentifier } from '@/services/openaire/openaire-params.js';
 import {
   OPENAIRE_PROGRAMMES,
   type OpenAireProgramme,
@@ -202,6 +203,9 @@ function unlinkedNotice(
   }
   if (query.author_orcid) {
     return "No output linked to an EU project has this iD in OpenAIRE. Many records carry no iD, so try the author's surname and a subject in query.";
+  }
+  if (query.query && (productIdentifier(query.query) || /^PMC\d+$/i.test(query.query))) {
+    return 'No output matches this search. A miss does not rule out a project link. Try the title or another identifier, such as the DOI or PMID.';
   }
   return 'No output matches. Every word of a query is required, so send fewer words, or put OR between alternatives.';
 }

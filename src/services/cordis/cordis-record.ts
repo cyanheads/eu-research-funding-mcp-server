@@ -18,6 +18,7 @@ import {
 } from '@/services/mirror/programmes.js';
 import { PROGRAMME_CODES, type ProgrammeCode } from '@/services/mirror/types.js';
 import { isCalendarDate } from '@/services/text/dates.js';
+import { decodeEntities } from '@/services/text/decode-entities.js';
 import { oneLineText, organizationKey, parseEuroCents } from '@/services/text/normalize.js';
 import {
   isNameOfNobody,
@@ -125,7 +126,7 @@ const ReportSchema = z.object({
   summary: Text,
   title: z
     .string()
-    .transform((text) => oneLineText(unquoted(text)))
+    .transform((text) => oneLineText(decodeEntities(unquoted(text))))
     .pipe(z.string().min(1)),
   workPerformed: Text,
 });
@@ -325,8 +326,8 @@ function deliverablesOf(results: Association[], projectId: string): Deliverable[
     .filter((result) => isInCollection(result, 'deliverable'))
     .sort((a, b) => Number(a.rcn) - Number(b.rcn))
     .map(({ description, relations, title }) => ({
-      title: published(title),
-      description: published(description) ?? NO_DESCRIPTION,
+      title: publishedText(decodeEntities(unquoted(title))),
+      description: oneLineText(publishedProse(unquoted(description)) ?? NO_DESCRIPTION),
       type: published(categoriesOf(relations?.categories, 'deliverableType')[0]?.title),
       url:
         publishedAddress(

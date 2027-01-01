@@ -222,8 +222,7 @@ async function readDocuments(
 ): Promise<ProjectParts> {
   const { programme } = found.project;
   const wantResults =
-    include.has('cordis_results') &&
-    (programme === 'FP7' || programme === 'H2020' || programme === 'HORIZON');
+    include.has('cordis_results') && (programme === 'H2020' || programme === 'HORIZON');
   const datasetOf = (kind: DocKind) =>
     kinds.includes(kind) ? documentsDataset(kind, programme) : null;
   const deliverables = datasetOf('deliverable');

@@ -20,7 +20,7 @@ export const CordisResultsSchema = z.object({
   status: z
     .enum(['ok', 'none_published', 'not_covered', 'unavailable'])
     .describe(
-      'ok for a nonempty collection, none_published for zero records, not_covered before FP7, unavailable on a read failure.',
+      'ok for a nonempty collection, none_published for zero records, not_covered through FP7, unavailable on a read failure.',
     ),
   total: z.number().nullable().describe('Number of matching associations, null when unknown.'),
   offset: z.number().describe('Requested starting index, from zero.'),
@@ -34,7 +34,12 @@ export const CordisResultsSchema = z.object({
               ...common,
               collection: z.literal('publication').describe('A publication.'),
               doi: z.string().nullable().describe('Publication DOI.'),
-              authors: z.string().nullable().describe('Authors as published.'),
+              authors: z
+                .string()
+                .nullable()
+                .describe(
+                  'Published authors without missing-name placeholders, null when no names remain.',
+                ),
               venue: z.string().nullable().describe('Journal or other venue.'),
               year: z.string().nullable().describe('Publication year as given.'),
             })
@@ -57,7 +62,23 @@ export const CordisResultsSchema = z.object({
 
 type Page = z.infer<typeof CordisResultsSchema>;
 
-/** Decode titles only on the page being returned, including distinct filings with the same title. */
+/** CORDIS sometimes supplies a literal lowercase null for a missing name or given name. */
+function publicationAuthors(value: string | null): string | null {
+  if (!value) return null;
+  const text = toPlainLine(value);
+  if (!/(?:^|[,;] ?)null(?: |[,;]|$)/.test(text)) return text || null;
+  const fields = text.split(/( ?[,;] ?)/);
+  const kept: string[] = [];
+  for (let index = 0; index < fields.length; index += 2) {
+    const field = fields[index]?.trim();
+    if (!field || field === 'null' || field === 'null null') continue;
+    if (kept.length) kept.push(fields[index - 1] ?? '');
+    kept.push(field.replace(/^null /, ''));
+  }
+  return kept.join('') || null;
+}
+
+/** Decode only the page being returned, including distinct filings with the same title. */
 export function toCordisResults(
   records: CordisResult[] | null | undefined,
   { limit, offset }: { limit: number; offset: number },
@@ -70,10 +91,16 @@ export function toCordisResults(
       items: [],
     };
   }
-  const items = records.slice(offset, offset + limit).map((item) => ({
-    ...item,
-    title: item.title === null ? null : toPlainLine(item.title),
-  }));
+  const items = records.slice(offset, offset + limit).map((item) => {
+    const title = item.title === null ? null : toPlainLine(item.title);
+    if (item.collection === 'ipr') return { ...item, title };
+    return {
+      ...item,
+      title,
+      authors: publicationAuthors(item.authors),
+      venue: item.venue === null ? null : toPlainLine(item.venue) || null,
+    };
+  });
   const total = records.length;
   return {
     status: total === 0 ? 'none_published' : 'ok',

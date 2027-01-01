@@ -6,7 +6,7 @@
 import type { SqliteHandle } from '@cyanheads/mcp-ts-core/mirror';
 import { cordisResultsUrl, documentKey } from '@/services/mirror/programmes.js';
 import type { LoadResult, ProgrammeCode } from '@/services/mirror/types.js';
-import { searchForm } from '@/services/text/normalize.js';
+import { oneLineText, searchForm } from '@/services/text/normalize.js';
 import { deleteDocuments } from './delete-documents.js';
 import { unexpectedFormat } from './load-errors.js';
 import { readTable } from './source-table.js';
@@ -44,7 +44,8 @@ export function loadDeliverables(
     ])) {
       const pk = documentKey(programme, 'deliverable', rows++);
       const projectId = row.required('projectID');
-      const description = row.text('description');
+      const prose = row.prose('description');
+      const description = prose && oneLineText(prose);
       insertDoc.run(
         pk,
         projectId,

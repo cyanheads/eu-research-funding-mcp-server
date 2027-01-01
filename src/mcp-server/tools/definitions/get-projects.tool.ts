@@ -332,7 +332,7 @@ export const getProjects = tool('euresearch_get_projects', {
       .max(MAX_LISTED_VALUES)
       .default([])
       .describe(
-        'Parts to add. deliverables: titles, descriptions and files (H2020, HORIZON). report: latest project report (FP6 onward), read live when absent locally, sometimes over 200,000 characters. articles: CORDIS editorial summaries, news and Results Packs (FP1 through Horizon Europe). cordis_results: publications and intellectual property recorded by CORDIS. outputs: OpenAIRE counts, citations and up to five outputs ranked by returned citations among readable records from its first ten hits. Both result sources cover FP7 onward. links: CORDIS, grant DOI and call page.',
+        'Parts to add. deliverables: titles, descriptions and files (H2020, HORIZON). report: latest project report (FP6 onward), read live when absent locally, sometimes over 200,000 characters. articles: CORDIS editorial summaries, news and Results Packs (FP1 through Horizon Europe). cordis_results: publications and intellectual property recorded by CORDIS (H2020, HORIZON). outputs: OpenAIRE counts, citations and up to five outputs ranked by returned citations among readable records from its first ten hits (FP7 onward). links: CORDIS, grant DOI and call page.',
       ),
     results_limit: z
       .number()
